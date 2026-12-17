@@ -1,0 +1,2925 @@
+<?php
+/* =====================================================================
+ *  ZAVENTRA — Global Dating Platform (single-file PHP application)
+ *  Built for SKY TANZANIA TECHNOLOGY
+ *  Requirements: PHP 7.4+ (8.x recommended), MySQL 5.7+ / MariaDB 10.3+,
+ *                PDO MySQL, GD (recommended), mbstring (recommended)
+ *  All database tables and columns are created / upgraded automatically.
+ *  The FIRST account registered becomes the Administrator.
+ * ===================================================================== */
+
+/* ---------------- CONFIGURATION ---------------- */
+// Credentials & moderation keys live in config.php (see config.sample.php) — never commit it.
+if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
+foreach (['DB_HOST' => 'localhost', 'DB_NAME' => '', 'DB_USER' => '', 'DB_PASS' => '', 'SITE_URL' => '', 'MODERATION_PROVIDER' => 'none',
+             'SIGHTENGINE_USER' => '', 'SIGHTENGINE_SECRET' => '', 'OPENAI_API_KEY' => '', 'MODERATION_STRICT' => true] as $k => $v) {
+    if (!defined($k)) define($k, $v);
+}
+define('APP_NAME', 'ZAVENTRA');
+define('UPLOAD_DIR', __DIR__ . '/uploads/');
+define('UPLOAD_URL', 'uploads/');
+define('MAX_PHOTOS', 9);
+define('MAX_UPLOAD_MB', 8);
+define('SCHEMA_REV', '2.0.0');
+
+@ini_set('memory_limit', '256M');
+error_reporting(E_ALL);
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+date_default_timezone_set('UTC');
+
+if (!function_exists('mb_strlen')) {
+    function mb_strlen($s) { return strlen($s); }
+    function mb_substr($s, $a, $l = null) { return $l === null ? substr($s, $a) : substr($s, $a, $l); }
+    function mb_strtoupper($s) { return strtoupper($s); }
+    function mb_strtolower($s) { return strtolower($s); }
+}
+
+$IS_HTTPS = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+if (PHP_VERSION_ID >= 70300) {
+    session_set_cookie_params(['lifetime' => 0, 'path' => '/', 'secure' => $IS_HTTPS, 'httponly' => true, 'samesite' => 'Lax']);
+}
+session_name('ZAVENTRA_SID');
+session_start();
+
+header('X-Frame-Options: SAMEORIGIN');
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: strict-origin-when-cross-origin');
+
+/* ---------------- DATABASE ---------------- */
+try {
+    $pdo = new PDO('mysql:host=' . DB_HOST . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES => true,
+    ]);
+    $pdo->exec("SET time_zone = '+00:00'");
+} catch (PDOException $ex) {
+    http_response_code(500);
+    error_log('ZAVENTRA DB: ' . $ex->getMessage());
+    echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Database error</title></head><body style="font-family:sans-serif;display:grid;place-items:center;height:100vh;background:#f8f5fb"><div style="max-width:460px;text-align:center"><h2 style="color:#e11d74">Database connection failed</h2><p>Check the database name, user and password in <b>config.php</b>, and make sure the user is assigned to the database in cPanel → MySQL Databases.</p></div></body></html>';
+    exit;
+}
+
+function schema()
+{
+    $id = "INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY";
+    $ts = "DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP";
+    $uid = "INT UNSIGNED NOT NULL";
+    return [
+        'settings' => ['cols' => ['k' => "VARCHAR(64) NOT NULL PRIMARY KEY", 'v' => "TEXT NULL"], 'idx' => []],
+        'users' => ['cols' => [
+            'id' => $id, 'email' => "VARCHAR(190) NOT NULL", 'password' => "VARCHAR(255) NOT NULL", 'name' => "VARCHAR(80) NOT NULL",
+            'gender' => "VARCHAR(20) NOT NULL DEFAULT 'male'", 'looking_for' => "VARCHAR(20) NOT NULL DEFAULT 'female'", 'dob' => "DATE NULL",
+            'country' => "VARCHAR(80) NULL", 'city' => "VARCHAR(80) NULL", 'lat' => "DECIMAL(10,7) NULL", 'lng' => "DECIMAL(10,7) NULL",
+            'headline' => "VARCHAR(120) NULL", 'bio' => "TEXT NULL", 'occupation' => "VARCHAR(100) NULL", 'education' => "VARCHAR(60) NULL",
+            'height_cm' => "SMALLINT UNSIGNED NULL", 'body_type' => "VARCHAR(30) NULL", 'relationship_goal' => "VARCHAR(40) NULL",
+            'marital_status' => "VARCHAR(30) NULL", 'children' => "VARCHAR(40) NULL", 'religion' => "VARCHAR(40) NULL",
+            'smoking' => "VARCHAR(20) NULL", 'drinking' => "VARCHAR(20) NULL", 'languages' => "VARCHAR(200) NULL", 'interests' => "VARCHAR(500) NULL",
+            'photo' => "VARCHAR(120) NULL", 'pref_age_min' => "TINYINT UNSIGNED NOT NULL DEFAULT 18", 'pref_age_max' => "TINYINT UNSIGNED NOT NULL DEFAULT 60",
+            'pref_country' => "VARCHAR(80) NULL", 'role' => "VARCHAR(10) NOT NULL DEFAULT 'user'", 'status' => "VARCHAR(10) NOT NULL DEFAULT 'active'",
+            'is_verified' => "TINYINT(1) NOT NULL DEFAULT 0", 'premium_until' => "DATETIME NULL", 'boost_until' => "DATETIME NULL",
+            'incognito' => "TINYINT(1) NOT NULL DEFAULT 0", 'hide_age' => "TINYINT(1) NOT NULL DEFAULT 0", 'show_distance' => "TINYINT(1) NOT NULL DEFAULT 1",
+            'email_notify' => "TINYINT(1) NOT NULL DEFAULT 1", 'profile_views' => "INT UNSIGNED NOT NULL DEFAULT 0", 'reset_token' => "VARCHAR(64) NULL",
+            'reset_expires' => "DATETIME NULL", 'last_active' => "DATETIME NULL", 'last_ip' => "VARCHAR(45) NULL", 'created_at' => $ts,
+            // app features
+            'tz_offset' => "SMALLINT NULL", 'vibe' => "VARCHAR(20) NULL", 'vibe_until' => "DATETIME NULL", 'soul_first' => "TINYINT(1) NOT NULL DEFAULT 0",
+            'dna' => "VARCHAR(20) NULL", 'mod_strikes' => "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+        ], 'idx' => ['UNIQUE KEY uq_email (email)', 'KEY k_status_active (status, last_active)', 'KEY k_gender (gender, looking_for)', 'KEY k_country (country)', 'KEY k_reset (reset_token)']],
+        'photos' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NOT NULL", 'created_at' => $ts,
+            'status' => "VARCHAR(12) NOT NULL DEFAULT 'approved'", 'mod_score' => "DECIMAL(5,3) NULL", 'mod_note' => "VARCHAR(160) NULL"],
+            'idx' => ['KEY k_user (user_id)', 'KEY k_pstatus (status)']],
+        'likes' => ['cols' => ['id' => $id, 'from_id' => $uid, 'to_id' => $uid, 'type' => "VARCHAR(10) NOT NULL DEFAULT 'like'", 'created_at' => $ts, 'note' => "VARCHAR(300) NULL"],
+            'idx' => ['UNIQUE KEY uq_pair (from_id, to_id)', 'KEY k_to (to_id, type)', 'KEY k_from_date (from_id, created_at)']],
+        'matches' => ['cols' => ['id' => $id, 'user1' => $uid, 'user2' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_match (user1, user2)', 'KEY k_user2 (user2)']],
+        'messages' => ['cols' => ['id' => $id, 'sender_id' => $uid, 'receiver_id' => $uid, 'body' => "TEXT NOT NULL", 'is_read' => "TINYINT(1) NOT NULL DEFAULT 0", 'created_at' => $ts, 'flag' => "VARCHAR(20) NULL"],
+            'idx' => ['KEY k_conv (sender_id, receiver_id, id)', 'KEY k_recv (receiver_id, is_read)']],
+        'notifications' => ['cols' => ['id' => $id, 'user_id' => $uid, 'type' => "VARCHAR(24) NOT NULL", 'from_id' => "INT UNSIGNED NULL", 'data' => "VARCHAR(255) NULL", 'is_read' => "TINYINT(1) NOT NULL DEFAULT 0", 'created_at' => $ts],
+            'idx' => ['KEY k_user (user_id, is_read)']],
+        'visits' => ['cols' => ['id' => $id, 'visitor_id' => $uid, 'visited_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_visit (visitor_id, visited_id)', 'KEY k_visited (visited_id, created_at)']],
+        'favorites' => ['cols' => ['id' => $id, 'user_id' => $uid, 'fav_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_fav (user_id, fav_id)']],
+        'blocks' => ['cols' => ['id' => $id, 'blocker_id' => $uid, 'blocked_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_block (blocker_id, blocked_id)', 'KEY k_blocked (blocked_id)']],
+        'reports' => ['cols' => ['id' => $id, 'reporter_id' => $uid, 'reported_id' => $uid, 'reason' => "VARCHAR(60) NOT NULL", 'details' => "TEXT NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'open'", 'created_at' => $ts], 'idx' => ['KEY k_status (status)']],
+        'plans' => ['cols' => ['id' => $id, 'name' => "VARCHAR(60) NOT NULL", 'days' => "INT UNSIGNED NOT NULL DEFAULT 30", 'price' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'features' => "TEXT NULL", 'active' => "TINYINT(1) NOT NULL DEFAULT 1", 'sort' => "INT NOT NULL DEFAULT 0"], 'idx' => []],
+        'payments' => ['cols' => ['id' => $id, 'user_id' => $uid, 'plan_id' => $uid, 'amount' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'method' => "VARCHAR(60) NULL", 'reference' => "VARCHAR(120) NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'pending'", 'created_at' => $ts, 'reviewed_at' => "DATETIME NULL"],
+            'idx' => ['KEY k_status (status)', 'KEY k_user (user_id)']],
+        'verifications' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'pending'", 'created_at' => $ts], 'idx' => ['KEY k_status (status)']],
+        'login_attempts' => ['cols' => ['ip' => "VARCHAR(45) NOT NULL PRIMARY KEY", 'attempts' => "INT UNSIGNED NOT NULL DEFAULT 0", 'last_at' => $ts], 'idx' => []],
+        // app tables
+        'api_tokens' => ['cols' => ['id' => $id, 'user_id' => $uid, 'token_hash' => "CHAR(64) NOT NULL", 'device' => "VARCHAR(100) NULL", 'created_at' => $ts, 'last_used' => "DATETIME NULL"],
+            'idx' => ['UNIQUE KEY uq_token (token_hash)', 'KEY k_tuser (user_id)']],
+        'spark_answers' => ['cols' => ['id' => $id, 'user_id' => $uid, 'qdate' => "DATE NOT NULL", 'answer' => "VARCHAR(300) NOT NULL", 'created_at' => $ts],
+            'idx' => ['UNIQUE KEY uq_spark (user_id, qdate)', 'KEY k_qdate (qdate)']],
+        'safe_dates' => ['cols' => ['id' => $id, 'user_id' => $uid, 'with_id' => "INT UNSIGNED NULL", 'with_name' => "VARCHAR(80) NULL", 'place' => "VARCHAR(160) NOT NULL", 'starts_at' => "DATETIME NOT NULL",
+            'contact_name' => "VARCHAR(80) NULL", 'contact_phone' => "VARCHAR(40) NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'planned'", 'checked_in_at' => "DATETIME NULL", 'created_at' => $ts],
+            'idx' => ['KEY k_suser (user_id)']],
+    ];
+}
+
+function migrate(PDO $pdo)
+{
+    foreach (schema() as $table => $def) {
+        $parts = [];
+        foreach ($def['cols'] as $c => $t) $parts[] = "`$c` $t";
+        foreach ($def['idx'] as $i) $parts[] = $i;
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `$table` (" . implode(', ', $parts) . ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        // add any missing columns
+        $have = [];
+        foreach ($pdo->query("SHOW COLUMNS FROM `$table`") as $r) $have[strtolower($r['Field'])] = true;
+        $prev = null;
+        foreach ($def['cols'] as $c => $t) {
+            if (!isset($have[strtolower($c)])) {
+                $t2 = str_ireplace([' PRIMARY KEY', ' AUTO_INCREMENT'], '', $t);
+                try { $pdo->exec("ALTER TABLE `$table` ADD COLUMN `$c` $t2" . ($prev ? " AFTER `$prev`" : " FIRST")); } catch (PDOException $e) { error_log($e->getMessage()); }
+            }
+            $prev = $c;
+        }
+        // add any missing indexes
+        $idx = [];
+        foreach ($pdo->query("SHOW INDEX FROM `$table`") as $r) $idx[strtolower($r['Key_name'])] = true;
+        foreach ($def['idx'] as $i) {
+            if (preg_match('/KEY\s+`?(\w+)`?/i', $i, $m) && !isset($idx[strtolower($m[1])])) {
+                try { $pdo->exec("ALTER TABLE `$table` ADD $i"); } catch (PDOException $e) { error_log($e->getMessage()); }
+            }
+        }
+    }
+    $defaults = [
+        'site_name' => APP_NAME,
+        'tagline' => 'Meet someone worth meeting — anywhere in the world',
+        'currency' => 'USD',
+        'free_daily_likes' => '25',
+        'free_daily_supers' => '1',
+        'premium_daily_supers' => '5',
+        'allow_registration' => '1',
+        'contact_email' => '',
+        'payment_methods' => 'Mobile Money, Bank Transfer, PayPal',
+        'payment_instructions' => "Pay the plan amount using one of the methods below, then submit the transaction reference. Premium is activated as soon as our team confirms your payment.\n\nMobile Money: [your number & registered name]\nBank: [bank name, account name, account number]\nPayPal: [your PayPal email]\n\n(Admin: edit these details in Admin → Settings.)",
+    ];
+    $st = $pdo->prepare("INSERT IGNORE INTO settings (k, v) VALUES (?, ?)");
+    foreach ($defaults as $k => $v) $st->execute([$k, $v]);
+    if ((int)$pdo->query("SELECT COUNT(*) FROM plans")->fetchColumn() === 0) {
+        $p = $pdo->prepare("INSERT INTO plans (name, days, price, currency, features, sort) VALUES (?,?,?,?,?,?)");
+        $f = "Unlimited likes\nSee who liked you\nSee who viewed your profile\nMessage anyone without matching\n5 Super Likes per day\nDaily profile Boost\nIncognito mode\nPremium badge";
+        $p->execute(['1 Month', 30, 9.99, 'USD', $f, 1]);
+        $p->execute(['3 Months', 90, 24.99, 'USD', $f, 2]);
+        $p->execute(['12 Months', 365, 59.99, 'USD', $f, 3]);
+    }
+    ensure_upload_dir();
+}
+
+function ensure_upload_dir()
+{
+    if (!is_dir(UPLOAD_DIR)) @mkdir(UPLOAD_DIR, 0755, true);
+    $ht = UPLOAD_DIR . '.htaccess';
+    if (is_dir(UPLOAD_DIR) && !is_file($ht)) {
+        @file_put_contents($ht, "Options -Indexes\n<FilesMatch \"\\.(php|php\\d|phtml|phar|pl|py|cgi|sh|htaccess)$\">\n  <IfModule mod_authz_core.c>\n    Require all denied\n  </IfModule>\n  <IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n  </IfModule>\n</FilesMatch>\n");
+        @file_put_contents(UPLOAD_DIR . 'index.html', '');
+    }
+}
+
+$schemaHash = md5(json_encode(schema()) . SCHEMA_REV);
+try { $curHash = $pdo->query("SELECT v FROM settings WHERE k='schema_hash'")->fetchColumn(); } catch (PDOException $e) { $curHash = false; }
+if ($curHash !== $schemaHash) {
+    migrate($pdo);
+    $pdo->prepare("REPLACE INTO settings (k, v) VALUES ('schema_hash', ?)")->execute([$schemaHash]);
+}
+
+/* ---------------- HELPERS ---------------- */
+function db() { global $pdo; return $pdo; }
+function q($sql, $p = []) { $s = db()->prepare($sql); $s->execute($p); return $s; }
+function row($sql, $p = []) { $r = q($sql, $p)->fetch(); return $r ?: null; }
+function rows($sql, $p = []) { return q($sql, $p)->fetchAll(); }
+function val($sql, $p = []) { return q($sql, $p)->fetchColumn(); }
+function e($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
+function ip() { return substr($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0', 0, 45); }
+
+function setting($k, $d = '')
+{
+    static $c = null;
+    if ($c === null) { $c = []; foreach (rows("SELECT k, v FROM settings") as $r) $c[$r['k']] = $r['v']; }
+    return array_key_exists($k, $c) ? $c[$k] : $d;
+}
+function site() { return setting('site_name', APP_NAME); }
+
+function csrf() { if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(32)); return $_SESSION['csrf']; }
+function csrf_field() { return '<input type="hidden" name="csrf" value="' . csrf() . '">'; }
+function csrf_ok() { $t = $_POST['csrf'] ?? ''; return is_string($t) && $t !== '' && hash_equals(csrf(), $t); }
+
+function redirect($u) { header('Location: ' . $u); exit; }
+function back($fallback = '?page=discover')
+{
+    $r = $_SERVER['HTTP_REFERER'] ?? '';
+    $host = preg_replace('/:\d+$/', '', $_SERVER['HTTP_HOST'] ?? '');
+    if ($r && parse_url($r, PHP_URL_HOST) === $host) redirect($r);
+    redirect($fallback);
+}
+function flash($m, $t = 'success') { $_SESSION['flash'][] = [$t, $m]; }
+function old($k, $d = '') { return $_SESSION['old'][$k] ?? $d; }
+
+function me($refresh = false)
+{
+    static $u = false;
+    if ($u === false || $refresh) {
+        $u = null;
+        if (!empty($_SESSION['uid'])) {
+            $u = row("SELECT * FROM users WHERE id = ?", [(int)$_SESSION['uid']]);
+            if (!$u || $u['status'] !== 'active') {
+                if ($u && $u['status'] === 'banned') flash('Your account has been suspended. Contact support if you think this is a mistake.', 'error');
+                $u = null;
+                unset($_SESSION['uid']);
+            }
+        }
+    }
+    return $u;
+}
+function require_login() { if (!me()) { flash('Please log in to continue.', 'info'); redirect('?page=login'); } }
+function is_admin() { $u = me(); return $u && $u['role'] === 'admin'; }
+function premium($u) { return $u && !empty($u['premium_until']) && strtotime($u['premium_until']) > time(); }
+function age($dob) { if (!$dob) return null; try { return (new DateTime($dob))->diff(new DateTime('today'))->y; } catch (Exception $e) { return null; } }
+function online($u) { return !empty($u['last_active']) && strtotime($u['last_active']) > time() - 300; }
+function ago($dt)
+{
+    if (!$dt) return '';
+    $d = time() - strtotime($dt);
+    if ($d < 60) return 'just now';
+    if ($d < 3600) return floor($d / 60) . 'm ago';
+    if ($d < 86400) return floor($d / 3600) . 'h ago';
+    if ($d < 604800) return floor($d / 86400) . 'd ago';
+    return date('M j, Y', strtotime($dt));
+}
+function last_seen($u) { return online($u) ? 'Online now' : ($u['last_active'] ? 'Active ' . ago($u['last_active']) : 'Offline'); }
+
+function avatar($u)
+{
+    if (!empty($u['photo']) && is_file(UPLOAD_DIR . $u['photo'])) {
+        if (!empty($u['soul_first']) && isset($u['id'])) return photo_src($u, $u['photo']);
+        return UPLOAD_URL . rawurlencode($u['photo']);
+    }
+    $pal = [['#ff3d8b', '#7c3aed'], ['#f97316', '#e11d74'], ['#06b6d4', '#7c3aed'], ['#10b981', '#0ea5e9'], ['#8b5cf6', '#ec4899']];
+    $c = $pal[((int)($u['id'] ?? 0)) % count($pal)];
+    $i = mb_strtoupper(mb_substr(trim($u['name'] ?? '?'), 0, 1));
+    $svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 250"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="' . $c[0] . '"/><stop offset="1" stop-color="' . $c[1] . '"/></linearGradient></defs><rect width="200" height="250" fill="url(#g)"/><text x="100" y="155" font-size="100" text-anchor="middle" fill="#fff" fill-opacity=".92" font-family="Arial,Helvetica,sans-serif" font-weight="700">' . htmlspecialchars($i, ENT_QUOTES | ENT_XML1, 'UTF-8') . '</text></svg>';
+    return 'data:image/svg+xml;base64,' . base64_encode($svg);
+}
+
+function blocked($a, $b) { return (bool)val("SELECT 1 FROM blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?) LIMIT 1", [$a, $b, $b, $a]); }
+function matched($a, $b) { return (bool)val("SELECT 1 FROM matches WHERE user1=? AND user2=?", [min($a, $b), max($a, $b)]); }
+function can_message($me, $otherId)
+{
+    if (blocked($me['id'], $otherId)) return false;
+    if (matched($me['id'], $otherId) || premium($me)) return true;
+    return (bool)val("SELECT 1 FROM messages WHERE sender_id=? AND receiver_id=? LIMIT 1", [$otherId, $me['id']]);
+}
+
+function base_url()
+{
+    global $IS_HTTPS;
+    $path = strtok($_SERVER['REQUEST_URI'] ?? '/', '?');
+    return ($IS_HTTPS ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $path;
+}
+
+function send_mail($to, $subject, $html)
+{
+    $host = preg_replace('/^www\./', '', preg_replace('/:\d+$/', '', $_SERVER['HTTP_HOST'] ?? 'localhost'));
+    $from = 'no-reply@' . $host;
+    $headers = "MIME-Version: 1.0\r\nContent-type: text/html; charset=UTF-8\r\nFrom: " . site() . " <$from>\r\nReply-To: " . (setting('contact_email') ?: $from) . "\r\n";
+    $body = '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;padding:24px;border:1px solid #eee;border-radius:14px"><h2 style="color:#e11d74;margin:0 0 16px">' . e(site()) . '</h2>' . $html . '<p style="color:#999;font-size:12px;margin-top:28px">You received this email because you have an account on ' . e(site()) . '.</p></div>';
+    return @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $body, $headers);
+}
+
+function notify($uid, $type, $from = null, $data = '')
+{
+    q("INSERT INTO notifications (user_id, type, from_id, data) VALUES (?,?,?,?)", [$uid, $type, $from, mb_substr((string)$data, 0, 255)]);
+}
+
+function dist_km($a, $b)
+{
+    if ($a['lat'] === null || $a['lng'] === null || $b['lat'] === null || $b['lng'] === null || empty($b['show_distance'])) return null;
+    $r = 6371; $la1 = deg2rad((float)$a['lat']); $la2 = deg2rad((float)$b['lat']);
+    $dla = $la2 - $la1; $dlo = deg2rad((float)$b['lng'] - (float)$a['lng']);
+    $h = sin($dla / 2) ** 2 + cos($la1) * cos($la2) * sin($dlo / 2) ** 2;
+    $km = 2 * $r * asin(min(1, sqrt($h)));
+    return $km < 1 ? 1 : (int)round($km);
+}
+
+/* SQL fragments for listing other members */
+function excl_sql($meId)
+{
+    $meId = (int)$meId;
+    return " AND u.status='active' AND u.id<>$meId AND u.id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=$meId) AND u.id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id=$meId) ";
+}
+function incog_sql($meId)
+{
+    $meId = (int)$meId;
+    return " AND (u.incognito=0 OR u.premium_until IS NULL OR u.premium_until<NOW() OR u.id IN (SELECT from_id FROM likes WHERE to_id=$meId AND type<>'pass')) ";
+}
+function gender_sql($me)
+{
+    $s = $me['looking_for'] === 'everyone' ? '' : " AND u.gender=" . db()->quote($me['looking_for']);
+    return $s . " AND (u.looking_for='everyone' OR u.looking_for=" . db()->quote($me['gender']) . ") ";
+}
+
+function opts($k)
+{
+    static $o = [
+        'gender' => ['male' => 'Man', 'female' => 'Woman', 'other' => 'Non-binary'],
+        'looking_for' => ['female' => 'Women', 'male' => 'Men', 'everyone' => 'Everyone'],
+        'relationship_goal' => ['Long-term relationship', 'Marriage', 'Something casual', 'New friends', 'Still figuring it out'],
+        'education' => ['High school', 'College / Diploma', "Bachelor's degree", "Master's degree", 'Doctorate', 'Trade school', 'Other'],
+        'body_type' => ['Slim', 'Athletic', 'Average', 'Curvy', 'Muscular', 'A few extra pounds'],
+        'marital_status' => ['Never married', 'Divorced', 'Separated', 'Widowed'],
+        'children' => ['No children', 'Have children', 'Want children someday', "Don't want children", 'Open to children'],
+        'religion' => ['Christian', 'Muslim', 'Hindu', 'Buddhist', 'Jewish', 'Spiritual', 'Agnostic', 'Atheist', 'Other', 'Prefer not to say'],
+        'smoking' => ['Never', 'Socially', 'Regularly', 'Trying to quit'],
+        'drinking' => ['Never', 'Socially', 'Regularly'],
+        'report_reason' => ['Fake profile or scam', 'Asking for money', 'Inappropriate photos', 'Harassment or abusive messages', 'Appears to be under 18', 'Spam or advertising', 'Other'],
+    ];
+    return $o[$k];
+}
+function is_assoc($a) { return array_keys($a) !== range(0, count($a) - 1); }
+function pick($k, $v)
+{
+    $o = opts($k); $v = (string)$v;
+    if (is_assoc($o)) return isset($o[$v]) ? $v : null;
+    return in_array($v, $o, true) ? $v : null;
+}
+function options($key, $cur, $ph = null)
+{
+    $o = opts($key); $h = $ph !== null ? '<option value="">' . e($ph) . '</option>' : '';
+    $assoc = is_assoc($o);
+    foreach ($o as $k => $v) { $val = $assoc ? $k : $v; $h .= '<option value="' . e($val) . '"' . ((string)$cur === (string)$val ? ' selected' : '') . '>' . e($v) . '</option>'; }
+    return $h;
+}
+function countries()
+{
+    static $c = null;
+    if ($c === null) {
+        $c = explode('|', <<<'TXT'
+Afghanistan|Albania|Algeria|Andorra|Angola|Antigua and Barbuda|Argentina|Armenia|Australia|Austria|Azerbaijan|Bahamas|Bahrain|Bangladesh|Barbados|Belarus|Belgium|Belize|Benin|Bhutan|Bolivia|Bosnia and Herzegovina|Botswana|Brazil|Brunei|Bulgaria|Burkina Faso|Burundi|Cabo Verde|Cambodia|Cameroon|Canada|Central African Republic|Chad|Chile|China|Colombia|Comoros|Congo|Costa Rica|Cote d'Ivoire|Croatia|Cuba|Cyprus|Czechia|Democratic Republic of the Congo|Denmark|Djibouti|Dominica|Dominican Republic|Ecuador|Egypt|El Salvador|Equatorial Guinea|Eritrea|Estonia|Eswatini|Ethiopia|Fiji|Finland|France|Gabon|Gambia|Georgia|Germany|Ghana|Greece|Grenada|Guatemala|Guinea|Guinea-Bissau|Guyana|Haiti|Honduras|Hong Kong|Hungary|Iceland|India|Indonesia|Iran|Iraq|Ireland|Israel|Italy|Jamaica|Japan|Jordan|Kazakhstan|Kenya|Kiribati|Kosovo|Kuwait|Kyrgyzstan|Laos|Latvia|Lebanon|Lesotho|Liberia|Libya|Liechtenstein|Lithuania|Luxembourg|Madagascar|Malawi|Malaysia|Maldives|Mali|Malta|Marshall Islands|Mauritania|Mauritius|Mexico|Micronesia|Moldova|Monaco|Mongolia|Montenegro|Morocco|Mozambique|Myanmar|Namibia|Nauru|Nepal|Netherlands|New Zealand|Nicaragua|Niger|Nigeria|North Korea|North Macedonia|Norway|Oman|Pakistan|Palau|Palestine|Panama|Papua New Guinea|Paraguay|Peru|Philippines|Poland|Portugal|Puerto Rico|Qatar|Romania|Russia|Rwanda|Saint Kitts and Nevis|Saint Lucia|Saint Vincent and the Grenadines|Samoa|San Marino|Sao Tome and Principe|Saudi Arabia|Senegal|Serbia|Seychelles|Sierra Leone|Singapore|Slovakia|Slovenia|Solomon Islands|Somalia|South Africa|South Korea|South Sudan|Spain|Sri Lanka|Sudan|Suriname|Sweden|Switzerland|Syria|Taiwan|Tajikistan|Tanzania|Thailand|Timor-Leste|Togo|Tonga|Trinidad and Tobago|Tunisia|Turkey|Turkmenistan|Tuvalu|Uganda|Ukraine|United Arab Emirates|United Kingdom|United States|Uruguay|Uzbekistan|Vanuatu|Vatican City|Venezuela|Vietnam|Yemen|Zambia|Zimbabwe
+TXT
+        );
+    }
+    return $c;
+}
+function country_options($cur, $ph = 'Select country')
+{
+    $h = '<option value="">' . e($ph) . '</option>';
+    foreach (countries() as $c) $h .= '<option' . ($cur === $c ? ' selected' : '') . '>' . e($c) . '</option>';
+    return $h;
+}
+function tags($s, $max = 15)
+{
+    $out = [];
+    foreach (explode(',', (string)$s) as $t) {
+        $t = trim(preg_replace('/\s+/u', ' ', strip_tags($t)));
+        if ($t !== '') $out[mb_strtolower($t)] = mb_substr($t, 0, 30);
+    }
+    return implode(', ', array_slice(array_values($out), 0, $max));
+}
+function split_tags($s) { return array_filter(array_map('trim', explode(',', (string)$s)), 'strlen'); }
+
+function save_image($tmp, $prefix)
+{
+    if (!is_uploaded_file($tmp) || filesize($tmp) > MAX_UPLOAD_MB * 1048576) return null;
+    $info = @getimagesize($tmp);
+    if (!$info) return null;
+    $map = [IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png', IMAGETYPE_GIF => 'gif'];
+    if (defined('IMAGETYPE_WEBP')) $map[IMAGETYPE_WEBP] = 'webp';
+    if (!isset($map[$info[2]])) return null;
+    ensure_upload_dir();
+    $name = $prefix . '_' . bin2hex(random_bytes(12));
+    if (function_exists('imagecreatetruecolor')) {
+        $src = null;
+        switch ($info[2]) {
+            case IMAGETYPE_JPEG: $src = @imagecreatefromjpeg($tmp); break;
+            case IMAGETYPE_PNG: $src = @imagecreatefrompng($tmp); break;
+            case IMAGETYPE_GIF: $src = @imagecreatefromgif($tmp); break;
+            default: if (function_exists('imagecreatefromwebp')) $src = @imagecreatefromwebp($tmp);
+        }
+        if ($src) {
+            if ($info[2] == IMAGETYPE_JPEG && function_exists('exif_read_data')) {
+                $ex = @exif_read_data($tmp);
+                $o = $ex['Orientation'] ?? 1;
+                if ($o == 3) $src = imagerotate($src, 180, 0); elseif ($o == 6) $src = imagerotate($src, -90, 0); elseif ($o == 8) $src = imagerotate($src, 90, 0);
+            }
+            $w = imagesx($src); $h = imagesy($src); $max = 1280;
+            $s = min(1, $max / max($w, $h)); $nw = (int)round($w * $s); $nh = (int)round($h * $s);
+            $dst = imagecreatetruecolor($nw, $nh);
+            imagefill($dst, 0, 0, imagecolorallocate($dst, 255, 255, 255));
+            imagecopyresampled($dst, $src, 0, 0, 0, 0, $nw, $nh, $w, $h);
+            $ok = imagejpeg($dst, UPLOAD_DIR . $name . '.jpg', 86);
+            imagedestroy($src); imagedestroy($dst);
+            return $ok ? $name . '.jpg' : null;
+        }
+    }
+    $file = $name . '.' . $map[$info[2]];
+    return move_uploaded_file($tmp, UPLOAD_DIR . $file) ? $file : null;
+}
+function unlink_upload($f) { if ($f && strpos($f, '/') === false && strpos($f, '..') === false) { @unlink(UPLOAD_DIR . $f); $b = 'b_' . preg_replace('/\.\w+$/', '', $f) . '.jpg'; if (is_file(UPLOAD_DIR . $b)) @unlink(UPLOAD_DIR . $b); } }
+
+function moderate_image($path)
+{
+    $prov = strtolower((string)MODERATION_PROVIDER);
+    try {
+        if ($prov === 'sightengine' && SIGHTENGINE_USER && SIGHTENGINE_SECRET) {
+            $ch = curl_init('https://api.sightengine.com/1.0/check.json');
+            curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30, CURLOPT_POSTFIELDS => [
+                'media' => new CURLFile($path, 'image/jpeg', 'photo.jpg'), 'models' => 'nudity-2.1,gore-2.0', 'api_user' => SIGHTENGINE_USER, 'api_secret' => SIGHTENGINE_SECRET]]);
+            $r = json_decode((string)curl_exec($ch), true); curl_close($ch);
+            if (!is_array($r) || ($r['status'] ?? '') !== 'success') throw new Exception('Sightengine: ' . json_encode($r['error'] ?? $r));
+            $n = $r['nudity'] ?? [];
+            $explicit = max((float)($n['sexual_activity'] ?? 0), (float)($n['sexual_display'] ?? 0), (float)($n['erotica'] ?? 0), (float)($n['sextoys'] ?? 0));
+            $very = (float)($n['very_suggestive'] ?? 0);
+            $gore = (float)($r['gore']['prob'] ?? 0);
+            $score = max($explicit, $very, $gore);
+            if ($explicit >= 0.5 || $very >= 0.85 || $gore >= 0.6) return ['status' => 'rejected', 'score' => $score, 'note' => 'Nudity, sexual or graphic content detected'];
+            if ($explicit >= 0.15 || $very >= 0.5 || $gore >= 0.3) return ['status' => 'pending', 'score' => $score, 'note' => 'Borderline — needs human review'];
+            return ['status' => 'approved', 'score' => $score, 'note' => 'AI check passed'];
+        }
+        if ($prov === 'openai' && OPENAI_API_KEY) {
+            $data = 'data:image/jpeg;base64,' . base64_encode(file_get_contents($path));
+            $ch = curl_init('https://api.openai.com/v1/moderations');
+            curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30,
+                CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Authorization: Bearer ' . OPENAI_API_KEY],
+                CURLOPT_POSTFIELDS => json_encode(['model' => 'omni-moderation-latest', 'input' => [['type' => 'image_url', 'image_url' => ['url' => $data]]]])]);
+            $r = json_decode((string)curl_exec($ch), true); curl_close($ch);
+            $res = $r['results'][0] ?? null;
+            if (!$res) throw new Exception('OpenAI: ' . json_encode($r['error'] ?? $r));
+            $s = (float)($res['category_scores']['sexual'] ?? 0); $vg = (float)($res['category_scores']['violence/graphic'] ?? 0);
+            $score = max($s, $vg);
+            if ($s >= 0.5 || $vg >= 0.7 || !empty($res['categories']['sexual'])) return ['status' => 'rejected', 'score' => $score, 'note' => 'Nudity, sexual or graphic content detected'];
+            if ($s >= 0.15 || $vg >= 0.35) return ['status' => 'pending', 'score' => $score, 'note' => 'Borderline — needs human review'];
+            return ['status' => 'approved', 'score' => $score, 'note' => 'AI check passed'];
+        }
+    } catch (Throwable $e) {
+        error_log('ZAVENTRA moderation: ' . $e->getMessage());
+        return ['status' => 'pending', 'score' => null, 'note' => 'AI check unavailable — sent for human review'];
+    }
+    return MODERATION_STRICT ? ['status' => 'pending', 'score' => null, 'note' => 'Awaiting human review'] : ['status' => 'approved', 'score' => null, 'note' => 'No AI check configured'];
+}
+
+function scan_message($body)
+{
+    $b = mb_strtolower($body);
+    if (preg_match('/\b(send (me )?nudes?|nude pics?|dick pics?|sexting|sex chat|blow ?job|porn|pussy|horny)\b/u', $b)) return 'blocked';
+    if (preg_match('/\b(western union|money ?gram|gift ?cards?|itunes card|steam card|bitcoin|btc|usdt|crypto|binance|forex|investment|invest with me)\b/u', $b)
+        || preg_match('/\b(send|transfer|wire|lend|loan|borrow|need)\b.{0,40}\b(money|cash|dollars?|usd|euros?|pounds?|tsh|ksh|naira|cedis|rand|m-?pesa|airtime|fees?)\b/u', $b)
+        || preg_match('/\b(bank account|account number|card number|cvv|pin code)\b/u', $b)) return 'money';
+    if (preg_match('/\b(whats ?app|telegram|snap ?chat|wechat|signal app|kik|viber|instagram|insta)\b/u', $b)
+        || preg_match('/(\+?\d[\d\s\-().]{7,}\d)/', $b) || preg_match('/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/', $b) || preg_match('/https?:\/\//', $b)) return 'offplatform';
+    return null;
+}
+
+function revealed($a, $b)
+{
+    static $c = [];
+    $k = min($a, $b) . '-' . max($a, $b);
+    if (!isset($c[$k])) $c[$k] = (int)val("SELECT COUNT(*) FROM messages WHERE sender_id=? AND receiver_id=?", [$a, $b]) >= 3 && (int)val("SELECT COUNT(*) FROM messages WHERE sender_id=? AND receiver_id=?", [$b, $a]) >= 3;
+    return $c[$k];
+}
+
+function blurred_file($f)
+{
+    if (!$f || strpos($f, '/') !== false) return null;
+    $b = 'b_' . preg_replace('/\.\w+$/', '', $f) . '.jpg';
+    if (is_file(UPLOAD_DIR . $b)) return $b;
+    if (!function_exists('imagecreatefromstring') || !is_file(UPLOAD_DIR . $f)) return null;
+    $src = @imagecreatefromstring(file_get_contents(UPLOAD_DIR . $f));
+    if (!$src) return null;
+    $w = imagesx($src); $h = imagesy($src);
+    $tw = 18; $th = max(1, (int)round($h * $tw / $w));
+    $tiny = imagecreatetruecolor($tw, $th); imagecopyresampled($tiny, $src, 0, 0, 0, 0, $tw, $th, $w, $h);
+    $ow = 480; $oh = (int)round($h * $ow / $w);
+    $big = imagecreatetruecolor($ow, $oh); imagecopyresampled($big, $tiny, 0, 0, 0, 0, $ow, $oh, $tw, $th);
+    for ($i = 0; $i < 6; $i++) imagefilter($big, IMG_FILTER_GAUSSIAN_BLUR);
+    imagejpeg($big, UPLOAD_DIR . $b, 70);
+    imagedestroy($src); imagedestroy($tiny); imagedestroy($big);
+    return $b;
+}
+
+function refresh_primary($uid)
+{
+    $cur = val("SELECT photo FROM users WHERE id=?", [$uid]);
+    if ($cur && val("SELECT 1 FROM photos WHERE user_id=? AND filename=? AND status='approved'", [$uid, $cur])) return;
+    $next = val("SELECT filename FROM photos WHERE user_id=? AND status='approved' ORDER BY id ASC LIMIT 1", [$uid]);
+    q("UPDATE users SET photo=? WHERE id=?", [$next ?: null, $uid]);
+}
+
+function photo_src($owner, $file)
+{
+    $me = me();
+    if (!empty($owner['soul_first']) && $me && (int)$me['id'] !== (int)$owner['id'] && !revealed($me['id'], $owner['id'])) {
+        $b = blurred_file($file);
+        return $b ? UPLOAD_URL . rawurlencode($b) : avatar(['id' => $owner['id'], 'name' => $owner['name']]);
+    }
+    return UPLOAD_URL . rawurlencode($file);
+}
+
+
+function delete_user($id)
+{
+    $id = (int)$id;
+    foreach (rows("SELECT filename FROM photos WHERE user_id=?", [$id]) as $p) unlink_upload($p['filename']);
+    foreach (rows("SELECT filename FROM verifications WHERE user_id=?", [$id]) as $p) unlink_upload($p['filename']);
+    q("DELETE FROM photos WHERE user_id=?", [$id]);
+    q("DELETE FROM verifications WHERE user_id=?", [$id]);
+    q("DELETE FROM likes WHERE from_id=? OR to_id=?", [$id, $id]);
+    q("DELETE FROM matches WHERE user1=? OR user2=?", [$id, $id]);
+    q("DELETE FROM messages WHERE sender_id=? OR receiver_id=?", [$id, $id]);
+    q("DELETE FROM notifications WHERE user_id=? OR from_id=?", [$id, $id]);
+    q("DELETE FROM visits WHERE visitor_id=? OR visited_id=?", [$id, $id]);
+    q("DELETE FROM favorites WHERE user_id=? OR fav_id=?", [$id, $id]);
+    q("DELETE FROM blocks WHERE blocker_id=? OR blocked_id=?", [$id, $id]);
+    q("DELETE FROM reports WHERE reporter_id=? OR reported_id=?", [$id, $id]);
+    q("DELETE FROM api_tokens WHERE user_id=?", [$id]);
+    q("DELETE FROM spark_answers WHERE user_id=?", [$id]);
+    q("DELETE FROM safe_dates WHERE user_id=?", [$id]);
+    q("DELETE FROM users WHERE id=?", [$id]);
+}
+
+function likes_today($uid, $super = false)
+{
+    return (int)val("SELECT COUNT(*) FROM likes WHERE from_id=? AND created_at>=CURDATE() AND " . ($super ? "type='super'" : "type<>'pass'"), [$uid]);
+}
+
+/* ---------------- ROUTING STATE ---------------- */
+$page = preg_replace('/[^a-z_]/', '', strtolower($_GET['page'] ?? ''));
+
+if (($u0 = me()) && (empty($u0['last_active']) || strtotime($u0['last_active']) < time() - 60)) {
+    q("UPDATE users SET last_active=NOW(), last_ip=? WHERE id=?", [ip(), $u0['id']]);
+}
+
+/* ---------------- AJAX ---------------- */
+function json_out($d) { header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store'); echo json_encode($d); exit; }
+function msg_json($m, $meId) { return ['id' => (int)$m['id'], 'mine' => (int)$m['sender_id'] === (int)$meId, 'html' => nl2br(e($m['body'])), 'ts' => strtotime($m['created_at']) * 1000, 'flag' => $m['flag'] ?? null]; }
+
+if (isset($_GET['ajax'])) {
+    $u = me();
+    if (!$u) json_out(['ok' => false, 'error' => 'Please log in again.']);
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !csrf_ok()) json_out(['ok' => false, 'error' => 'Session expired. Refresh the page.']);
+    $a = $_GET['ajax'];
+
+    if ($a === 'counts') {
+        json_out(['ok' => true,
+            'msgs' => (int)val("SELECT COUNT(*) FROM messages WHERE receiver_id=? AND is_read=0", [$u['id']]),
+            'notifs' => (int)val("SELECT COUNT(*) FROM notifications WHERE user_id=? AND is_read=0", [$u['id']])]);
+    }
+
+    if ($a === 'like') {
+        $to = (int)($_POST['to'] ?? 0);
+        $type = in_array($_POST['type'] ?? '', ['like', 'pass', 'super'], true) ? $_POST['type'] : 'like';
+        $t = row("SELECT * FROM users WHERE id=? AND status='active'", [$to]);
+        if (!$t || $to === (int)$u['id'] || blocked($u['id'], $to)) json_out(['ok' => false, 'error' => 'This member is no longer available.']);
+        $prem = premium($u);
+        if ($type === 'super') {
+            $lim = (int)setting($prem ? 'premium_daily_supers' : 'free_daily_supers', $prem ? 5 : 1);
+            if (likes_today($u['id'], true) >= $lim) json_out(['ok' => false, 'limit' => true, 'error' => $prem ? 'You have used all your Super Likes for today.' : 'You have used your free Super Like for today. Go Premium for 5 every day.']);
+        }
+        if ($type !== 'pass' && !$prem) {
+            $lim = (int)setting('free_daily_likes', 25);
+            if ($lim > 0 && likes_today($u['id']) >= $lim) json_out(['ok' => false, 'limit' => true, 'error' => "You've reached today's free like limit. Upgrade to Premium for unlimited likes."]);
+        }
+        q("INSERT INTO likes (from_id, to_id, type) VALUES (?,?,?) ON DUPLICATE KEY UPDATE type=VALUES(type), created_at=NOW()", [$u['id'], $to, $type]);
+        $isMatch = false;
+        if ($type !== 'pass') {
+            $back = val("SELECT 1 FROM likes WHERE from_id=? AND to_id=? AND type<>'pass'", [$to, $u['id']]);
+            if ($back) {
+                $ins = q("INSERT IGNORE INTO matches (user1, user2) VALUES (?,?)", [min($u['id'], $to), max($u['id'], $to)]);
+                $isMatch = true;
+                if ($ins->rowCount() > 0) {
+                    notify($to, 'match', $u['id']);
+                    notify($u['id'], 'match', $to);
+                    if ($t['email_notify'] && !online($t)) send_mail($t['email'], "You have a new match on " . site() . "!", '<p>Hi ' . e($t['name']) . ',</p><p><b>' . e($u['name']) . '</b> liked you back — it\'s a match! Say hello now.</p><p><a href="' . e(base_url()) . '?page=chat&id=' . (int)$u['id'] . '" style="background:#e11d74;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;display:inline-block">Send a message</a></p>');
+                }
+            } else {
+                notify($to, $type === 'super' ? 'superlike' : 'like', $u['id']);
+            }
+        }
+        $left = $prem ? -1 : max(0, (int)setting('free_daily_likes', 25) - likes_today($u['id']));
+        json_out(['ok' => true, 'match' => $isMatch, 'left' => $left, 'user' => ['id' => $to, 'name' => $t['name'], 'photo' => avatar($t)], 'me' => avatar($u)]);
+    }
+
+    if ($a === 'fav') {
+        $id = (int)($_POST['id'] ?? 0);
+        if (!$id || $id === (int)$u['id']) json_out(['ok' => false]);
+        if (val("SELECT 1 FROM favorites WHERE user_id=? AND fav_id=?", [$u['id'], $id])) {
+            q("DELETE FROM favorites WHERE user_id=? AND fav_id=?", [$u['id'], $id]);
+            json_out(['ok' => true, 'fav' => false]);
+        }
+        q("INSERT IGNORE INTO favorites (user_id, fav_id) VALUES (?,?)", [$u['id'], $id]);
+        json_out(['ok' => true, 'fav' => true]);
+    }
+
+    if ($a === 'send') {
+        $to = (int)($_POST['to'] ?? 0);
+        $body = trim((string)($_POST['body'] ?? ''));
+        if ($body === '') json_out(['ok' => false, 'error' => 'Write a message first.']);
+        if (mb_strlen($body) > 2000) $body = mb_substr($body, 0, 2000);
+        $t = row("SELECT * FROM users WHERE id=? AND status='active'", [$to]);
+        if (!$t || !can_message($u, $to)) json_out(['ok' => false, 'error' => 'You can message this member once you match, or with Premium.']);
+        $firstUnread = !val("SELECT 1 FROM messages WHERE sender_id=? AND receiver_id=? AND is_read=0", [$u['id'], $to]);
+        $flag = scan_message($body);
+        if ($flag === 'blocked') json_out(['ok' => false, 'error' => 'Keep it respectful — explicit messages are not allowed on ' . site() . '.']);
+        q("INSERT INTO messages (sender_id, receiver_id, body, flag) VALUES (?,?,?,?)", [$u['id'], $to, $body, $flag]);
+        $m = row("SELECT * FROM messages WHERE id=?", [db()->lastInsertId()]);
+        if ($firstUnread && $t['email_notify'] && !online($t)) {
+            send_mail($t['email'], $u['name'] . ' sent you a message on ' . site(), '<p>Hi ' . e($t['name']) . ',</p><p>You have a new message from <b>' . e($u['name']) . '</b>.</p><p><a href="' . e(base_url()) . '?page=chat&id=' . (int)$u['id'] . '" style="background:#e11d74;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;display:inline-block">Read message</a></p>');
+        }
+        json_out(['ok' => true, 'msg' => msg_json($m, $u['id'])]);
+    }
+
+    if ($a === 'poll') {
+        $w = (int)($_POST['with'] ?? 0);
+        $after = (int)($_POST['after'] ?? 0);
+        q("UPDATE messages SET is_read=1 WHERE sender_id=? AND receiver_id=? AND is_read=0", [$w, $u['id']]);
+        $ms = rows("SELECT * FROM messages WHERE id>? AND ((sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?)) ORDER BY id ASC LIMIT 200", [$after, $u['id'], $w, $w, $u['id']]);
+        $other = row("SELECT last_active FROM users WHERE id=?", [$w]);
+        json_out(['ok' => true,
+            'msgs' => array_map(function ($m) use ($u) { return msg_json($m, $u['id']); }, $ms),
+            'seen' => (int)val("SELECT COALESCE(MAX(id),0) FROM messages WHERE sender_id=? AND receiver_id=? AND is_read=1", [$u['id'], $w]),
+            'status' => $other ? last_seen($other) : '']);
+    }
+
+    if ($a === 'geo') {
+        $lat = (float)($_POST['lat'] ?? 0); $lng = (float)($_POST['lng'] ?? 0);
+        if ($lat < -90 || $lat > 90 || $lng < -180 || $lng > 180 || ($lat == 0 && $lng == 0)) json_out(['ok' => false, 'error' => 'Invalid location.']);
+        q("UPDATE users SET lat=?, lng=? WHERE id=?", [round($lat, 4), round($lng, 4), $u['id']]);
+        json_out(['ok' => true]);
+    }
+    json_out(['ok' => false, 'error' => 'Unknown request']);
+}
+
+/* ---------------- FORM ACTIONS (POST) ---------------- */
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
+    $a = (string)$_POST['action'];
+    if (!csrf_ok()) { flash('Your session expired. Please try again.', 'error'); back(); }
+    $guest = ['register', 'login', 'forgot', 'reset'];
+    $u = me();
+    if (!in_array($a, $guest, true) && !$u) redirect('?page=login');
+    if (strpos($a, 'admin_') === 0 && !is_admin()) redirect('?page=discover');
+    $fn = 'act_' . preg_replace('/[^a-z_]/', '', $a);
+    if (function_exists($fn)) $fn($u);
+    back();
+}
+
+function act_register($u)
+{
+    $_SESSION['old'] = $_POST; unset($_SESSION['old']['password'], $_SESSION['old']['csrf']);
+    if (setting('allow_registration', '1') !== '1') { flash('New registrations are temporarily closed.', 'error'); redirect('?page=register'); }
+    $name = trim((string)($_POST['name'] ?? ''));
+    $email = strtolower(trim((string)($_POST['email'] ?? '')));
+    $pass = (string)($_POST['password'] ?? '');
+    $gender = pick('gender', $_POST['gender'] ?? '');
+    $lf = pick('looking_for', $_POST['looking_for'] ?? '');
+    $dob = (string)($_POST['dob'] ?? '');
+    $country = (string)($_POST['country'] ?? '');
+    $city = trim(strip_tags((string)($_POST['city'] ?? '')));
+    $err = [];
+    if (mb_strlen($name) < 2 || mb_strlen($name) > 60) $err[] = 'Please enter your first name (2–60 characters).';
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) $err[] = 'Please enter a valid email address.';
+    if (strlen($pass) < 8) $err[] = 'Your password must be at least 8 characters.';
+    if (!$gender || !$lf) $err[] = 'Please tell us your gender and who you would like to meet.';
+    $d = DateTime::createFromFormat('Y-m-d', $dob);
+    $ag = ($d && $d->format('Y-m-d') === $dob) ? age($dob) : null;
+    if ($ag === null || $ag < 18 || $ag > 100) $err[] = 'You must be at least 18 years old to join.';
+    if (!in_array($country, countries(), true)) $err[] = 'Please select your country.';
+    if (empty($_POST['agree'])) $err[] = 'Please confirm that you are 18+ and accept the Terms.';
+    if (!$err && val("SELECT id FROM users WHERE email=?", [$email])) $err[] = 'An account with this email already exists. Try logging in.';
+    if ($err) { foreach ($err as $m) flash($m, 'error'); redirect('?page=register'); }
+    $role = ((int)val("SELECT COUNT(*) FROM users")) === 0 ? 'admin' : 'user';
+    $min = max(18, $ag - 8); $max = min(99, $ag + 10);
+    q("INSERT INTO users (email, password, name, gender, looking_for, dob, country, city, role, pref_age_min, pref_age_max, last_active, last_ip) VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW(),?)",
+        [$email, password_hash($pass, PASSWORD_DEFAULT), strip_tags($name), $gender, $lf, $dob, $country, mb_substr($city, 0, 80), $role, $min, $max, ip()]);
+    $id = (int)db()->lastInsertId();
+    unset($_SESSION['old']);
+    session_regenerate_id(true);
+    $_SESSION['uid'] = $id;
+    flash('Welcome to ' . site() . ', ' . $name . '! Add a few great photos so people can find you.' . ($role === 'admin' ? ' You are the site Administrator.' : ''));
+    redirect('?page=edit&welcome=1');
+}
+
+function act_login($u)
+{
+    $email = strtolower(trim((string)($_POST['email'] ?? '')));
+    $pass = (string)($_POST['password'] ?? '');
+    $_SESSION['old'] = ['email' => $email];
+    $la = row("SELECT * FROM login_attempts WHERE ip=?", [ip()]);
+    if ($la && $la['attempts'] >= 6 && strtotime($la['last_at']) > time() - 900) { flash('Too many failed attempts. Please wait 15 minutes and try again.', 'error'); redirect('?page=login'); }
+    $usr = row("SELECT * FROM users WHERE email=?", [$email]);
+    if ($usr && password_verify($pass, $usr['password'])) {
+        if ($usr['status'] === 'banned') { flash('Your account has been suspended.', 'error'); redirect('?page=login'); }
+        q("DELETE FROM login_attempts WHERE ip=?", [ip()]);
+        if (password_needs_rehash($usr['password'], PASSWORD_DEFAULT)) q("UPDATE users SET password=? WHERE id=?", [password_hash($pass, PASSWORD_DEFAULT), $usr['id']]);
+        session_regenerate_id(true);
+        $_SESSION['uid'] = (int)$usr['id'];
+        unset($_SESSION['old']);
+        q("UPDATE users SET last_active=NOW(), last_ip=? WHERE id=?", [ip(), $usr['id']]);
+        redirect('?page=discover');
+    }
+    q("INSERT INTO login_attempts (ip, attempts, last_at) VALUES (?, 1, NOW()) ON DUPLICATE KEY UPDATE attempts=IF(last_at < NOW() - INTERVAL 15 MINUTE, 1, attempts+1), last_at=NOW()", [ip()]);
+    flash('Incorrect email or password.', 'error');
+    redirect('?page=login');
+}
+
+function act_forgot($u)
+{
+    $email = strtolower(trim((string)($_POST['email'] ?? '')));
+    $usr = row("SELECT * FROM users WHERE email=? AND status='active'", [$email]);
+    if ($usr) {
+        $tok = bin2hex(random_bytes(32));
+        q("UPDATE users SET reset_token=?, reset_expires=DATE_ADD(NOW(), INTERVAL 1 HOUR) WHERE id=?", [hash('sha256', $tok), $usr['id']]);
+        $link = base_url() . '?page=reset&token=' . $tok;
+        send_mail($usr['email'], 'Reset your ' . site() . ' password', '<p>Hi ' . e($usr['name']) . ',</p><p>We received a request to reset your password. This link is valid for 1 hour:</p><p><a href="' . e($link) . '" style="background:#e11d74;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;display:inline-block">Choose a new password</a></p><p>If you did not request this, you can ignore this email.</p>');
+    }
+    flash('If that email is registered, a reset link is on its way. Check your inbox and spam folder.', 'info');
+    redirect('?page=login');
+}
+
+function act_reset($u)
+{
+    $tok = (string)($_POST['token'] ?? '');
+    $pass = (string)($_POST['password'] ?? '');
+    $usr = $tok ? row("SELECT * FROM users WHERE reset_token=? AND reset_expires>NOW()", [hash('sha256', $tok)]) : null;
+    if (!$usr) { flash('This reset link is invalid or has expired.', 'error'); redirect('?page=forgot'); }
+    if (strlen($pass) < 8 || $pass !== ($_POST['password2'] ?? '')) { flash('Passwords must match and be at least 8 characters.', 'error'); redirect('?page=reset&token=' . urlencode($tok)); }
+    q("UPDATE users SET password=?, reset_token=NULL, reset_expires=NULL WHERE id=?", [password_hash($pass, PASSWORD_DEFAULT), $usr['id']]);
+    flash('Password updated. You can now log in.');
+    redirect('?page=login');
+}
+
+function act_save_profile($u)
+{
+    $f = [];
+    $name = trim(strip_tags((string)($_POST['name'] ?? '')));
+    if (mb_strlen($name) >= 2 && mb_strlen($name) <= 60) $f['name'] = $name; else flash('Name must be 2–60 characters.', 'error');
+    $f['headline'] = mb_substr(trim(strip_tags((string)($_POST['headline'] ?? ''))), 0, 120);
+    $f['bio'] = mb_substr(trim(strip_tags((string)($_POST['bio'] ?? ''))), 0, 2000);
+    if ($g = pick('gender', $_POST['gender'] ?? '')) $f['gender'] = $g;
+    if ($l = pick('looking_for', $_POST['looking_for'] ?? '')) $f['looking_for'] = $l;
+    $dob = (string)($_POST['dob'] ?? '');
+    $d = DateTime::createFromFormat('Y-m-d', $dob);
+    if ($d && $d->format('Y-m-d') === $dob && ($ag = age($dob)) >= 18 && $ag <= 100) $f['dob'] = $dob; elseif ($dob !== (string)$u['dob']) flash('You must be 18 or older — date of birth not changed.', 'error');
+    $c = (string)($_POST['country'] ?? '');
+    if (in_array($c, countries(), true)) $f['country'] = $c;
+    $f['city'] = mb_substr(trim(strip_tags((string)($_POST['city'] ?? ''))), 0, 80);
+    $f['occupation'] = mb_substr(trim(strip_tags((string)($_POST['occupation'] ?? ''))), 0, 100);
+    foreach (['education', 'body_type', 'relationship_goal', 'marital_status', 'children', 'religion', 'smoking', 'drinking'] as $k) $f[$k] = pick($k, $_POST[$k] ?? '');
+    $h = (int)($_POST['height_cm'] ?? 0);
+    $f['height_cm'] = ($h >= 120 && $h <= 230) ? $h : null;
+    $f['languages'] = tags($_POST['languages'] ?? '', 8);
+    $f['interests'] = tags($_POST['interests'] ?? '', 15);
+    $mn = max(18, min(99, (int)($_POST['pref_age_min'] ?? 18)));
+    $mx = max(18, min(99, (int)($_POST['pref_age_max'] ?? 60)));
+    if ($mn > $mx) { $t = $mn; $mn = $mx; $mx = $t; }
+    $f['pref_age_min'] = $mn; $f['pref_age_max'] = $mx;
+    $pc = (string)($_POST['pref_country'] ?? '');
+    $f['pref_country'] = in_array($pc, countries(), true) ? $pc : null;
+    $sets = []; $vals = [];
+    foreach ($f as $k => $v) { $sets[] = "`$k`=?"; $vals[] = ($v === '' ? null : $v); }
+    $vals[] = $u['id'];
+    q("UPDATE users SET " . implode(', ', $sets) . " WHERE id=?", $vals);
+    flash('Your profile has been saved.');
+    redirect('?page=edit');
+}
+
+function act_upload_photos($u)
+{
+    $count = (int)val("SELECT COUNT(*) FROM photos WHERE user_id=?", [$u['id']]);
+    $files = $_FILES['photos'] ?? null;
+    if (!$files || !is_array($files['name'])) { flash('Choose at least one photo.', 'error'); redirect('?page=edit#photos'); }
+    $added = 0; $failed = 0; $pending = 0; $rejected = 0;
+    foreach ($files['name'] as $i => $n) {
+        if ($files['error'][$i] === UPLOAD_ERR_NO_FILE) continue;
+        if ($count >= MAX_PHOTOS) { flash('You can have up to ' . MAX_PHOTOS . ' photos.', 'info'); break; }
+        if ($files['error'][$i] !== UPLOAD_ERR_OK) { $failed++; continue; }
+        $fn = save_image($files['tmp_name'][$i], 'p' . $u['id']);
+        if (!$fn) { $failed++; continue; }
+        $m = moderate_image(UPLOAD_DIR . $fn);
+        if ((int)$u['mod_strikes'] >= 3 && $m['status'] === 'approved') { $m['status'] = 'pending'; $m['note'] = 'Account under review'; }
+        if ($m['status'] === 'rejected') { unlink_upload($fn); q("UPDATE users SET mod_strikes=mod_strikes+1 WHERE id=?", [$u['id']]); $rejected++; continue; }
+        q("INSERT INTO photos (user_id, filename, status, mod_score, mod_note) VALUES (?,?,?,?,?)", [$u['id'], $fn, $m['status'], $m['score'], $m['note']]);
+        if ($m['status'] === 'approved') { refresh_primary($u['id']); $added++; } else $pending++;
+        $count++;
+    }
+    if ($added) flash($added . ' photo' . ($added > 1 ? 's' : '') . ' uploaded.');
+    if ($pending) flash($pending . ' photo' . ($pending > 1 ? 's are' : ' is') . ' being reviewed and will appear once approved.', 'info');
+    if ($rejected) flash($rejected . ' photo' . ($rejected > 1 ? 's were' : ' was') . ' not accepted. Nudity, sexual or graphic content is not allowed on ' . site() . '.', 'error');
+    if ($failed) flash($failed . ' file(s) could not be uploaded. Use JPG, PNG or WEBP images under ' . MAX_UPLOAD_MB . ' MB.', 'error');
+    redirect('?page=edit#photos');
+}
+
+function act_set_primary($u)
+{
+    $p = row("SELECT * FROM photos WHERE id=? AND user_id=? AND status='approved'", [(int)($_POST['photo_id'] ?? 0), $u['id']]);
+    if ($p) { q("UPDATE users SET photo=? WHERE id=?", [$p['filename'], $u['id']]); flash('Main photo updated.'); }
+    redirect('?page=edit#photos');
+}
+
+function remove_photo($p)
+{
+    unlink_upload($p['filename']);
+    q("DELETE FROM photos WHERE id=?", [$p['id']]);
+    refresh_primary($p['user_id']);
+}
+function act_delete_photo($u)
+{
+    $p = row("SELECT * FROM photos WHERE id=? AND user_id=?", [(int)($_POST['photo_id'] ?? 0), $u['id']]);
+    if ($p) { remove_photo($p); flash('Photo deleted.'); }
+    redirect('?page=edit#photos');
+}
+
+function act_request_verification($u)
+{
+    if ($u['is_verified']) redirect('?page=edit');
+    if (empty($_FILES['selfie']['tmp_name']) || $_FILES['selfie']['error'] !== UPLOAD_ERR_OK) { flash('Please take or choose a selfie.', 'error'); redirect('?page=edit#verify'); }
+    $fn = save_image($_FILES['selfie']['tmp_name'], 'v' . $u['id']);
+    if (!$fn) { flash('That image could not be used. Try a clear JPG or PNG selfie.', 'error'); redirect('?page=edit#verify'); }
+    foreach (rows("SELECT * FROM verifications WHERE user_id=? AND status='pending'", [$u['id']]) as $old) { unlink_upload($old['filename']); q("DELETE FROM verifications WHERE id=?", [$old['id']]); }
+    q("INSERT INTO verifications (user_id, filename) VALUES (?,?)", [$u['id'], $fn]);
+    flash('Thanks! Your verification selfie was sent for review.');
+    redirect('?page=edit#verify');
+}
+
+function act_block($u)
+{
+    $id = (int)($_POST['id'] ?? 0);
+    if ($id && $id !== (int)$u['id']) {
+        q("INSERT IGNORE INTO blocks (blocker_id, blocked_id) VALUES (?,?)", [$u['id'], $id]);
+        q("DELETE FROM matches WHERE user1=? AND user2=?", [min($u['id'], $id), max($u['id'], $id)]);
+        q("DELETE FROM favorites WHERE (user_id=? AND fav_id=?) OR (user_id=? AND fav_id=?)", [$u['id'], $id, $id, $u['id']]);
+        flash('Member blocked. They can no longer see your profile or contact you.');
+    }
+    redirect('?page=discover');
+}
+function act_unblock($u) { q("DELETE FROM blocks WHERE blocker_id=? AND blocked_id=?", [$u['id'], (int)($_POST['id'] ?? 0)]); flash('Member unblocked.'); redirect('?page=settings#blocked'); }
+
+function act_report($u)
+{
+    $id = (int)($_POST['id'] ?? 0);
+    $reason = pick('report_reason', $_POST['reason'] ?? '');
+    if (!$id || !$reason || $id === (int)$u['id']) { flash('Please choose a reason for your report.', 'error'); back(); }
+    q("INSERT INTO reports (reporter_id, reported_id, reason, details) VALUES (?,?,?,?)", [$u['id'], $id, $reason, mb_substr(trim(strip_tags((string)($_POST['details'] ?? ''))), 0, 2000)]);
+    if (!empty($_POST['also_block'])) act_block($u);
+    flash('Thank you. Our safety team will review this report.');
+    back();
+}
+
+function act_unmatch($u)
+{
+    $id = (int)($_POST['id'] ?? 0);
+    q("DELETE FROM matches WHERE user1=? AND user2=?", [min($u['id'], $id), max($u['id'], $id)]);
+    q("UPDATE likes SET type='pass' WHERE from_id=? AND to_id=?", [$u['id'], $id]);
+    flash('You have unmatched.');
+    redirect('?page=matches');
+}
+
+function act_change_password($u)
+{
+    if (!password_verify((string)($_POST['current'] ?? ''), $u['password'])) { flash('Your current password is incorrect.', 'error'); redirect('?page=settings'); }
+    $n = (string)($_POST['new'] ?? '');
+    if (strlen($n) < 8 || $n !== ($_POST['new2'] ?? '')) { flash('New passwords must match and be at least 8 characters.', 'error'); redirect('?page=settings'); }
+    q("UPDATE users SET password=? WHERE id=?", [password_hash($n, PASSWORD_DEFAULT), $u['id']]);
+    session_regenerate_id(true);
+    flash('Password changed.');
+    redirect('?page=settings');
+}
+
+function act_change_email($u)
+{
+    $email = strtolower(trim((string)($_POST['email'] ?? '')));
+    if (!password_verify((string)($_POST['password'] ?? ''), $u['password'])) { flash('Password is incorrect.', 'error'); redirect('?page=settings'); }
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) { flash('Enter a valid email.', 'error'); redirect('?page=settings'); }
+    if (val("SELECT id FROM users WHERE email=? AND id<>?", [$email, $u['id']])) { flash('That email is already in use.', 'error'); redirect('?page=settings'); }
+    q("UPDATE users SET email=? WHERE id=?", [$email, $u['id']]);
+    flash('Email updated.');
+    redirect('?page=settings');
+}
+
+function act_save_privacy($u)
+{
+    $inc = (!empty($_POST['incognito']) && premium($u)) ? 1 : 0;
+    if (!empty($_POST['incognito']) && !premium($u)) flash('Incognito mode is a Premium feature.', 'info');
+    q("UPDATE users SET hide_age=?, show_distance=?, email_notify=?, incognito=? WHERE id=?", [empty($_POST['hide_age']) ? 0 : 1, empty($_POST['show_distance']) ? 0 : 1, empty($_POST['email_notify']) ? 0 : 1, $inc, $u['id']]);
+    flash('Privacy settings saved.');
+    redirect('?page=settings');
+}
+
+function act_delete_account($u)
+{
+    if (!password_verify((string)($_POST['password'] ?? ''), $u['password'])) { flash('Password is incorrect.', 'error'); redirect('?page=settings#danger'); }
+    if ($u['role'] === 'admin' && (int)val("SELECT COUNT(*) FROM users WHERE role='admin'") <= 1) { flash('You are the only administrator. Make another member admin before deleting your account.', 'error'); redirect('?page=settings#danger'); }
+    delete_user($u['id']);
+    $_SESSION = [];
+    session_regenerate_id(true);
+    flash('Your account and all your data have been deleted. We wish you the best.', 'info');
+    redirect('?page=home');
+}
+
+function act_buy_plan($u)
+{
+    $p = row("SELECT * FROM plans WHERE id=? AND active=1", [(int)($_POST['plan_id'] ?? 0)]);
+    $method = mb_substr(trim(strip_tags((string)($_POST['method'] ?? ''))), 0, 60);
+    $ref = mb_substr(trim(strip_tags((string)($_POST['reference'] ?? ''))), 0, 120);
+    if (!$p || $method === '' || mb_strlen($ref) < 4) { flash('Choose a plan, a payment method and enter your transaction reference.', 'error'); redirect('?page=premium'); }
+    if (val("SELECT 1 FROM payments WHERE reference=? AND status<>'rejected'", [$ref])) { flash('This transaction reference has already been submitted.', 'error'); redirect('?page=premium'); }
+    q("INSERT INTO payments (user_id, plan_id, amount, currency, method, reference) VALUES (?,?,?,?,?,?)", [$u['id'], $p['id'], $p['price'], $p['currency'], $method, $ref]);
+    foreach (rows("SELECT id FROM users WHERE role='admin'") as $ad) notify($ad['id'], 'admin_payment', $u['id'], $p['name'] . ' — ' . $p['currency'] . ' ' . $p['price']);
+    flash('Payment submitted! Premium will be activated as soon as it is confirmed.');
+    redirect('?page=premium');
+}
+
+function act_boost($u)
+{
+    if (!premium($u)) { flash('Boost is a Premium feature.', 'info'); redirect('?page=premium'); }
+    if ($u['boost_until'] && strtotime($u['boost_until']) > time() - 86400 + 1800) { flash('You can boost once every 24 hours. Your next boost is available ' . date('M j, H:i', strtotime($u['boost_until']) + 86400 - 1800) . ' UTC.', 'info'); back(); }
+    q("UPDATE users SET boost_until=DATE_ADD(NOW(), INTERVAL 30 MINUTE) WHERE id=?", [$u['id']]);
+    flash('Boost activated! Your profile is shown first to people for the next 30 minutes.');
+    back();
+}
+
+function act_read_notifications($u) { q("UPDATE notifications SET is_read=1 WHERE user_id=?", [$u['id']]); redirect('?page=notifications'); }
+
+/* ---- admin actions ---- */
+function act_admin_user($u)
+{
+    $id = (int)($_POST['id'] ?? 0); $op = (string)($_POST['op'] ?? '');
+    $t = row("SELECT * FROM users WHERE id=?", [$id]);
+    if (!$t) back();
+    if ($id === (int)$u['id'] && in_array($op, ['ban', 'delete', 'remove_admin'], true)) { flash('You cannot do that to your own account.', 'error'); back(); }
+    switch ($op) {
+        case 'ban': q("UPDATE users SET status='banned' WHERE id=?", [$id]); flash($t['name'] . ' has been banned.'); break;
+        case 'unban': q("UPDATE users SET status='active' WHERE id=?", [$id]); flash($t['name'] . ' is active again.'); break;
+        case 'verify': q("UPDATE users SET is_verified=1 WHERE id=?", [$id]); notify($id, 'verified'); flash('Member verified.'); break;
+        case 'unverify': q("UPDATE users SET is_verified=0 WHERE id=?", [$id]); flash('Verification removed.'); break;
+        case 'premium':
+            $days = max(1, min(3650, (int)($_POST['days'] ?? 30)));
+            q("UPDATE users SET premium_until=DATE_ADD(GREATEST(COALESCE(premium_until, NOW()), NOW()), INTERVAL $days DAY) WHERE id=?", [$id]);
+            notify($id, 'premium', null, "$days days");
+            flash("Granted $days days of Premium to " . $t['name'] . '.'); break;
+        case 'revoke_premium': q("UPDATE users SET premium_until=NULL, incognito=0 WHERE id=?", [$id]); flash('Premium revoked.'); break;
+        case 'make_admin': q("UPDATE users SET role='admin' WHERE id=?", [$id]); flash($t['name'] . ' is now an administrator.'); break;
+        case 'remove_admin': q("UPDATE users SET role='user' WHERE id=?", [$id]); flash('Admin rights removed.'); break;
+        case 'delete': delete_user($id); flash('Member deleted.'); break;
+    }
+    back('?page=admin&tab=users');
+}
+function act_admin_report($u)
+{
+    $r = row("SELECT * FROM reports WHERE id=?", [(int)($_POST['id'] ?? 0)]);
+    if (!$r) back();
+    $op = $_POST['op'] ?? '';
+    if ($op === 'ban') { q("UPDATE users SET status='banned' WHERE id=?", [$r['reported_id']]); q("UPDATE reports SET status='resolved' WHERE reported_id=? AND status='open'", [$r['reported_id']]); flash('Member banned and reports resolved.'); }
+    elseif ($op === 'resolve') { q("UPDATE reports SET status='resolved' WHERE id=?", [$r['id']]); flash('Report resolved.'); }
+    elseif ($op === 'dismiss') { q("UPDATE reports SET status='dismissed' WHERE id=?", [$r['id']]); flash('Report dismissed.'); }
+    back('?page=admin&tab=reports');
+}
+function act_admin_payment($u)
+{
+    $p = row("SELECT p.*, pl.days, pl.name AS plan_name FROM payments p LEFT JOIN plans pl ON pl.id=p.plan_id WHERE p.id=? AND p.status='pending'", [(int)($_POST['id'] ?? 0)]);
+    if (!$p) back();
+    if (($_POST['op'] ?? '') === 'approve') {
+        $days = max(1, (int)($p['days'] ?: 30));
+        q("UPDATE users SET premium_until=DATE_ADD(GREATEST(COALESCE(premium_until, NOW()), NOW()), INTERVAL $days DAY) WHERE id=?", [$p['user_id']]);
+        q("UPDATE payments SET status='approved', reviewed_at=NOW() WHERE id=?", [$p['id']]);
+        notify($p['user_id'], 'premium', null, "$days days");
+        flash('Payment approved and Premium activated.');
+    } else {
+        q("UPDATE payments SET status='rejected', reviewed_at=NOW() WHERE id=?", [$p['id']]);
+        notify($p['user_id'], 'payment_rejected', null, $p['reference']);
+        flash('Payment rejected.');
+    }
+    back('?page=admin&tab=payments');
+}
+function act_admin_verification($u)
+{
+    $v = row("SELECT * FROM verifications WHERE id=? AND status='pending'", [(int)($_POST['id'] ?? 0)]);
+    if (!$v) back();
+    if (($_POST['op'] ?? '') === 'approve') {
+        q("UPDATE users SET is_verified=1 WHERE id=?", [$v['user_id']]);
+        q("UPDATE verifications SET status='approved', filename=NULL WHERE id=?", [$v['id']]);
+        notify($v['user_id'], 'verified');
+        flash('Member verified.');
+    } else {
+        q("UPDATE verifications SET status='rejected', filename=NULL WHERE id=?", [$v['id']]);
+        notify($v['user_id'], 'verification_rejected');
+        flash('Verification rejected.');
+    }
+    unlink_upload($v['filename']);
+    back('?page=admin&tab=verifications');
+}
+function act_admin_photo_review($u)
+{
+    $p = row("SELECT * FROM photos WHERE id=? AND status='pending'", [(int)($_POST['id'] ?? 0)]);
+    if (!$p) back('?page=admin&tab=photos');
+    if (($_POST['op'] ?? '') === 'approve') {
+        q("UPDATE photos SET status='approved', mod_note='Approved by moderator' WHERE id=?", [$p['id']]);
+        refresh_primary($p['user_id']);
+        notify($p['user_id'], 'photo_approved');
+        flash('Photo approved and published.');
+    } else {
+        unlink_upload($p['filename']);
+        q("DELETE FROM photos WHERE id=?", [$p['id']]);
+        q("UPDATE users SET mod_strikes=mod_strikes+1 WHERE id=?", [$p['user_id']]);
+        refresh_primary($p['user_id']);
+        notify($p['user_id'], 'photo_rejected');
+        flash('Photo rejected and deleted.');
+    }
+    back('?page=admin&tab=photos');
+}
+function act_admin_photo_delete($u)
+{
+    $p = row("SELECT * FROM photos WHERE id=?", [(int)($_POST['id'] ?? 0)]);
+    if ($p) { remove_photo($p); flash('Photo removed.'); }
+    back('?page=admin&tab=photos');
+}
+function act_admin_plan_save($u)
+{
+    $id = (int)($_POST['id'] ?? 0);
+    $d = [mb_substr(trim(strip_tags((string)($_POST['name'] ?? 'Plan'))), 0, 60), max(1, (int)($_POST['days'] ?? 30)), max(0, round((float)($_POST['price'] ?? 0), 2)),
+        strtoupper(mb_substr(preg_replace('/[^A-Za-z]/', '', (string)($_POST['currency'] ?? 'USD')), 0, 8)) ?: 'USD', mb_substr(trim(strip_tags((string)($_POST['features'] ?? ''))), 0, 2000), empty($_POST['active']) ? 0 : 1, (int)($_POST['sort'] ?? 0)];
+    if ($id) { $d[] = $id; q("UPDATE plans SET name=?, days=?, price=?, currency=?, features=?, active=?, sort=? WHERE id=?", $d); }
+    else q("INSERT INTO plans (name, days, price, currency, features, active, sort) VALUES (?,?,?,?,?,?,?)", $d);
+    flash('Plan saved.');
+    back('?page=admin&tab=plans');
+}
+function act_admin_plan_delete($u) { q("DELETE FROM plans WHERE id=?", [(int)($_POST['id'] ?? 0)]); flash('Plan deleted.'); back('?page=admin&tab=plans'); }
+function act_admin_settings($u)
+{
+    $keys = ['site_name', 'tagline', 'currency', 'free_daily_likes', 'free_daily_supers', 'premium_daily_supers', 'contact_email', 'payment_methods', 'payment_instructions'];
+    foreach ($keys as $k) if (isset($_POST[$k])) q("REPLACE INTO settings (k, v) VALUES (?,?)", [$k, mb_substr(trim(strip_tags((string)$_POST[$k])), 0, 5000)]);
+    q("REPLACE INTO settings (k, v) VALUES ('allow_registration', ?)", [empty($_POST['allow_registration']) ? '0' : '1']);
+    flash('Settings saved.');
+    back('?page=admin&tab=settings');
+}
+function act_admin_broadcast($u)
+{
+    $msg = mb_substr(trim(strip_tags((string)($_POST['message'] ?? ''))), 0, 250);
+    if ($msg === '') back();
+    q("INSERT INTO notifications (user_id, type, data) SELECT id, 'system', ? FROM users WHERE status='active'", [$msg]);
+    flash('Announcement sent to all active members.');
+    back('?page=admin&tab=settings');
+}
+
+/* ---------------- PAGE ROUTER ---------------- */
+if ($page === 'logout') {
+    if (hash_equals(csrf(), (string)($_GET['t'] ?? ''))) { $_SESSION = []; session_regenerate_id(true); flash('You have been logged out. See you soon!', 'info'); }
+    redirect('?page=home');
+}
+$PUBLIC = ['home', 'login', 'register', 'forgot', 'reset', 'terms', 'privacy', 'safety'];
+$PRIVATE = ['discover', 'search', 'profile', 'edit', 'matches', 'messages', 'chat', 'likes', 'notifications', 'premium', 'settings', 'admin'];
+if ($page === '') $page = me() ? 'discover' : 'home';
+if (me() && in_array($page, ['home', 'login', 'register', 'forgot'], true)) redirect('?page=discover');
+if (in_array($page, $PRIVATE, true)) { require_login(); if ($page === 'admin' && !is_admin()) redirect('?page=discover'); }
+if (!in_array($page, array_merge($PUBLIC, $PRIVATE), true)) { http_response_code(404); $page = '404'; }
+$fn = 'page_' . ($page === '404' ? 'notfound' : $page);
+$fn();
+unset($_SESSION['old']);
+exit;
+
+/* =====================================================================
+ *  LAYOUT
+ * ===================================================================== */
+function layout_top($title, $active = '')
+{
+    $u = me();
+    $um = $u ? (int)val("SELECT COUNT(*) FROM messages WHERE receiver_id=? AND is_read=0", [$u['id']]) : 0;
+    $un = $u ? (int)val("SELECT COUNT(*) FROM notifications WHERE user_id=? AND is_read=0", [$u['id']]) : 0;
+    $badge = function ($k, $n) { return '<span class="badge" data-badge="' . $k . '"' . ($n ? '' : ' style="display:none"') . '>' . ($n > 99 ? '99+' : $n) . '</span>'; };
+    $nav = function ($p, $icon, $label, $extra = '') use ($active) { return '<a href="?page=' . $p . '" class="' . ($active === $p ? 'active' : '') . '"><i class="fa-solid ' . $icon . '"></i><span>' . $label . '</span>' . $extra . '</a>'; };
+    ?><!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title><?= e($title) ?> · <?= e(site()) ?></title>
+<meta name="description" content="<?= e(site()) ?> — <?= e(setting('tagline')) ?>. Join free and connect with real singles around the world.">
+<meta name="theme-color" content="#e11d74">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='26' fill='%23e11d74'/><text x='50' y='70' font-size='60' text-anchor='middle' fill='white' font-family='Arial' font-weight='bold'>Z</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<style><?php css(); ?></style>
+</head>
+<body class="<?= $u ? 'app' : 'public' ?>">
+<header class="topnav">
+  <div class="container">
+    <a class="logo" href="./"><span class="mark"><i class="fa-solid fa-heart"></i></span><?= e(site()) ?></a>
+    <?php if ($u): ?>
+      <nav class="navlinks">
+        <?= $nav('discover', 'fa-fire', 'Discover') ?>
+        <?= $nav('search', 'fa-magnifying-glass', 'Search') ?>
+        <?= $nav('matches', 'fa-heart', 'Matches') ?>
+        <?= $nav('messages', 'fa-comment-dots', 'Messages', $badge('msgs', $um)) ?>
+        <?= $nav('likes', 'fa-star', 'Likes') ?>
+      </nav>
+      <div class="nav-right">
+        <?php if (!premium($u)): ?><a class="btn btn-gold btn-sm hide-sm" href="?page=premium"><i class="fa-solid fa-crown"></i> Go Premium</a><?php endif; ?>
+        <a class="nav-ico" href="?page=notifications" title="Notifications"><i class="fa-solid fa-bell"></i><?= $badge('notifs', $un) ?></a>
+        <details class="dropdown">
+          <summary><img class="av" src="<?= e(avatar($u)) ?>" alt=""></summary>
+          <div class="menu">
+            <div class="menu-head"><b><?= e($u['name']) ?></b><small><?= premium($u) ? '<span class="premium-badge">PREMIUM</span>' : 'Free member' ?></small></div>
+            <a href="?page=profile&id=<?= (int)$u['id'] ?>"><i class="fa-regular fa-user"></i> View my profile</a>
+            <a href="?page=edit"><i class="fa-regular fa-pen-to-square"></i> Edit profile & photos</a>
+            <a href="?page=likes&tab=visitors"><i class="fa-regular fa-eye"></i> Profile visitors</a>
+            <a href="?page=likes&tab=favorites"><i class="fa-regular fa-bookmark"></i> Favorites</a>
+            <a href="?page=premium"><i class="fa-solid fa-crown"></i> Premium</a>
+            <a href="?page=settings"><i class="fa-solid fa-gear"></i> Settings & privacy</a>
+            <a href="?page=safety"><i class="fa-solid fa-shield-heart"></i> Safety tips</a>
+            <?php if ($u['role'] === 'admin'): ?><hr><a href="?page=admin"><i class="fa-solid fa-gauge-high"></i> Admin panel</a><?php endif; ?>
+            <hr><a href="?page=logout&t=<?= csrf() ?>"><i class="fa-solid fa-arrow-right-from-bracket"></i> Log out</a>
+          </div>
+        </details>
+      </div>
+    <?php else: ?>
+      <nav class="navlinks public-links">
+        <a href="./#features">Features</a><a href="./#how">How it works</a><a href="?page=safety">Safety</a>
+      </nav>
+      <div class="nav-right">
+        <a class="btn btn-ghost btn-sm" href="?page=login">Log in</a>
+        <a class="btn btn-primary btn-sm" href="?page=register">Join free</a>
+      </div>
+    <?php endif; ?>
+  </div>
+</header>
+<?php if (!empty($_SESSION['flash'])): ?>
+<div class="flashes"><?php foreach ($_SESSION['flash'] as $f): ?><div class="flash <?= e($f[0]) ?>"><i class="fa-solid <?= $f[0] === 'error' ? 'fa-circle-exclamation' : ($f[0] === 'info' ? 'fa-circle-info' : 'fa-circle-check') ?>"></i><span><?= e($f[1]) ?></span><button class="flash-x" onclick="this.parentNode.remove()">&times;</button></div><?php endforeach; ?></div>
+<?php $_SESSION['flash'] = []; endif; ?>
+<?php
+}
+
+function layout_bottom($active = '')
+{
+    $u = me();
+    if ($u):
+        $um = (int)val("SELECT COUNT(*) FROM messages WHERE receiver_id=? AND is_read=0", [$u['id']]); ?>
+<nav class="bottomnav">
+  <a href="?page=discover" class="<?= $active === 'discover' ? 'active' : '' ?>"><i class="fa-solid fa-fire"></i><span>Discover</span></a>
+  <a href="?page=search" class="<?= $active === 'search' ? 'active' : '' ?>"><i class="fa-solid fa-magnifying-glass"></i><span>Search</span></a>
+  <a href="?page=likes" class="<?= $active === 'likes' ? 'active' : '' ?>"><i class="fa-solid fa-star"></i><span>Likes</span></a>
+  <a href="?page=matches" class="<?= $active === 'matches' ? 'active' : '' ?>"><i class="fa-solid fa-heart"></i><span>Matches</span></a>
+  <a href="?page=messages" class="<?= $active === 'messages' ? 'active' : '' ?>"><i class="fa-solid fa-comment-dots"></i><span>Chats</span><span class="badge" data-badge="msgs"<?= $um ? '' : ' style="display:none"' ?>><?= $um ?></span></a>
+</nav>
+    <?php else: ?>
+<footer class="footer">
+  <div class="container footer-grid">
+    <div><a class="logo" href="./"><span class="mark"><i class="fa-solid fa-heart"></i></span><?= e(site()) ?></a><p class="muted mt-sm"><?= e(setting('tagline')) ?>.</p></div>
+    <div><h4>Company</h4><a href="./#features">Features</a><a href="?page=register">Join free</a><a href="?page=login">Log in</a></div>
+    <div><h4>Trust & Safety</h4><a href="?page=safety">Safety tips</a><a href="?page=terms">Terms of Service</a><a href="?page=privacy">Privacy Policy</a></div>
+    <div><h4>Contact</h4><?php if (setting('contact_email')): ?><a href="mailto:<?= e(setting('contact_email')) ?>"><?= e(setting('contact_email')) ?></a><?php endif; ?><span class="muted small">Members must be 18+.</span></div>
+  </div>
+  <div class="container footer-bottom">© <?= date('Y') ?> <?= e(site()) ?>. All rights reserved.</div>
+</footer>
+    <?php endif; ?>
+<div class="toast" id="toast"></div>
+<script>window.Z = {csrf: <?= json_encode(csrf()) ?>, logged: <?= $u ? 'true' : 'false' ?>, premium: <?= premium($u) ? 'true' : 'false' ?>};</script>
+<script><?php js(); ?></script>
+</body>
+</html>
+<?php
+}
+
+function user_card($c, $me, $extra = '', $blur = false)
+{
+    $a = age($c['dob']);
+    $d = $me ? dist_km($me, $c) : null;
+    $href = $blur ? '?page=premium' : '?page=profile&id=' . (int)$c['id'];
+    ?>
+    <div class="ucard<?= $blur ? ' blur' : '' ?>">
+      <a href="<?= $href ?>" class="ucard-img" style="background-image:url('<?= e(avatar($c)) ?>')">
+        <?php if (!$blur && online($c)): ?><span class="dot-on" title="Online now"></span><?php endif; ?>
+        <?php if (!$blur && !empty($c['boost_until']) && strtotime($c['boost_until']) > time()): ?><span class="ucard-tag"><i class="fa-solid fa-bolt"></i></span><?php endif; ?>
+        <div class="ucard-meta">
+          <?php if ($blur): ?><b>Someone special</b><small><i class="fa-solid fa-lock"></i> Premium to reveal</small>
+          <?php else: ?>
+            <b><?= e($c['name']) ?><?= ($a && !$c['hide_age']) ? ', ' . $a : '' ?> <?= $c['is_verified'] ? '<i class="fa-solid fa-circle-check verified"></i>' : '' ?></b>
+            <small><i class="fa-solid fa-location-dot"></i> <?= e(trim(($c['city'] ? $c['city'] . ', ' : '') . $c['country'])) ?><?= $d !== null ? ' · ' . $d . ' km' : '' ?></small>
+          <?php endif; ?>
+        </div>
+      </a>
+      <?= $extra ?>
+    </div>
+    <?php
+}
+
+function empty_state($icon, $title, $text, $btn = '')
+{
+    echo '<div class="empty"><div class="empty-ico"><i class="fa-solid ' . $icon . '"></i></div><h3>' . e($title) . '</h3><p class="muted">' . e($text) . '</p>' . $btn . '</div>';
+}
+
+/* =====================================================================
+ *  PUBLIC PAGES
+ * ===================================================================== */
+function page_home()
+{
+    $members = (int)val("SELECT COUNT(*) FROM users WHERE status='active'");
+    $countries = (int)val("SELECT COUNT(DISTINCT country) FROM users WHERE status='active'");
+    $matches = (int)val("SELECT COUNT(*) FROM matches");
+    $plans = rows("SELECT * FROM plans WHERE active=1 ORDER BY sort, price LIMIT 3");
+    layout_top(setting('tagline'));
+    ?>
+<section class="hero">
+  <div class="container hero-grid">
+    <div class="hero-copy">
+      <span class="eyebrow"><i class="fa-solid fa-earth-africa"></i> Dating without borders</span>
+      <h1>Meet someone <span class="grad-text">worth meeting</span> — anywhere in the world.</h1>
+      <p class="lead"><?= e(site()) ?> connects real, verified singles across every continent. Smart matching, private chat and serious safety tools — so you can focus on the connection.</p>
+      <div class="hero-cta">
+        <a href="?page=register" class="btn btn-primary btn-lg"><i class="fa-solid fa-heart"></i> Create free account</a>
+        <a href="?page=login" class="btn btn-ghost btn-lg">I have an account</a>
+      </div>
+      <div class="hero-points"><span><i class="fa-solid fa-check"></i> Free to join</span><span><i class="fa-solid fa-check"></i> Verified profiles</span><span><i class="fa-solid fa-check"></i> 18+ only</span></div>
+    </div>
+    <div class="hero-art" aria-hidden="true">
+      <div class="phone">
+        <div class="pcard pc3"></div><div class="pcard pc2"></div>
+        <div class="pcard pc1">
+          <div class="pc-photo"><i class="fa-solid fa-user"></i></div>
+          <div class="pc-info"><b>Your next match</b><small><i class="fa-solid fa-location-dot"></i> Somewhere amazing</small><div class="pc-chips"><span>Travel</span><span>Music</span><span>Coffee</span></div></div>
+        </div>
+        <div class="pc-actions"><span class="pa no"><i class="fa-solid fa-xmark"></i></span><span class="pa star"><i class="fa-solid fa-star"></i></span><span class="pa yes"><i class="fa-solid fa-heart"></i></span></div>
+      </div>
+      <div class="float-bubble fb1"><i class="fa-solid fa-heart"></i> It's a match!</div>
+      <div class="float-bubble fb2"><i class="fa-solid fa-comment"></i> Hello from Nairobi 👋</div>
+    </div>
+  </div>
+</section>
+
+<?php if ($members >= 50): ?>
+<section class="stats container">
+  <div><b><?= number_format($members) ?></b><span>Members</span></div>
+  <div><b><?= number_format($countries) ?></b><span>Countries</span></div>
+  <div><b><?= number_format($matches) ?></b><span>Matches made</span></div>
+</section>
+<?php endif; ?>
+
+<section class="section container" id="features">
+  <div class="section-head"><span class="eyebrow">Why <?= e(site()) ?></span><h2>Everything you need to find your person</h2><p class="muted">Designed for meaningful connections, built with privacy and safety at the core.</p></div>
+  <div class="features">
+    <?php foreach ([
+        ['fa-wand-magic-sparkles', 'Smart matching', 'Set who you want to meet, age range and country. We only show people whose preferences match yours too.'],
+        ['fa-fire', 'Swipe & discover', 'Like, pass or Super Like. When the feeling is mutual, it\'s a match and chat opens instantly.'],
+        ['fa-comments', 'Real-time chat', 'Private messaging with read receipts and online status — talk across time zones with ease.'],
+        ['fa-circle-check', 'Verified profiles', 'Members can verify with a selfie. Look for the blue badge to know they are who they say.'],
+        ['fa-shield-heart', 'Safety first', 'Block and report anyone in one tap. Our moderators review every report.'],
+        ['fa-earth-americas', 'Truly global', 'Members from every corner of the world. Search by country, city and distance.'],
+    ] as $f): ?>
+      <div class="feature"><div class="f-ico"><i class="fa-solid <?= $f[0] ?>"></i></div><h3><?= e($f[1]) ?></h3><p class="muted"><?= e($f[2]) ?></p></div>
+    <?php endforeach; ?>
+  </div>
+</section>
+
+<section class="section how" id="how">
+  <div class="container">
+    <div class="section-head"><span class="eyebrow">How it works</span><h2>From hello to happily ever after in three steps</h2></div>
+    <div class="steps">
+      <div class="step"><span>1</span><h3>Create your profile</h3><p class="muted">Sign up free, add your best photos and tell people what makes you, you.</p></div>
+      <div class="step"><span>2</span><h3>Discover & match</h3><p class="muted">Browse members worldwide. Like someone — if they like you back, it's a match.</p></div>
+      <div class="step"><span>3</span><h3>Start talking</h3><p class="muted">Chat privately, get to know each other and meet when you're both ready.</p></div>
+    </div>
+  </div>
+</section>
+
+<?php if ($plans): ?>
+<section class="section container">
+  <div class="section-head"><span class="eyebrow">Premium</span><h2>Go further with Premium</h2><p class="muted">Joining is free. Upgrade any time for unlimited likes, see who likes you, and more.</p></div>
+  <div class="plans"><?php foreach ($plans as $i => $p): ?>
+    <div class="plan<?= $i === 1 ? ' popular' : '' ?>"><?= $i === 1 ? '<span class="pop-tag">Most popular</span>' : '' ?><h3><?= e($p['name']) ?></h3><div class="price"><small><?= e($p['currency']) ?></small> <?= e(number_format((float)$p['price'], 2)) ?></div><p class="muted small"><?= (int)$p['days'] ?> days of Premium</p>
+      <ul><?php foreach (array_slice(array_filter(array_map('trim', explode("\n", (string)$p['features']))), 0, 5) as $ft): ?><li><i class="fa-solid fa-check"></i> <?= e($ft) ?></li><?php endforeach; ?></ul>
+      <a class="btn <?= $i === 1 ? 'btn-primary' : 'btn-ghost' ?> btn-block" href="?page=register">Get started</a></div>
+  <?php endforeach; ?></div>
+</section>
+<?php endif; ?>
+
+<section class="container"><div class="cta-band"><div><h2>Your story could start today.</h2><p>Join <?= e(site()) ?> free and meet people who share your values, wherever they are.</p></div><a href="?page=register" class="btn btn-white btn-lg">Join free now</a></div></section>
+    <?php
+    layout_bottom();
+}
+
+function auth_shell($title, $sub, $content)
+{
+    layout_top($title);
+    echo '<section class="auth"><div class="auth-card"><div class="auth-side"><div><span class="mark big"><i class="fa-solid fa-heart"></i></span><h2>' . e(site()) . '</h2><p>' . e(setting('tagline')) . '.</p></div><ul><li><i class="fa-solid fa-circle-check"></i> Verified, real members</li><li><i class="fa-solid fa-lock"></i> Private & secure messaging</li><li><i class="fa-solid fa-earth-africa"></i> Singles from around the world</li></ul></div><div class="auth-form"><h1>' . e($title) . '</h1><p class="muted mb">' . $sub . '</p>';
+    echo $content;
+    echo '</div></div></section>';
+    layout_bottom();
+}
+
+function page_login()
+{
+    ob_start(); ?>
+    <form method="post" autocomplete="on">
+      <?= csrf_field() ?><input type="hidden" name="action" value="login">
+      <div class="field"><label>Email</label><input type="email" name="email" required value="<?= e(old('email')) ?>" autofocus></div>
+      <div class="field"><label>Password <a class="float-r small" href="?page=forgot">Forgot password?</a></label><div class="pw"><input type="password" name="password" required><button type="button" class="pw-eye" tabindex="-1"><i class="fa-regular fa-eye"></i></button></div></div>
+      <button class="btn btn-primary btn-block btn-lg">Log in</button>
+      <p class="center muted mt">New here? <a href="?page=register"><b>Create a free account</b></a></p>
+    </form>
+    <?php auth_shell('Welcome back', 'Log in to see your matches and messages.', ob_get_clean());
+}
+
+function page_register()
+{
+    $maxDob = date('Y-m-d', strtotime('-18 years'));
+    ob_start(); ?>
+    <form method="post" autocomplete="on">
+      <?= csrf_field() ?><input type="hidden" name="action" value="register">
+      <div class="grid g2">
+        <div class="field"><label>First name</label><input type="text" name="name" maxlength="60" required value="<?= e(old('name')) ?>"></div>
+        <div class="field"><label>Date of birth</label><input type="date" name="dob" required max="<?= $maxDob ?>" value="<?= e(old('dob')) ?>"></div>
+      </div>
+      <div class="grid g2">
+        <div class="field"><label>I am a</label><select name="gender" required><?= options('gender', old('gender'), 'Select') ?></select></div>
+        <div class="field"><label>Looking for</label><select name="looking_for" required><?= options('looking_for', old('looking_for'), 'Select') ?></select></div>
+      </div>
+      <div class="grid g2">
+        <div class="field"><label>Country</label><select name="country" required><?= country_options(old('country')) ?></select></div>
+        <div class="field"><label>City</label><input type="text" name="city" maxlength="80" value="<?= e(old('city')) ?>"></div>
+      </div>
+      <div class="field"><label>Email</label><input type="email" name="email" required value="<?= e(old('email')) ?>"></div>
+      <div class="field"><label>Password</label><div class="pw"><input type="password" name="password" minlength="8" required placeholder="At least 8 characters"><button type="button" class="pw-eye" tabindex="-1"><i class="fa-regular fa-eye"></i></button></div></div>
+      <label class="check mb"><input type="checkbox" name="agree" value="1" required> <span>I confirm I am 18 or older and agree to the <a href="?page=terms" target="_blank">Terms</a> and <a href="?page=privacy" target="_blank">Privacy Policy</a>.</span></label>
+      <button class="btn btn-primary btn-block btn-lg">Create my account</button>
+      <p class="center muted mt">Already a member? <a href="?page=login"><b>Log in</b></a></p>
+    </form>
+    <?php auth_shell('Join ' . site(), 'It only takes a minute. Free forever.', ob_get_clean());
+}
+
+function page_forgot()
+{
+    ob_start(); ?>
+    <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="forgot">
+      <div class="field"><label>Email</label><input type="email" name="email" required autofocus></div>
+      <button class="btn btn-primary btn-block btn-lg">Send reset link</button>
+      <p class="center mt"><a href="?page=login">Back to login</a></p></form>
+    <?php auth_shell('Reset password', 'Enter your account email and we will send you a secure reset link.', ob_get_clean());
+}
+
+function page_reset()
+{
+    $tok = (string)($_GET['token'] ?? '');
+    $ok = $tok && row("SELECT id FROM users WHERE reset_token=? AND reset_expires>NOW()", [hash('sha256', $tok)]);
+    ob_start();
+    if (!$ok) { echo '<p class="flash error">This reset link is invalid or has expired.</p><a class="btn btn-primary btn-block" href="?page=forgot">Request a new link</a>'; }
+    else { ?>
+    <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="reset"><input type="hidden" name="token" value="<?= e($tok) ?>">
+      <div class="field"><label>New password</label><input type="password" name="password" minlength="8" required></div>
+      <div class="field"><label>Confirm new password</label><input type="password" name="password2" minlength="8" required></div>
+      <button class="btn btn-primary btn-block btn-lg">Save new password</button></form>
+    <?php }
+    auth_shell('Choose a new password', 'Pick a strong password you have not used before.', ob_get_clean());
+}
+
+function static_page($title, $html)
+{
+    layout_top($title);
+    echo '<main class="container page narrow"><div class="card prose"><h1>' . e($title) . '</h1>' . $html . '</div></main>';
+    layout_bottom();
+}
+function page_safety()
+{
+    static_page('Safety tips', '<p class="lead">Your safety matters. Most members are here for the right reasons, but please keep these tips in mind.</p>
+<h3><i class="fa-solid fa-hand-holding-dollar"></i> Never send money</h3><p>Never send money, gift cards, crypto or bank details to someone you met online — no matter how convincing the story. Report anyone who asks.</p>
+<h3><i class="fa-solid fa-user-shield"></i> Protect your personal information</h3><p>Keep your home address, workplace, financial details and ID documents private until you truly trust someone.</p>
+<h3><i class="fa-solid fa-mug-hot"></i> Meet in public</h3><p>For first dates, meet in a busy public place, arrange your own transport and tell a friend where you are going.</p>
+<h3><i class="fa-solid fa-circle-check"></i> Look for verified members</h3><p>The blue badge means a member passed our selfie check. Video-chat before meeting if you can.</p>
+<h3><i class="fa-solid fa-flag"></i> Block & report</h3><p>If anyone makes you uncomfortable, use Block or Report on their profile or in the chat. Reports are confidential.</p>
+<h3><i class="fa-solid fa-phone"></i> In an emergency</h3><p>If you are in danger, contact your local emergency services immediately.</p>');
+}
+function page_terms()
+{
+    static_page('Terms of Service', '<p class="muted">Last updated ' . date('F j, Y') . '. Site owners: review and adapt these terms to your local laws.</p>
+<h3>1. Eligibility</h3><p>You must be at least 18 years old (or the age of majority where you live) to use ' . e(site()) . '. Accounts of minors will be removed.</p>
+<h3>2. Your account</h3><p>You are responsible for the information you provide and for keeping your password secure. One account per person. Profiles must represent a real person and use your own photos.</p>
+<h3>3. Acceptable use</h3><p>You agree not to harass, threaten, defraud or impersonate others; not to post nudity, hate speech or illegal content; not to solicit money; and not to use the service for commercial advertising or spam.</p>
+<h3>4. Premium</h3><p>Premium memberships grant extra features for the period purchased. Premium is activated after payment is confirmed.</p>
+<h3>5. Moderation</h3><p>We may remove content or suspend accounts that break these terms, with or without notice.</p>
+<h3>6. Disclaimer</h3><p>We do not conduct criminal background checks and are not responsible for the conduct of members on or off the platform. Use good judgment and follow our Safety tips.</p>
+<h3>7. Termination</h3><p>You may delete your account at any time from Settings. Deleting your account permanently removes your profile, photos, matches and messages.</p>');
+}
+function page_privacy()
+{
+    static_page('Privacy Policy', '<p class="muted">Last updated ' . date('F j, Y') . '. Site owners: review and adapt this policy to the data-protection laws that apply to you.</p>
+<h3>What we collect</h3><p>Account details (name, email, date of birth, gender), profile information and photos you choose to share, messages you send, approximate location if you allow it, and basic technical data such as IP address and activity times.</p>
+<h3>How we use it</h3><p>To show your profile to other members, suggest matches, deliver messages, keep the service safe, process Premium payments and send account emails.</p>
+<h3>What others see</h3><p>Other members see your public profile: name, age (unless hidden), city, country, photos and profile details. Your email, exact location and date of birth are never shown. Distance is shown only if you allow it.</p>
+<h3>Photos</h3><p>Uploaded photos are re-processed, which removes hidden metadata such as GPS location.</p>
+<h3>Your choices</h3><p>You can edit your profile, hide your age, hide distance, turn off email notifications, block members, and permanently delete your account and data at any time from Settings.</p>
+<h3>Contact</h3><p>' . (setting('contact_email') ? 'Questions? Email <a href="mailto:' . e(setting('contact_email')) . '">' . e(setting('contact_email')) . '</a>.' : 'Questions? Contact the site administrator.') . '</p>');
+}
+function page_notfound()
+{
+    layout_top('Page not found');
+    echo '<main class="container page">';
+    empty_state('fa-heart-crack', 'Page not found', "The page you're looking for doesn't exist.", '<a class="btn btn-primary" href="./">Go home</a>');
+    echo '</main>';
+    layout_bottom();
+}
+
+/* =====================================================================
+ *  MEMBER PAGES
+ * ===================================================================== */
+function page_discover()
+{
+    $me = me(); $id = (int)$me['id'];
+    $sql = "SELECT u.* FROM users u WHERE u.dob IS NOT NULL" . excl_sql($id) . gender_sql($me) . incog_sql($id)
+        . " AND TIMESTAMPDIFF(YEAR, u.dob, CURDATE()) BETWEEN " . (int)$me['pref_age_min'] . " AND " . (int)$me['pref_age_max']
+        . " AND u.id NOT IN (SELECT to_id FROM likes WHERE from_id=$id)"
+        . ($me['pref_country'] ? " AND u.country=" . db()->quote($me['pref_country']) : '')
+        . " ORDER BY (u.boost_until > NOW()) DESC, (u.id IN (SELECT from_id FROM likes WHERE to_id=$id AND type='super')) DESC, (u.photo IS NOT NULL) DESC, u.last_active DESC LIMIT 30";
+    $cands = rows($sql);
+    $prem = premium($me);
+    $left = $prem ? -1 : max(0, (int)setting('free_daily_likes', 25) - likes_today($id));
+    layout_top('Discover', 'discover');
+    ?>
+<main class="container page discover-page">
+  <div class="discover-wrap">
+    <aside class="discover-side">
+      <div class="card">
+        <h3><i class="fa-solid fa-sliders"></i> Showing</h3>
+        <p><b><?= e(opts('looking_for')[$me['looking_for']]) ?></b>, ages <b><?= (int)$me['pref_age_min'] ?>–<?= (int)$me['pref_age_max'] ?></b>, <?= $me['pref_country'] ? 'in <b>' . e($me['pref_country']) . '</b>' : '<b>worldwide</b>' ?></p>
+        <a href="?page=edit#prefs" class="btn btn-soft btn-sm mt-sm"><i class="fa-solid fa-pen"></i> Change preferences</a>
+      </div>
+      <div class="card">
+        <?php if ($prem): ?>
+          <h3><i class="fa-solid fa-crown gold"></i> Premium active</h3>
+          <p class="muted small">Unlimited likes until <?= e(date('M j, Y', strtotime($me['premium_until']))) ?>.</p>
+          <?php if ($me['boost_until'] && strtotime($me['boost_until']) > time()): ?>
+            <p class="boost-on"><i class="fa-solid fa-bolt"></i> Boost active — ends in <?= max(1, (int)ceil((strtotime($me['boost_until']) - time()) / 60)) ?> min</p>
+          <?php else: ?>
+            <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="boost"><button class="btn btn-gold btn-block"><i class="fa-solid fa-bolt"></i> Boost my profile</button></form>
+          <?php endif; ?>
+        <?php else: ?>
+          <h3><i class="fa-solid fa-heart"></i> Likes today</h3>
+          <p><b id="likesLeft"><?= $left ?></b> free likes left today</p>
+          <a href="?page=premium" class="btn btn-gold btn-block mt-sm"><i class="fa-solid fa-crown"></i> Get unlimited likes</a>
+        <?php endif; ?>
+      </div>
+      <?php if (!$me['photo']): ?><div class="card warn-card"><h3><i class="fa-solid fa-camera"></i> Add a photo</h3><p class="small">Profiles with photos get up to 10× more matches.</p><a href="?page=edit#photos" class="btn btn-primary btn-sm mt-sm">Upload photos</a></div><?php endif; ?>
+    </aside>
+    <section class="deck-col">
+      <div class="deck" id="deck">
+        <div class="deck-empty">
+          <div class="empty-ico"><i class="fa-solid fa-earth-africa"></i></div>
+          <h3>You've seen everyone for now</h3>
+          <p class="muted">Widen your age range or country, or check back later — new members join every day.</p>
+          <div class="row-gap"><a class="btn btn-primary" href="?page=edit#prefs">Adjust preferences</a><a class="btn btn-ghost" href="?page=search">Browse search</a></div>
+        </div>
+        <?php foreach (array_reverse($cands) as $c): $a = age($c['dob']); $d = dist_km($me, $c); ?>
+        <div class="scard" data-id="<?= (int)$c['id'] ?>" style="background-image:url('<?= e(avatar($c)) ?>')">
+          <div class="stamp like">LIKE</div><div class="stamp nope">NOPE</div><div class="stamp super">SUPER</div>
+          <a class="sinfo" href="?page=profile&id=<?= (int)$c['id'] ?>" title="View profile"><i class="fa-solid fa-circle-info"></i></a>
+          <div class="scard-info">
+            <h3><?= e($c['name']) ?><?= ($a && !$c['hide_age']) ? ' <span>' . $a . '</span>' : '' ?> <?= $c['is_verified'] ? '<i class="fa-solid fa-circle-check verified"></i>' : '' ?></h3>
+            <p><i class="fa-solid fa-location-dot"></i> <?= e(trim(($c['city'] ? $c['city'] . ', ' : '') . $c['country'])) ?><?= $d !== null ? ' · ' . $d . ' km away' : '' ?><?= online($c) ? ' · <span class="on-txt">Online</span>' : '' ?></p>
+            <?php if ($c['relationship_goal'] || $c['occupation']): ?><div class="schips"><?= $c['relationship_goal'] ? '<span><i class="fa-solid fa-heart"></i> ' . e($c['relationship_goal']) . '</span>' : '' ?><?= $c['occupation'] ? '<span><i class="fa-solid fa-briefcase"></i> ' . e($c['occupation']) . '</span>' : '' ?></div><?php endif; ?>
+            <?php $bl = $c['headline'] ?: $c['bio']; if ($bl): ?><p class="sbio"><?= e(mb_substr($bl, 0, 140)) ?><?= mb_strlen($bl) > 140 ? '…' : '' ?></p><?php endif; ?>
+          </div>
+        </div>
+        <?php endforeach; ?>
+      </div>
+      <div class="deck-actions">
+        <button class="act act-no" data-swipe="pass" title="Pass (←)"><i class="fa-solid fa-xmark"></i></button>
+        <button class="act act-super" data-swipe="super" title="Super Like (↑)"><i class="fa-solid fa-star"></i></button>
+        <button class="act act-yes" data-swipe="like" title="Like (→)"><i class="fa-solid fa-heart"></i></button>
+      </div>
+      <p class="center muted small hide-sm">Tip: drag the card, or use ← → ↑ keys</p>
+    </section>
+  </div>
+</main>
+<div class="modal" id="matchModal"><div class="modal-box match-box">
+  <h2 class="match-title">It's a Match!</h2>
+  <p>You and <b id="mName"></b> like each other.</p>
+  <div class="match-avs"><img id="mMe" alt=""><i class="fa-solid fa-heart"></i><img id="mThem" alt=""></div>
+  <a id="mChat" class="btn btn-white btn-lg btn-block"><i class="fa-solid fa-comment"></i> Send a message</a>
+  <button class="btn btn-link-white btn-block" data-close>Keep swiping</button>
+</div></div>
+<div class="modal" id="limitModal"><div class="modal-box center">
+  <div class="empty-ico gold-bg"><i class="fa-solid fa-crown"></i></div>
+  <h2>Want more?</h2><p class="muted mb" id="limitMsg"></p>
+  <a href="?page=premium" class="btn btn-gold btn-lg btn-block">See Premium plans</a>
+  <button class="btn btn-ghost btn-block mt-sm" data-close>Maybe later</button>
+</div></div>
+    <?php
+    layout_bottom('discover');
+}
+
+function page_search()
+{
+    $me = me(); $id = (int)$me['id'];
+    $f = [
+        'gender' => pick('looking_for', $_GET['gender'] ?? $me['looking_for']) ?: 'everyone',
+        'min' => max(18, min(99, (int)($_GET['min'] ?? $me['pref_age_min']))),
+        'max' => max(18, min(99, (int)($_GET['max'] ?? $me['pref_age_max']))),
+        'country' => in_array($_GET['country'] ?? '', countries(), true) ? $_GET['country'] : '',
+        'city' => mb_substr(trim((string)($_GET['city'] ?? '')), 0, 80),
+        'goal' => pick('relationship_goal', $_GET['goal'] ?? '') ?: '',
+        'q' => mb_substr(trim((string)($_GET['q'] ?? '')), 0, 60),
+        'online' => !empty($_GET['online']), 'photo' => !empty($_GET['photo']), 'verified' => !empty($_GET['verified']),
+        'sort' => in_array($_GET['sort'] ?? '', ['active', 'new', 'distance'], true) ? $_GET['sort'] : 'active',
+    ];
+    if ($f['min'] > $f['max']) { $t = $f['min']; $f['min'] = $f['max']; $f['max'] = $t; }
+    $w = "u.dob IS NOT NULL" . excl_sql($id) . incog_sql($id) . " AND TIMESTAMPDIFF(YEAR, u.dob, CURDATE()) BETWEEN {$f['min']} AND {$f['max']}";
+    $p = [];
+    if ($f['gender'] !== 'everyone') { $w .= " AND u.gender=?"; $p[] = $f['gender']; }
+    if ($f['country']) { $w .= " AND u.country=?"; $p[] = $f['country']; }
+    if ($f['city'] !== '') { $w .= " AND u.city LIKE ?"; $p[] = '%' . $f['city'] . '%'; }
+    if ($f['goal']) { $w .= " AND u.relationship_goal=?"; $p[] = $f['goal']; }
+    if ($f['q'] !== '') { $w .= " AND (u.name LIKE ? OR u.interests LIKE ? OR u.occupation LIKE ? OR u.headline LIKE ?)"; $lk = '%' . $f['q'] . '%'; array_push($p, $lk, $lk, $lk, $lk); }
+    if ($f['online']) $w .= " AND u.last_active > NOW() - INTERVAL 5 MINUTE";
+    if ($f['photo']) $w .= " AND u.photo IS NOT NULL";
+    if ($f['verified']) $w .= " AND u.is_verified=1";
+    $order = "(u.boost_until > NOW()) DESC, u.last_active DESC";
+    if ($f['sort'] === 'new') $order = "u.created_at DESC";
+    if ($f['sort'] === 'distance' && $me['lat'] !== null) $order = "(u.lat IS NULL), POW(u.lat-" . (float)$me['lat'] . ",2)+POW((u.lng-" . (float)$me['lng'] . ")*COS(RADIANS(" . (float)$me['lat'] . ")),2) ASC";
+    $total = (int)val("SELECT COUNT(*) FROM users u WHERE $w", $p);
+    $per = 24; $pg = max(1, (int)($_GET['p'] ?? 1)); $off = ($pg - 1) * $per;
+    $list = rows("SELECT u.* FROM users u WHERE $w ORDER BY $order LIMIT $per OFFSET $off", $p);
+    layout_top('Search', 'search');
+    ?>
+<main class="container page">
+  <div class="page-head"><div><h1>Search members</h1><p><?= number_format($total) ?> member<?= $total === 1 ? '' : 's' ?> found</p></div></div>
+  <form class="card filters" method="get">
+    <input type="hidden" name="page" value="search">
+    <div class="filter-grid">
+      <div><label>Show me</label><select name="gender"><?= options('looking_for', $f['gender']) ?></select></div>
+      <div><label>Age</label><div class="range2"><input type="number" name="min" min="18" max="99" value="<?= $f['min'] ?>"><span>to</span><input type="number" name="max" min="18" max="99" value="<?= $f['max'] ?>"></div></div>
+      <div><label>Country</label><select name="country"><?= country_options($f['country'], 'Anywhere') ?></select></div>
+      <div><label>City</label><input type="text" name="city" value="<?= e($f['city']) ?>" placeholder="Any city"></div>
+      <div><label>Looking for</label><select name="goal"><?= options('relationship_goal', $f['goal'], 'Any') ?></select></div>
+      <div><label>Keyword</label><input type="search" name="q" value="<?= e($f['q']) ?>" placeholder="Name, interest, job…"></div>
+      <div><label>Sort by</label><select name="sort"><option value="active">Recently active</option><option value="new"<?= $f['sort'] === 'new' ? ' selected' : '' ?>>Newest members</option><option value="distance"<?= $f['sort'] === 'distance' ? ' selected' : '' ?>>Nearest first</option></select></div>
+    </div>
+    <div class="filter-foot">
+      <label class="check"><input type="checkbox" name="online" value="1" <?= $f['online'] ? 'checked' : '' ?>> Online now</label>
+      <label class="check"><input type="checkbox" name="photo" value="1" <?= $f['photo'] ? 'checked' : '' ?>> With photo</label>
+      <label class="check"><input type="checkbox" name="verified" value="1" <?= $f['verified'] ? 'checked' : '' ?>> Verified only</label>
+      <div class="ml-auto row-gap"><a href="?page=search" class="btn btn-ghost">Reset</a><button class="btn btn-primary"><i class="fa-solid fa-magnifying-glass"></i> Search</button></div>
+    </div>
+  </form>
+  <?php if (!$list): empty_state('fa-user-group', 'No members match these filters', 'Try a wider age range, another country, or remove some filters.'); else: ?>
+  <div class="ugrid mt"><?php foreach ($list as $c) user_card($c, $me); ?></div>
+  <?php $pages = (int)ceil($total / $per); if ($pages > 1): $qs = $_GET; ?>
+  <div class="pager"><?php for ($i = max(1, $pg - 3); $i <= min($pages, $pg + 3); $i++): $qs['p'] = $i; ?><a href="?<?= e(http_build_query($qs)) ?>" class="<?= $i === $pg ? 'active' : '' ?>"><?= $i ?></a><?php endfor; ?></div>
+  <?php endif; endif; ?>
+</main>
+    <?php
+    layout_bottom('search');
+}
+
+function page_profile()
+{
+    $me = me(); $uid = (int)($_GET['id'] ?? $me['id']);
+    $u = row("SELECT * FROM users WHERE id=?", [$uid]);
+    $self = $uid === (int)$me['id'];
+    if (!$u || ($u['status'] !== 'active' && !is_admin()) || (!$self && blocked($me['id'], $uid))) {
+        layout_top('Profile unavailable');
+        echo '<main class="container page">'; empty_state('fa-user-slash', 'Profile unavailable', 'This member is no longer available.', '<a class="btn btn-primary" href="?page=discover">Back to Discover</a>'); echo '</main>';
+        layout_bottom(); return;
+    }
+    if (!$self && !(premium($me) && $me['incognito'])) {
+        $prev = val("SELECT created_at FROM visits WHERE visitor_id=? AND visited_id=?", [$me['id'], $uid]);
+        q("INSERT INTO visits (visitor_id, visited_id) VALUES (?,?) ON DUPLICATE KEY UPDATE created_at=NOW()", [$me['id'], $uid]);
+        q("UPDATE users SET profile_views=profile_views+1 WHERE id=?", [$uid]);
+        if (!$prev || strtotime($prev) < time() - 86400) notify($uid, 'visit', $me['id']);
+    }
+    $photos = rows("SELECT * FROM photos WHERE user_id=? AND status='approved' ORDER BY (filename=?) DESC, id ASC", [$uid, (string)$u['photo']]);
+    $a = age($u['dob']); $d = dist_km($me, $u);
+    $myLike = $self ? null : val("SELECT type FROM likes WHERE from_id=? AND to_id=?", [$me['id'], $uid]);
+    $isMatch = !$self && matched($me['id'], $uid);
+    $isFav = !$self && val("SELECT 1 FROM favorites WHERE user_id=? AND fav_id=?", [$me['id'], $uid]);
+    $canMsg = !$self && can_message($me, $uid);
+    $g = opts('gender'); $lf = opts('looking_for');
+    $details = array_filter([
+        ['fa-venus-mars', 'Gender', $g[$u['gender']] ?? ''],
+        ['fa-magnifying-glass-heart', 'Interested in', $lf[$u['looking_for']] ?? ''],
+        ['fa-heart', 'Looking for', $u['relationship_goal']],
+        ['fa-briefcase', 'Work', $u['occupation']],
+        ['fa-graduation-cap', 'Education', $u['education']],
+        ['fa-ruler-vertical', 'Height', $u['height_cm'] ? $u['height_cm'] . ' cm (' . floor($u['height_cm'] / 30.48) . "'" . round(fmod($u['height_cm'] / 2.54, 12)) . '")' : ''],
+        ['fa-person', 'Body type', $u['body_type']],
+        ['fa-ring', 'Relationship status', $u['marital_status']],
+        ['fa-baby', 'Children', $u['children']],
+        ['fa-hands-praying', 'Religion', $u['religion']],
+        ['fa-smoking', 'Smoking', $u['smoking']],
+        ['fa-wine-glass', 'Drinking', $u['drinking']],
+        ['fa-language', 'Languages', $u['languages']],
+    ], function ($x) { return (string)$x[2] !== ''; });
+    layout_top($u['name']);
+    ?>
+<main class="container page">
+  <div class="profile-grid">
+    <section class="gallery card nopad">
+      <div class="g-main" id="gMain" style="background-image:url('<?= e(avatar($u)) ?>')">
+        <?php if (online($u)): ?><span class="g-online"><i class="fa-solid fa-circle"></i> Online now</span><?php endif; ?>
+      </div>
+      <?php if (count($photos) > 1): ?><div class="g-thumbs"><?php foreach ($photos as $i => $ph): ?><button class="g-thumb<?= $i === 0 ? ' active' : '' ?>" data-src="<?= e(photo_src($u, $ph['filename'])) ?>" style="background-image:url('<?= e(photo_src($u, $ph['filename'])) ?>')"></button><?php endforeach; ?></div><?php endif; ?>
+    </section>
+    <section>
+      <div class="card">
+        <div class="p-head">
+          <div>
+            <h1><?= e($u['name']) ?><?= ($a && (!$u['hide_age'] || $self)) ? ', ' . $a : '' ?> <?= $u['is_verified'] ? '<i class="fa-solid fa-circle-check verified" title="Verified"></i>' : '' ?> <?= premium($u) ? '<span class="premium-badge">PREMIUM</span>' : '' ?></h1>
+            <p class="muted"><i class="fa-solid fa-location-dot"></i> <?= e(trim(($u['city'] ? $u['city'] . ', ' : '') . $u['country'])) ?><?= $d !== null && !$self ? ' · ' . $d . ' km away' : '' ?> · <?= e(last_seen($u)) ?></p>
+            <?php if ($u['headline']): ?><p class="p-headline">“<?= e($u['headline']) ?>”</p><?php endif; ?>
+          </div>
+        </div>
+        <?php if ($self): ?>
+          <div class="p-actions"><a href="?page=edit" class="btn btn-primary"><i class="fa-solid fa-pen"></i> Edit profile</a><span class="muted small"><i class="fa-regular fa-eye"></i> <?= (int)$u['profile_views'] ?> profile views</span></div>
+        <?php else: ?>
+          <div class="p-actions">
+            <?php if ($isMatch): ?><span class="chip chip-match"><i class="fa-solid fa-heart"></i> You matched</span>
+            <?php elseif ($myLike && $myLike !== 'pass'): ?><span class="chip"><i class="fa-solid fa-check"></i> You liked <?= e($u['name']) ?></span>
+            <?php else: ?>
+              <button class="btn btn-primary" data-like="<?= $uid ?>" data-type="like"><i class="fa-solid fa-heart"></i> Like</button>
+              <button class="btn btn-soft" data-like="<?= $uid ?>" data-type="super"><i class="fa-solid fa-star"></i> Super Like</button>
+            <?php endif; ?>
+            <?php if ($canMsg): ?><a class="btn btn-ghost" href="?page=chat&id=<?= $uid ?>"><i class="fa-solid fa-comment"></i> Message</a>
+            <?php else: ?><a class="btn btn-ghost" href="?page=premium" title="Match first, or message anyone with Premium"><i class="fa-solid fa-lock"></i> Message</a><?php endif; ?>
+            <button class="btn btn-ghost icon-btn<?= $isFav ? ' faved' : '' ?>" data-fav="<?= $uid ?>" title="Favorite"><i class="fa-<?= $isFav ? 'solid' : 'regular' ?> fa-bookmark"></i></button>
+            <details class="dropdown">
+              <summary class="btn btn-ghost icon-btn"><i class="fa-solid fa-ellipsis"></i></summary>
+              <div class="menu">
+                <button data-open="reportModal"><i class="fa-solid fa-flag"></i> Report</button>
+                <form method="post" data-confirm="Block <?= e($u['name']) ?>? They won't be able to see you or message you."><?= csrf_field() ?><input type="hidden" name="action" value="block"><input type="hidden" name="id" value="<?= $uid ?>"><button><i class="fa-solid fa-ban"></i> Block</button></form>
+                <?php if ($isMatch): ?><form method="post" data-confirm="Unmatch from <?= e($u['name']) ?>?"><?= csrf_field() ?><input type="hidden" name="action" value="unmatch"><input type="hidden" name="id" value="<?= $uid ?>"><button><i class="fa-solid fa-heart-crack"></i> Unmatch</button></form><?php endif; ?>
+              </div>
+            </details>
+          </div>
+        <?php endif; ?>
+      </div>
+      <?php if ($u['bio']): ?><div class="card"><h3><i class="fa-regular fa-user"></i> About <?= $self ? 'me' : e($u['name']) ?></h3><p class="bio"><?= nl2br(e($u['bio'])) ?></p></div><?php endif; ?>
+      <?php if ($u['interests']): ?><div class="card"><h3><i class="fa-solid fa-icons"></i> Interests</h3><?php foreach (split_tags($u['interests']) as $t): ?><span class="chip"><?= e($t) ?></span><?php endforeach; ?></div><?php endif; ?>
+      <?php if ($details): ?><div class="card"><h3><i class="fa-solid fa-list"></i> Details</h3><div class="details"><?php foreach ($details as $dt): ?><div><i class="fa-solid <?= $dt[0] ?>"></i><span><small><?= e($dt[1]) ?></small><?= e($dt[2]) ?></span></div><?php endforeach; ?></div></div><?php endif; ?>
+      <?php if (is_admin() && !$self): ?><div class="card admin-inline"><h3><i class="fa-solid fa-gauge-high"></i> Admin</h3><p class="small muted"><?= e($u['email']) ?> · joined <?= e(date('M j, Y', strtotime($u['created_at']))) ?> · status <b><?= e($u['status']) ?></b> · IP <?= e($u['last_ip']) ?></p><a class="btn btn-soft btn-sm" href="?page=admin&tab=users&q=<?= urlencode($u['email']) ?>">Manage in admin</a></div><?php endif; ?>
+    </section>
+  </div>
+</main>
+<?php if (!$self): ?>
+<div class="modal" id="reportModal"><div class="modal-box">
+  <h2>Report <?= e($u['name']) ?></h2><p class="muted mb">Reports are confidential. <?= e($u['name']) ?> won't know who reported them.</p>
+  <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="report"><input type="hidden" name="id" value="<?= $uid ?>">
+    <div class="field"><label>Reason</label><select name="reason" required><?= options('report_reason', '', 'Choose a reason') ?></select></div>
+    <div class="field"><label>Details (optional)</label><textarea name="details" maxlength="2000" placeholder="Tell us what happened"></textarea></div>
+    <label class="check mb"><input type="checkbox" name="also_block" value="1" checked> Also block this member</label>
+    <div class="row-gap"><button class="btn btn-danger"><i class="fa-solid fa-flag"></i> Submit report</button><button type="button" class="btn btn-ghost" data-close>Cancel</button></div>
+  </form>
+</div></div>
+<div class="modal" id="matchModal"><div class="modal-box match-box">
+  <h2 class="match-title">It's a Match!</h2><p>You and <b id="mName"></b> like each other.</p>
+  <div class="match-avs"><img id="mMe" alt=""><i class="fa-solid fa-heart"></i><img id="mThem" alt=""></div>
+  <a id="mChat" class="btn btn-white btn-lg btn-block"><i class="fa-solid fa-comment"></i> Send a message</a>
+  <button class="btn btn-link-white btn-block" data-close>Close</button>
+</div></div>
+<div class="modal" id="limitModal"><div class="modal-box center"><div class="empty-ico gold-bg"><i class="fa-solid fa-crown"></i></div><h2>Want more?</h2><p class="muted mb" id="limitMsg"></p><a href="?page=premium" class="btn btn-gold btn-lg btn-block">See Premium plans</a><button class="btn btn-ghost btn-block mt-sm" data-close>Maybe later</button></div></div>
+<?php endif; ?>
+    <?php
+    layout_bottom();
+}
+
+function page_edit()
+{
+    $u = me();
+    $photos = rows("SELECT * FROM photos WHERE user_id=? ORDER BY id ASC", [$u['id']]);
+    $ver = row("SELECT * FROM verifications WHERE user_id=? ORDER BY id DESC LIMIT 1", [$u['id']]);
+    $fields = ['photo' => 20, 'bio' => 15, 'headline' => 10, 'interests' => 10, 'occupation' => 8, 'relationship_goal' => 8, 'education' => 5, 'height_cm' => 5, 'languages' => 5, 'city' => 4, 'lat' => 5, 'is_verified' => 5];
+    $score = 0; foreach ($fields as $k => $w) if (!empty($u[$k])) $score += $w;
+    $score = min(100, $score);
+    layout_top('Edit profile');
+    $maxDob = date('Y-m-d', strtotime('-18 years'));
+    ?>
+<main class="container page">
+  <div class="page-head"><div><h1>Edit your profile</h1><p>A complete profile gets far more matches.</p></div><a class="btn btn-ghost" href="?page=profile&id=<?= (int)$u['id'] ?>"><i class="fa-regular fa-eye"></i> Preview profile</a></div>
+  <div class="edit-grid">
+    <div>
+      <div class="card" id="photos">
+        <h3><i class="fa-solid fa-camera"></i> Photos <span class="muted small">(<?= count($photos) ?>/<?= MAX_PHOTOS ?>)</span></h3>
+        <div class="photo-grid">
+          <?php foreach ($photos as $ph): $main = $ph['filename'] === $u['photo']; ?>
+          <div class="ph<?= $main ? ' main' : '' ?>" style="background-image:url('<?= e(UPLOAD_URL . rawurlencode($ph['filename'])) ?>')">
+            <?php if ($main): ?><span class="ph-tag">Main</span><?php endif; ?><?php if ($ph['status'] !== 'approved'): ?><span class="ph-tag ph-pending" title="<?= e($ph['mod_note']) ?>">Under review</span><?php endif; ?>
+            <div class="ph-acts">
+              <?php if (!$main && $ph['status'] === 'approved'): ?><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="set_primary"><input type="hidden" name="photo_id" value="<?= (int)$ph['id'] ?>"><button title="Make main photo"><i class="fa-solid fa-star"></i></button></form><?php endif; ?>
+              <form method="post" data-confirm="Delete this photo?"><?= csrf_field() ?><input type="hidden" name="action" value="delete_photo"><input type="hidden" name="photo_id" value="<?= (int)$ph['id'] ?>"><button title="Delete"><i class="fa-solid fa-trash"></i></button></form>
+            </div>
+          </div>
+          <?php endforeach; ?>
+          <?php if (count($photos) < MAX_PHOTOS): ?>
+          <form method="post" enctype="multipart/form-data" class="ph ph-add" id="uploadForm">
+            <?= csrf_field() ?><input type="hidden" name="action" value="upload_photos">
+            <label><input type="file" name="photos[]" accept="image/jpeg,image/png,image/webp,image/gif" multiple id="photoInput"><i class="fa-solid fa-plus"></i><span>Add photos</span></label>
+          </form>
+          <?php endif; ?>
+        </div>
+        <p class="muted small mt-sm">Use clear photos of yourself. JPG, PNG or WEBP, up to <?= MAX_UPLOAD_MB ?> MB each. Hidden photo data like GPS location is removed automatically.</p><p class="small mt-sm shield-note"><i class="fa-solid fa-shield-halved"></i> Every photo is screened before anyone can see it. Nudity, sexual or graphic photos are never allowed.</p>
+      </div>
+
+      <form method="post" class="card" id="basics">
+        <?= csrf_field() ?><input type="hidden" name="action" value="save_profile">
+        <h3><i class="fa-regular fa-id-card"></i> The basics</h3>
+        <div class="grid g2">
+          <div class="field"><label>First name</label><input type="text" name="name" value="<?= e($u['name']) ?>" maxlength="60" required></div>
+          <div class="field"><label>Date of birth</label><input type="date" name="dob" value="<?= e($u['dob']) ?>" max="<?= $maxDob ?>" required></div>
+          <div class="field"><label>I am a</label><select name="gender"><?= options('gender', $u['gender']) ?></select></div>
+          <div class="field"><label>Interested in</label><select name="looking_for"><?= options('looking_for', $u['looking_for']) ?></select></div>
+          <div class="field"><label>Country</label><select name="country" required><?= country_options($u['country']) ?></select></div>
+          <div class="field"><label>City</label><input type="text" name="city" value="<?= e($u['city']) ?>" maxlength="80"></div>
+        </div>
+        <div class="loc-row"><button type="button" class="btn btn-soft btn-sm" id="geoBtn"><i class="fa-solid fa-location-crosshairs"></i> <?= $u['lat'] !== null ? 'Update my location' : 'Use my location' ?></button><span class="muted small">Used only to show distance. Your exact location is never shown.</span></div>
+
+        <h3 class="mt"><i class="fa-regular fa-comment"></i> About you</h3>
+        <div class="field"><label>Headline</label><input type="text" name="headline" value="<?= e($u['headline']) ?>" maxlength="120" placeholder="e.g. Coffee lover, weekend hiker, looking for my partner in crime"></div>
+        <div class="field"><label>Bio</label><textarea name="bio" maxlength="2000" rows="5" placeholder="Share what you love, what you're looking for, and a fun fact about you."><?= e($u['bio']) ?></textarea></div>
+        <div class="field"><label>Interests <span class="muted">(comma separated)</span></label><input type="text" name="interests" id="interestsInput" value="<?= e($u['interests']) ?>" placeholder="Travel, Music, Cooking">
+          <div class="suggest"><?php foreach (['Travel', 'Music', 'Movies', 'Cooking', 'Fitness', 'Reading', 'Football', 'Dancing', 'Photography', 'Art', 'Gaming', 'Nature', 'Fashion', 'Tech', 'Faith', 'Business', 'Coffee', 'Beach', 'Yoga', 'Pets'] as $s): ?><button type="button" data-tag="<?= $s ?>">+ <?= $s ?></button><?php endforeach; ?></div></div>
+        <div class="field"><label>Languages <span class="muted">(comma separated)</span></label><input type="text" name="languages" value="<?= e($u['languages']) ?>" placeholder="English, Swahili, French"></div>
+
+        <h3 class="mt"><i class="fa-solid fa-list"></i> Details</h3>
+        <div class="grid g3">
+          <div class="field"><label>Looking for</label><select name="relationship_goal"><?= options('relationship_goal', $u['relationship_goal'], '—') ?></select></div>
+          <div class="field"><label>Work / occupation</label><input type="text" name="occupation" value="<?= e($u['occupation']) ?>" maxlength="100"></div>
+          <div class="field"><label>Education</label><select name="education"><?= options('education', $u['education'], '—') ?></select></div>
+          <div class="field"><label>Height (cm)</label><input type="number" name="height_cm" min="120" max="230" value="<?= e($u['height_cm']) ?>"></div>
+          <div class="field"><label>Body type</label><select name="body_type"><?= options('body_type', $u['body_type'], '—') ?></select></div>
+          <div class="field"><label>Relationship status</label><select name="marital_status"><?= options('marital_status', $u['marital_status'], '—') ?></select></div>
+          <div class="field"><label>Children</label><select name="children"><?= options('children', $u['children'], '—') ?></select></div>
+          <div class="field"><label>Religion</label><select name="religion"><?= options('religion', $u['religion'], '—') ?></select></div>
+          <div class="field"><label>Smoking</label><select name="smoking"><?= options('smoking', $u['smoking'], '—') ?></select></div>
+          <div class="field"><label>Drinking</label><select name="drinking"><?= options('drinking', $u['drinking'], '—') ?></select></div>
+        </div>
+
+        <h3 class="mt" id="prefs"><i class="fa-solid fa-sliders"></i> Match preferences</h3>
+        <div class="grid g3">
+          <div class="field"><label>Minimum age</label><input type="number" name="pref_age_min" min="18" max="99" value="<?= (int)$u['pref_age_min'] ?>"></div>
+          <div class="field"><label>Maximum age</label><input type="number" name="pref_age_max" min="18" max="99" value="<?= (int)$u['pref_age_max'] ?>"></div>
+          <div class="field"><label>Country</label><select name="pref_country"><?= country_options((string)$u['pref_country'], 'Worldwide') ?></select></div>
+        </div>
+        <button class="btn btn-primary btn-lg"><i class="fa-solid fa-floppy-disk"></i> Save profile</button>
+      </form>
+    </div>
+    <aside>
+      <div class="card">
+        <h3><i class="fa-solid fa-chart-simple"></i> Profile strength</h3>
+        <div class="meter"><span style="width:<?= $score ?>%"></span></div>
+        <p class="muted small mt-sm"><b><?= $score ?>%</b> complete<?= $score < 100 ? ' — add more details to stand out.' : ' — looking great!' ?></p>
+      </div>
+      <div class="card" id="verify">
+        <h3><i class="fa-solid fa-circle-check verified"></i> Get verified</h3>
+        <?php if ($u['is_verified']): ?><p class="ok-txt"><i class="fa-solid fa-check"></i> Your profile is verified.</p>
+        <?php elseif ($ver && $ver['status'] === 'pending'): ?><p class="muted">Your selfie is being reviewed. This usually takes less than 24 hours.</p>
+        <?php else: ?>
+          <?php if ($ver && $ver['status'] === 'rejected'): ?><p class="err-txt small">Your last verification was not approved. Please try again with a clear selfie.</p><?php endif; ?>
+          <p class="muted small mb">Take a selfie holding up your hand with <b>two fingers (✌️)</b>. Our team compares it with your photos. The selfie is never shown on your profile and is deleted after review.</p>
+          <form method="post" enctype="multipart/form-data"><?= csrf_field() ?><input type="hidden" name="action" value="request_verification">
+            <input type="file" name="selfie" accept="image/*" capture="user" required class="mb">
+            <button class="btn btn-soft btn-block"><i class="fa-solid fa-paper-plane"></i> Submit selfie</button></form>
+        <?php endif; ?>
+      </div>
+      <div class="card"><h3><i class="fa-solid fa-lightbulb"></i> Profile tips</h3><ul class="tips"><li>Use a smiling, well-lit main photo.</li><li>Add 4–6 photos showing your hobbies.</li><li>Write a bio that invites a conversation.</li><li>Be honest — authenticity attracts.</li></ul></div>
+    </aside>
+  </div>
+</main>
+    <?php
+    layout_bottom();
+}
+
+function page_matches()
+{
+    $me = me(); $id = (int)$me['id'];
+    $list = rows("SELECT u.*, m.created_at AS matched_at, (SELECT COUNT(*) FROM messages x WHERE (x.sender_id=u.id AND x.receiver_id=?) OR (x.sender_id=? AND x.receiver_id=u.id)) AS msg_count
+        FROM matches m JOIN users u ON u.id = IF(m.user1=?, m.user2, m.user1) WHERE (m.user1=? OR m.user2=?) AND u.status='active' ORDER BY m.id DESC", [$id, $id, $id, $id, $id]);
+    layout_top('Matches', 'matches');
+    ?>
+<main class="container page">
+  <div class="page-head"><div><h1>Your matches</h1><p><?= count($list) ?> mutual like<?= count($list) === 1 ? '' : 's' ?></p></div></div>
+  <?php if (!$list): empty_state('fa-heart', 'No matches yet', 'Keep liking people you are interested in. When they like you back, they will appear here.', '<a class="btn btn-primary" href="?page=discover">Start discovering</a>');
+  else: ?>
+  <div class="ugrid"><?php foreach ($list as $c) {
+      $extra = '<div class="ucard-actions"><a class="btn btn-primary btn-sm btn-block" href="?page=chat&id=' . (int)$c['id'] . '"><i class="fa-solid fa-comment"></i> ' . ($c['msg_count'] ? 'Chat' : 'Say hi') . '</a></div>';
+      if (!$c['msg_count'] && strtotime($c['matched_at']) > time() - 172800) $extra = '<span class="new-tag">NEW</span>' . $extra;
+      user_card($c, $me, $extra);
+  } ?></div>
+  <?php endif; ?>
+</main>
+    <?php
+    layout_bottom('matches');
+}
+
+function page_messages()
+{
+    $me = me(); $id = (int)$me['id'];
+    $convs = rows("SELECT u.id, u.name, u.photo, u.last_active, u.is_verified, m.body, m.created_at AS mtime, m.sender_id, m.is_read,
+        (SELECT COUNT(*) FROM messages x WHERE x.sender_id=u.id AND x.receiver_id=? AND x.is_read=0) AS unread
+        FROM (SELECT IF(sender_id=?, receiver_id, sender_id) AS other, MAX(id) AS last_id FROM messages WHERE sender_id=? OR receiver_id=? GROUP BY other) c
+        JOIN messages m ON m.id=c.last_id JOIN users u ON u.id=c.other
+        WHERE u.status='active' AND u.id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=?) AND u.id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id=?)
+        ORDER BY m.id DESC LIMIT 200", [$id, $id, $id, $id, $id, $id]);
+    $newMatches = rows("SELECT u.* FROM matches m JOIN users u ON u.id = IF(m.user1=?, m.user2, m.user1)
+        WHERE (m.user1=? OR m.user2=?) AND u.status='active' AND NOT EXISTS (SELECT 1 FROM messages x WHERE (x.sender_id=u.id AND x.receiver_id=?) OR (x.sender_id=? AND x.receiver_id=u.id))
+        ORDER BY m.id DESC LIMIT 20", [$id, $id, $id, $id, $id]);
+    layout_top('Messages', 'messages');
+    ?>
+<main class="container page narrow">
+  <div class="page-head"><div><h1>Messages</h1></div></div>
+  <?php if ($newMatches): ?>
+  <div class="card"><h3><i class="fa-solid fa-heart"></i> New matches — say hello!</h3>
+    <div class="match-strip"><?php foreach ($newMatches as $c): ?><a href="?page=chat&id=<?= (int)$c['id'] ?>"><img class="av av-lg" src="<?= e(avatar($c)) ?>" alt=""><span><?= e($c['name']) ?></span></a><?php endforeach; ?></div></div>
+  <?php endif; ?>
+  <?php if (!$convs): echo '<div class="card">'; empty_state('fa-comments', 'No conversations yet', 'Match with someone and send the first message — a question about their profile works wonders.', '<a class="btn btn-primary" href="?page=matches">See matches</a>'); echo '</div>';
+  else: ?>
+  <div class="card nopad conv-list">
+    <?php foreach ($convs as $c): ?>
+    <a class="conv<?= $c['unread'] ? ' unread' : '' ?>" href="?page=chat&id=<?= (int)$c['id'] ?>">
+      <div class="av-wrap"><img class="av av-lg" src="<?= e(avatar($c)) ?>" alt=""><?= online($c) ? '<span class="dot-on sm"></span>' : '' ?></div>
+      <div class="conv-body"><div class="conv-top"><b><?= e($c['name']) ?> <?= $c['is_verified'] ? '<i class="fa-solid fa-circle-check verified"></i>' : '' ?></b><small><?= e(ago($c['mtime'])) ?></small></div>
+        <p><?= (int)$c['sender_id'] === $id ? '<span class="muted">You: </span>' : '' ?><?= e(mb_substr($c['body'], 0, 80)) ?></p></div>
+      <?php if ($c['unread']): ?><span class="badge"><?= (int)$c['unread'] ?></span><?php endif; ?>
+    </a>
+    <?php endforeach; ?>
+  </div>
+  <?php endif; ?>
+</main>
+    <?php
+    layout_bottom('messages');
+}
+
+function page_chat()
+{
+    $me = me(); $oid = (int)($_GET['id'] ?? 0);
+    $o = row("SELECT * FROM users WHERE id=? AND status='active'", [$oid]);
+    if (!$o || $oid === (int)$me['id'] || blocked($me['id'], $oid)) { flash('This conversation is not available.', 'error'); redirect('?page=messages'); }
+    q("UPDATE messages SET is_read=1 WHERE sender_id=? AND receiver_id=? AND is_read=0", [$oid, $me['id']]);
+    $msgs = rows("SELECT * FROM (SELECT * FROM messages WHERE (sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?) ORDER BY id DESC LIMIT 300) t ORDER BY id ASC", [$me['id'], $oid, $oid, $me['id']]);
+    $can = can_message($me, $oid);
+    $isMatch = matched($me['id'], $oid);
+    $seen = (int)val("SELECT COALESCE(MAX(id),0) FROM messages WHERE sender_id=? AND receiver_id=? AND is_read=1", [$me['id'], $oid]);
+    layout_top('Chat with ' . $o['name'], 'messages');
+    ?>
+<main class="chat-page">
+  <div class="chat-shell">
+    <header class="chat-head">
+      <a href="?page=messages" class="nav-ico"><i class="fa-solid fa-arrow-left"></i></a>
+      <a href="?page=profile&id=<?= $oid ?>" class="chat-user"><img class="av" src="<?= e(avatar($o)) ?>" alt=""><div><b><?= e($o['name']) ?> <?= $o['is_verified'] ? '<i class="fa-solid fa-circle-check verified"></i>' : '' ?></b><small id="chatStatus" class="<?= online($o) ? 'on-txt' : '' ?>"><?= e(last_seen($o)) ?></small></div></a>
+      <details class="dropdown ml-auto">
+        <summary class="nav-ico"><i class="fa-solid fa-ellipsis-vertical"></i></summary>
+        <div class="menu">
+          <a href="?page=profile&id=<?= $oid ?>"><i class="fa-regular fa-user"></i> View profile</a>
+          <a href="?page=profile&id=<?= $oid ?>#report" onclick="location.href='?page=profile&id=<?= $oid ?>';return false;"><i class="fa-solid fa-flag"></i> Report</a>
+          <?php if ($isMatch): ?><form method="post" data-confirm="Unmatch from <?= e($o['name']) ?>? Your chat will move out of matches."><?= csrf_field() ?><input type="hidden" name="action" value="unmatch"><input type="hidden" name="id" value="<?= $oid ?>"><button><i class="fa-solid fa-heart-crack"></i> Unmatch</button></form><?php endif; ?>
+          <form method="post" data-confirm="Block <?= e($o['name']) ?>?"><?= csrf_field() ?><input type="hidden" name="action" value="block"><input type="hidden" name="id" value="<?= $oid ?>"><button><i class="fa-solid fa-ban"></i> Block</button></form>
+        </div>
+      </details>
+    </header>
+    <div class="chat-box" id="chatBox" data-with="<?= $oid ?>" data-seen="<?= $seen ?>">
+      <div class="chat-intro"><img class="av av-lg" src="<?= e(avatar($o)) ?>" alt=""><p><?= $isMatch ? 'You matched with <b>' . e($o['name']) . '</b>. Break the ice!' : 'Start your conversation with <b>' . e($o['name']) . '</b>.' ?></p><p class="muted small"><i class="fa-solid fa-shield-heart"></i> Never send money or share financial details.</p></div>
+    </div>
+    <script type="application/json" id="chatData"><?= json_encode(array_map(function ($m) use ($me) { return msg_json($m, $me['id']); }, $msgs), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?></script>
+    <?php if ($can): ?>
+    <?php if (!$msgs): ?><div class="icebreakers"><?php foreach (['Hi ' . $o['name'] . '! How is your day going? 😊', 'What is the best place you have ever travelled to?', 'Your profile made me smile — what are you passionate about?'] as $ib): ?><button type="button" data-ice="<?= e($ib) ?>"><?= e($ib) ?></button><?php endforeach; ?></div><?php endif; ?>
+    <form class="chat-form" id="chatForm"><textarea id="chatInput" rows="1" maxlength="2000" placeholder="Type a message…" required></textarea><button class="send-btn" title="Send"><i class="fa-solid fa-paper-plane"></i></button></form>
+    <?php else: ?>
+    <div class="chat-locked"><i class="fa-solid fa-lock"></i> <span>You can message <?= e($o['name']) ?> once you match — or message anyone right away with Premium.</span><a class="btn btn-gold btn-sm" href="?page=premium">Go Premium</a></div>
+    <?php endif; ?>
+  </div>
+</main>
+    <?php
+    layout_bottom('messages');
+}
+
+function page_likes()
+{
+    $me = me(); $id = (int)$me['id']; $prem = premium($me);
+    $tab = in_array($_GET['tab'] ?? '', ['likes', 'visitors', 'favorites', 'sent'], true) ? $_GET['tab'] : 'likes';
+    $ex = " AND u.status='active' AND u.id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=$id) AND u.id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id=$id)";
+    $likes = rows("SELECT u.*, l.type AS ltype FROM likes l JOIN users u ON u.id=l.from_id WHERE l.to_id=? AND l.type<>'pass' AND l.from_id NOT IN (SELECT to_id FROM likes WHERE from_id=?) $ex ORDER BY l.created_at DESC LIMIT 120", [$id, $id]);
+    $counts = ['likes' => count($likes)];
+    $list = [];
+    if ($tab === 'likes') $list = $likes;
+    elseif ($tab === 'visitors') $list = rows("SELECT u.*, v.created_at AS vtime FROM visits v JOIN users u ON u.id=v.visitor_id WHERE v.visited_id=? $ex ORDER BY v.created_at DESC LIMIT 120", [$id]);
+    elseif ($tab === 'favorites') $list = rows("SELECT u.* FROM favorites f JOIN users u ON u.id=f.fav_id WHERE f.user_id=? $ex ORDER BY f.id DESC LIMIT 120", [$id]);
+    else $list = rows("SELECT u.*, l.type AS ltype FROM likes l JOIN users u ON u.id=l.to_id WHERE l.from_id=? AND l.type<>'pass' $ex ORDER BY l.created_at DESC LIMIT 120", [$id]);
+    $gated = !$prem && in_array($tab, ['likes', 'visitors'], true);
+    layout_top('Likes', 'likes');
+    ?>
+<main class="container page">
+  <div class="page-head"><div><h1>Likes & interest</h1><p>See who's into you.</p></div></div>
+  <div class="tabs">
+    <a href="?page=likes&tab=likes" class="<?= $tab === 'likes' ? 'active' : '' ?>"><i class="fa-solid fa-heart"></i> Liked me <?= $counts['likes'] ? '<span class="badge">' . $counts['likes'] . '</span>' : '' ?></a>
+    <a href="?page=likes&tab=visitors" class="<?= $tab === 'visitors' ? 'active' : '' ?>"><i class="fa-regular fa-eye"></i> Visitors</a>
+    <a href="?page=likes&tab=favorites" class="<?= $tab === 'favorites' ? 'active' : '' ?>"><i class="fa-regular fa-bookmark"></i> Favorites</a>
+    <a href="?page=likes&tab=sent" class="<?= $tab === 'sent' ? 'active' : '' ?>"><i class="fa-regular fa-paper-plane"></i> I liked</a>
+  </div>
+  <?php if ($gated && $list): ?>
+    <div class="upsell"><div><i class="fa-solid fa-crown"></i><div><b><?= count($list) ?> <?= $tab === 'likes' ? (count($list) === 1 ? 'person likes' : 'people like') . ' you' : (count($list) === 1 ? 'person viewed' : 'people viewed') . ' your profile' ?></b><p>Upgrade to Premium to see exactly who — and match instantly.</p></div></div><a class="btn btn-white" href="?page=premium">Reveal with Premium</a></div>
+  <?php endif; ?>
+  <?php if (!$list):
+      $em = ['likes' => ['fa-heart', 'No new likes yet', 'Complete your profile and add great photos to attract more likes.'], 'visitors' => ['fa-eye', 'No visitors yet', 'People who view your profile will show up here.'], 'favorites' => ['fa-bookmark', 'No favorites yet', 'Tap the bookmark on any profile to save it here.'], 'sent' => ['fa-paper-plane', "You haven't liked anyone yet", 'Head to Discover and start liking profiles.']][$tab];
+      empty_state($em[0], $em[1], $em[2], '<a class="btn btn-primary" href="?page=discover">Discover people</a>');
+  else: ?>
+  <div class="ugrid mt"><?php foreach ($list as $c) {
+      $extra = '';
+      if ($tab === 'likes' && !$gated) $extra = '<div class="ucard-actions"><button class="btn btn-ghost btn-sm" data-like="' . (int)$c['id'] . '" data-type="pass" data-remove="1"><i class="fa-solid fa-xmark"></i></button><button class="btn btn-primary btn-sm btn-block" data-like="' . (int)$c['id'] . '" data-type="like" data-remove="1"><i class="fa-solid fa-heart"></i> Like back</button></div>';
+      if (($c['ltype'] ?? '') === 'super' && !$gated) $extra = '<span class="new-tag super-tag"><i class="fa-solid fa-star"></i> SUPER</span>' . $extra;
+      if ($tab === 'visitors' && !$gated) $extra = '<div class="ucard-sub muted small"><i class="fa-regular fa-clock"></i> ' . e(ago($c['vtime'])) . '</div>';
+      user_card($c, $me, $extra, $gated);
+  } ?></div>
+  <?php endif; ?>
+</main>
+<div class="modal" id="matchModal"><div class="modal-box match-box"><h2 class="match-title">It's a Match!</h2><p>You and <b id="mName"></b> like each other.</p><div class="match-avs"><img id="mMe" alt=""><i class="fa-solid fa-heart"></i><img id="mThem" alt=""></div><a id="mChat" class="btn btn-white btn-lg btn-block"><i class="fa-solid fa-comment"></i> Send a message</a><button class="btn btn-link-white btn-block" data-close>Close</button></div></div>
+<div class="modal" id="limitModal"><div class="modal-box center"><div class="empty-ico gold-bg"><i class="fa-solid fa-crown"></i></div><h2>Want more?</h2><p class="muted mb" id="limitMsg"></p><a href="?page=premium" class="btn btn-gold btn-lg btn-block">See Premium plans</a><button class="btn btn-ghost btn-block mt-sm" data-close>Maybe later</button></div></div>
+    <?php
+    layout_bottom('likes');
+}
+
+function page_notifications()
+{
+    $me = me(); $prem = premium($me);
+    $list = rows("SELECT n.*, u.name, u.photo, u.id AS uid, u.status AS ustatus FROM notifications n LEFT JOIN users u ON u.id=n.from_id WHERE n.user_id=? ORDER BY n.id DESC LIMIT 100", [$me['id']]);
+    q("UPDATE notifications SET is_read=1 WHERE user_id=? AND is_read=0", [$me['id']]);
+    layout_top('Notifications');
+    ?>
+<main class="container page narrow">
+  <div class="page-head"><div><h1>Notifications</h1></div></div>
+  <?php if (!$list): echo '<div class="card">'; empty_state('fa-bell', "You're all caught up", 'Likes, matches and visitors will appear here.'); echo '</div>'; else: ?>
+  <div class="card nopad">
+    <?php foreach ($list as $n):
+        $hidden = !$prem && in_array($n['type'], ['like', 'superlike', 'visit', 'spark'], true);
+        $who = $hidden ? 'Someone' : e($n['name'] ?: 'A member');
+        $map = [
+            'like' => ['fa-heart', 'pink', "$who liked you", $hidden ? '?page=premium' : '?page=likes'],
+            'superlike' => ['fa-star', 'blue', "$who Super Liked you!", $hidden ? '?page=premium' : '?page=likes'],
+            'match' => ['fa-heart', 'pink', "You matched with $who! Say hello.", '?page=chat&id=' . (int)$n['from_id']],
+            'visit' => ['fa-eye', 'violet', "$who viewed your profile", $hidden ? '?page=premium' : '?page=profile&id=' . (int)$n['from_id']],
+            'premium' => ['fa-crown', 'gold', 'Your Premium membership is active (' . e($n['data']) . ' added). Enjoy!', '?page=premium'],
+            'payment_rejected' => ['fa-circle-xmark', 'red', 'Your payment (ref ' . e($n['data']) . ') could not be confirmed. Please contact support or try again.', '?page=premium'],
+            'verified' => ['fa-circle-check', 'blue', 'Congratulations — your profile is now verified!', '?page=profile&id=' . (int)$me['id']],
+            'verification_rejected' => ['fa-circle-xmark', 'red', 'Your verification selfie was not approved. Please try again.', '?page=edit#verify'],
+            'admin_payment' => ['fa-money-bill-wave', 'green', "New payment from $who: " . e($n['data']), '?page=admin&tab=payments'],
+            'system' => ['fa-bullhorn', 'violet', e($n['data']), '#'],
+            'spark' => ['fa-bolt', 'pink', "$who replied to your Daily Spark: “" . e($n['data']) . "”", $hidden ? '?page=premium' : '?page=likes'],
+            'photo_approved' => ['fa-circle-check', 'green', 'Your photo was approved and is now visible.', '?page=edit#photos'],
+            'photo_rejected' => ['fa-shield-halved', 'red', 'A photo you uploaded was removed because it broke our photo rules.', '?page=edit#photos'],
+        ];
+        $m = $map[$n['type']] ?? ['fa-bell', 'violet', e($n['data'] ?: 'Notification'), '#'];
+        $showAv = $n['from_id'] && !$hidden && $n['name'];
+    ?>
+    <a class="notif<?= $n['is_read'] ? '' : ' unread' ?>" href="<?= $m[3] ?>">
+      <?php if ($showAv): ?><img class="av av-lg" src="<?= e(avatar(['id' => $n['uid'], 'name' => $n['name'], 'photo' => $n['photo']])) ?>" alt=""><?php else: ?><span class="n-ico <?= $m[1] ?>"><i class="fa-solid <?= $hidden ? 'fa-lock' : $m[0] ?>"></i></span><?php endif; ?>
+      <div><p><?= $m[2] ?></p><small class="muted"><?= e(ago($n['created_at'])) ?></small></div>
+    </a>
+    <?php endforeach; ?>
+  </div>
+  <?php endif; ?>
+</main>
+    <?php
+    layout_bottom();
+}
+
+function page_premium()
+{
+    $me = me(); $prem = premium($me);
+    $plans = rows("SELECT * FROM plans WHERE active=1 ORDER BY sort, price");
+    $pays = rows("SELECT p.*, pl.name AS plan_name FROM payments p LEFT JOIN plans pl ON pl.id=p.plan_id WHERE p.user_id=? ORDER BY p.id DESC LIMIT 20", [$me['id']]);
+    $methods = array_filter(array_map('trim', explode(',', setting('payment_methods', 'Mobile Money'))));
+    layout_top('Premium');
+    ?>
+<main class="container page">
+  <div class="premium-hero">
+    <i class="fa-solid fa-crown"></i>
+    <h1><?= e(site()) ?> Premium</h1>
+    <p><?= $prem ? 'Your Premium is active until <b>' . e(date('F j, Y', strtotime($me['premium_until']))) . '</b>. Extending adds time to your current membership.' : 'Get noticed, see who likes you, and connect without limits.' ?></p>
+  </div>
+  <div class="perks">
+    <?php foreach ([['fa-infinity', 'Unlimited likes'], ['fa-eye', 'See who liked you'], ['fa-user-clock', 'See your visitors'], ['fa-comment-dots', 'Message without matching'], ['fa-star', '5 Super Likes a day'], ['fa-bolt', 'Daily profile Boost'], ['fa-user-secret', 'Incognito browsing'], ['fa-crown', 'Premium badge']] as $pk): ?>
+      <div class="perk"><i class="fa-solid <?= $pk[0] ?>"></i><span><?= e($pk[1]) ?></span></div>
+    <?php endforeach; ?>
+  </div>
+  <div class="plans mt">
+    <?php foreach ($plans as $i => $p): $pop = count($plans) > 1 && $i === 1; ?>
+    <div class="plan<?= $pop ? ' popular' : '' ?>"><?= $pop ? '<span class="pop-tag">Best value</span>' : '' ?>
+      <h3><?= e($p['name']) ?></h3>
+      <div class="price"><small><?= e($p['currency']) ?></small> <?= e(number_format((float)$p['price'], 2)) ?></div>
+      <p class="muted small"><?= (int)$p['days'] ?> days · <?= e($p['currency']) ?> <?= number_format($p['price'] / max(1, $p['days']) * 30, 2) ?>/month</p>
+      <ul><?php foreach (array_filter(array_map('trim', explode("\n", (string)$p['features']))) as $ft): ?><li><i class="fa-solid fa-check"></i> <?= e($ft) ?></li><?php endforeach; ?></ul>
+      <button class="btn <?= $pop ? 'btn-primary' : 'btn-ghost' ?> btn-block" data-open="payModal" data-plan="<?= (int)$p['id'] ?>" data-plan-label="<?= e($p['name'] . ' — ' . $p['currency'] . ' ' . number_format((float)$p['price'], 2)) ?>"><?= $prem ? 'Extend' : 'Choose' ?> <?= e($p['name']) ?></button>
+    </div>
+    <?php endforeach; ?>
+  </div>
+  <?php if ($pays): ?>
+  <div class="card mt"><h3><i class="fa-solid fa-receipt"></i> Your payments</h3>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Plan</th><th>Amount</th><th>Method</th><th>Reference</th><th>Status</th></tr></thead><tbody>
+    <?php foreach ($pays as $p): ?><tr><td><?= e(date('M j, Y', strtotime($p['created_at']))) ?></td><td><?= e($p['plan_name'] ?: '—') ?></td><td><?= e($p['currency'] . ' ' . number_format((float)$p['amount'], 2)) ?></td><td><?= e($p['method']) ?></td><td><code><?= e($p['reference']) ?></code></td><td><span class="status s-<?= e($p['status']) ?>"><?= e(ucfirst($p['status'])) ?></span></td></tr><?php endforeach; ?>
+    </tbody></table></div></div>
+  <?php endif; ?>
+</main>
+<div class="modal" id="payModal"><div class="modal-box">
+  <h2><i class="fa-solid fa-crown gold"></i> Complete your upgrade</h2>
+  <p class="muted" id="payPlanLabel"></p>
+  <div class="pay-instr"><?= nl2br(e(setting('payment_instructions'))) ?></div>
+  <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="buy_plan"><input type="hidden" name="plan_id" id="payPlanId">
+    <div class="field"><label>Payment method</label><select name="method" required><?php foreach ($methods as $m): ?><option><?= e($m) ?></option><?php endforeach; ?></select></div>
+    <div class="field"><label>Transaction reference / ID</label><input type="text" name="reference" required minlength="4" maxlength="120" placeholder="e.g. QK72HD91XZ"></div>
+    <div class="row-gap"><button class="btn btn-primary"><i class="fa-solid fa-paper-plane"></i> Submit payment</button><button type="button" class="btn btn-ghost" data-close>Cancel</button></div>
+  </form>
+</div></div>
+    <?php
+    layout_bottom();
+}
+
+function page_settings()
+{
+    $u = me(); $prem = premium($u);
+    $blocked = rows("SELECT u.id, u.name, u.photo FROM blocks b JOIN users u ON u.id=b.blocked_id WHERE b.blocker_id=? ORDER BY b.id DESC", [$u['id']]);
+    $tog = function ($name, $label, $help, $on, $dis = false) { return '<div class="switch-row"><div><b>' . $label . '</b><small>' . $help . '</small></div><label class="toggle"><input type="checkbox" name="' . $name . '" value="1"' . ($on ? ' checked' : '') . ($dis ? ' disabled' : '') . '><span></span></label></div>'; };
+    layout_top('Settings');
+    ?>
+<main class="container page narrow">
+  <div class="page-head"><div><h1>Settings & privacy</h1></div></div>
+  <form method="post" class="card"><?= csrf_field() ?><input type="hidden" name="action" value="save_privacy">
+    <h3><i class="fa-solid fa-user-shield"></i> Privacy</h3>
+    <?= $tog('hide_age', 'Hide my age', 'Your age will not be shown on your profile.', $u['hide_age']) ?>
+    <?= $tog('show_distance', 'Show distance', 'Let others see roughly how far away you are.', $u['show_distance']) ?>
+    <?= $tog('incognito', 'Incognito mode <span class="premium-badge">PREMIUM</span>', 'Only people you like can see you. Browse profiles without appearing in their visitors.', $u['incognito'] && $prem, !$prem) ?>
+    <h3 class="mt"><i class="fa-solid fa-envelope"></i> Notifications</h3>
+    <?= $tog('email_notify', 'Email notifications', 'Get an email for new matches and messages while you are away.', $u['email_notify']) ?>
+    <button class="btn btn-primary mt">Save privacy settings</button>
+  </form>
+
+  <div class="grid g2 mt">
+    <form method="post" class="card"><?= csrf_field() ?><input type="hidden" name="action" value="change_password">
+      <h3><i class="fa-solid fa-key"></i> Change password</h3>
+      <div class="field"><label>Current password</label><input type="password" name="current" required></div>
+      <div class="field"><label>New password</label><input type="password" name="new" minlength="8" required></div>
+      <div class="field"><label>Confirm new password</label><input type="password" name="new2" minlength="8" required></div>
+      <button class="btn btn-soft">Update password</button>
+    </form>
+    <form method="post" class="card"><?= csrf_field() ?><input type="hidden" name="action" value="change_email">
+      <h3><i class="fa-solid fa-at"></i> Email address</h3>
+      <div class="field"><label>Email</label><input type="email" name="email" value="<?= e($u['email']) ?>" required></div>
+      <div class="field"><label>Confirm with password</label><input type="password" name="password" required></div>
+      <button class="btn btn-soft">Update email</button>
+    </form>
+  </div>
+
+  <div class="card mt" id="blocked">
+    <h3><i class="fa-solid fa-ban"></i> Blocked members</h3>
+    <?php if (!$blocked): ?><p class="muted">You haven't blocked anyone.</p><?php else: foreach ($blocked as $b): ?>
+      <div class="list-row"><img class="av" src="<?= e(avatar($b)) ?>" alt=""><b><?= e($b['name']) ?></b><form method="post" class="ml-auto"><?= csrf_field() ?><input type="hidden" name="action" value="unblock"><input type="hidden" name="id" value="<?= (int)$b['id'] ?>"><button class="btn btn-ghost btn-sm">Unblock</button></form></div>
+    <?php endforeach; endif; ?>
+  </div>
+
+  <form method="post" class="card mt danger-zone" id="danger" data-confirm="This permanently deletes your profile, photos, matches and messages. This cannot be undone. Continue?"><?= csrf_field() ?><input type="hidden" name="action" value="delete_account">
+    <h3><i class="fa-solid fa-triangle-exclamation"></i> Delete account</h3>
+    <p class="muted small mb">Permanently delete your account and all your data.</p>
+    <div class="row-gap"><input type="password" name="password" placeholder="Enter your password" required style="max-width:260px"><button class="btn btn-danger">Delete my account</button></div>
+  </form>
+</main>
+    <?php
+    layout_bottom();
+}
+
+/* =====================================================================
+ *  ADMIN
+ * ===================================================================== */
+function page_admin()
+{
+    $tab = in_array($_GET['tab'] ?? '', ['dashboard', 'users', 'reports', 'verifications', 'payments', 'photos', 'plans', 'settings'], true) ? $_GET['tab'] : 'dashboard';
+    $cnt = [
+        'reports' => (int)val("SELECT COUNT(*) FROM reports WHERE status='open'"),
+        'verifications' => (int)val("SELECT COUNT(*) FROM verifications WHERE status='pending'"),
+        'payments' => (int)val("SELECT COUNT(*) FROM payments WHERE status='pending'"),
+        'photos' => (int)val("SELECT COUNT(*) FROM photos WHERE status='pending'"),
+    ];
+    $tabs = ['dashboard' => ['fa-gauge-high', 'Dashboard'], 'users' => ['fa-users', 'Members'], 'reports' => ['fa-flag', 'Reports'], 'verifications' => ['fa-circle-check', 'Verifications'], 'payments' => ['fa-money-bill-wave', 'Payments'], 'photos' => ['fa-images', 'Photos'], 'plans' => ['fa-crown', 'Plans'], 'settings' => ['fa-gear', 'Settings']];
+    layout_top('Admin');
+    $btn = function ($action, $id, $op, $label, $cls = 'btn-ghost', $confirm = '', $extra = '') {
+        return '<form method="post" class="inline"' . ($confirm ? ' data-confirm="' . e($confirm) . '"' : '') . '>' . csrf_field() . '<input type="hidden" name="action" value="' . $action . '"><input type="hidden" name="id" value="' . (int)$id . '"><input type="hidden" name="op" value="' . $op . '">' . $extra . '<button class="btn btn-sm ' . $cls . '">' . $label . '</button></form>';
+    };
+    ?>
+<main class="container page admin">
+  <div class="page-head"><div><h1><i class="fa-solid fa-gauge-high"></i> Admin panel</h1><p><?= e(site()) ?> control center</p></div></div>
+  <div class="tabs admin-tabs"><?php foreach ($tabs as $k => $t): ?><a href="?page=admin&tab=<?= $k ?>" class="<?= $tab === $k ? 'active' : '' ?>"><i class="fa-solid <?= $t[0] ?>"></i> <?= $t[1] ?><?= !empty($cnt[$k]) ? ' <span class="badge">' . $cnt[$k] . '</span>' : '' ?></a><?php endforeach; ?></div>
+<?php
+    if ($tab === 'dashboard') {
+        $s = [
+            ['fa-users', 'Total members', (int)val("SELECT COUNT(*) FROM users")],
+            ['fa-user-plus', 'New today', (int)val("SELECT COUNT(*) FROM users WHERE created_at>=CURDATE()")],
+            ['fa-signal', 'Online now', (int)val("SELECT COUNT(*) FROM users WHERE last_active > NOW() - INTERVAL 5 MINUTE")],
+            ['fa-crown', 'Premium members', (int)val("SELECT COUNT(*) FROM users WHERE premium_until>NOW()")],
+            ['fa-heart', 'Matches', (int)val("SELECT COUNT(*) FROM matches")],
+            ['fa-comment', 'Messages', (int)val("SELECT COUNT(*) FROM messages")],
+            ['fa-thumbs-up', 'Likes sent', (int)val("SELECT COUNT(*) FROM likes WHERE type<>'pass'")],
+            ['fa-circle-check', 'Verified', (int)val("SELECT COUNT(*) FROM users WHERE is_verified=1")],
+        ];
+        $rev = rows("SELECT currency, SUM(amount) t FROM payments WHERE status='approved' GROUP BY currency");
+        $recent = rows("SELECT * FROM users ORDER BY id DESC LIMIT 8");
+        $byCountry = rows("SELECT country, COUNT(*) c FROM users WHERE country IS NOT NULL GROUP BY country ORDER BY c DESC LIMIT 8");
+        $gender = rows("SELECT gender, COUNT(*) c FROM users GROUP BY gender");
+        ?>
+  <div class="stat-grid"><?php foreach ($s as $x): ?><div class="stat"><i class="fa-solid <?= $x[0] ?>"></i><div><b><?= number_format($x[2]) ?></b><span><?= $x[1] ?></span></div></div><?php endforeach; ?></div>
+  <div class="grid g3 mt">
+    <div class="card"><h3><i class="fa-solid fa-sack-dollar"></i> Revenue (approved)</h3><?php if (!$rev) echo '<p class="muted">No approved payments yet.</p>'; foreach ($rev as $r): ?><p class="big-num"><?= e($r['currency']) ?> <?= number_format((float)$r['t'], 2) ?></p><?php endforeach; ?>
+      <p class="small mt-sm"><a href="?page=admin&tab=payments"><?= $cnt['payments'] ?> pending payment(s)</a> · <a href="?page=admin&tab=reports"><?= $cnt['reports'] ?> open report(s)</a> · <a href="?page=admin&tab=verifications"><?= $cnt['verifications'] ?> verification(s)</a></p></div>
+    <div class="card"><h3><i class="fa-solid fa-earth-africa"></i> Top countries</h3><?php foreach ($byCountry as $c): ?><div class="bar-row"><span><?= e($c['country']) ?></span><b><?= (int)$c['c'] ?></b></div><?php endforeach; ?></div>
+    <div class="card"><h3><i class="fa-solid fa-venus-mars"></i> Gender split</h3><?php foreach ($gender as $g): ?><div class="bar-row"><span><?= e(opts('gender')[$g['gender']] ?? $g['gender']) ?></span><b><?= (int)$g['c'] ?></b></div><?php endforeach; ?></div>
+  </div>
+  <div class="card mt"><h3><i class="fa-solid fa-user-plus"></i> Newest members</h3><div class="table-wrap"><table class="table"><tbody><?php foreach ($recent as $r): ?><tr><td><img class="av av-sm" src="<?= e(avatar($r)) ?>" alt=""></td><td><a href="?page=profile&id=<?= (int)$r['id'] ?>"><b><?= e($r['name']) ?></b></a><br><small class="muted"><?= e($r['email']) ?></small></td><td><?= e($r['country']) ?></td><td><?= e(ago($r['created_at'])) ?></td></tr><?php endforeach; ?></tbody></table></div></div>
+<?php
+    } elseif ($tab === 'users') {
+        $qq = mb_substr(trim((string)($_GET['q'] ?? '')), 0, 100);
+        $fl = in_array($_GET['f'] ?? '', ['banned', 'premium', 'verified', 'admin', 'online'], true) ? $_GET['f'] : '';
+        $w = "1"; $p = [];
+        if ($qq !== '') { $w .= " AND (name LIKE ? OR email LIKE ? OR country LIKE ? OR city LIKE ?)"; $l = "%$qq%"; $p = [$l, $l, $l, $l]; if (ctype_digit($qq)) { $w = "id=?"; $p = [(int)$qq]; } }
+        if ($fl === 'banned') $w .= " AND status='banned'";
+        if ($fl === 'premium') $w .= " AND premium_until>NOW()";
+        if ($fl === 'verified') $w .= " AND is_verified=1";
+        if ($fl === 'admin') $w .= " AND role='admin'";
+        if ($fl === 'online') $w .= " AND last_active > NOW() - INTERVAL 5 MINUTE";
+        $total = (int)val("SELECT COUNT(*) FROM users WHERE $w", $p);
+        $per = 30; $pg = max(1, (int)($_GET['p'] ?? 1));
+        $list = rows("SELECT * FROM users WHERE $w ORDER BY id DESC LIMIT $per OFFSET " . (($pg - 1) * $per), $p);
+        ?>
+  <form class="card filters-inline" method="get"><input type="hidden" name="page" value="admin"><input type="hidden" name="tab" value="users">
+    <input type="search" name="q" value="<?= e($qq) ?>" placeholder="Search by name, email, country, city or ID">
+    <select name="f"><option value="">All members</option><?php foreach (['online' => 'Online now', 'premium' => 'Premium', 'verified' => 'Verified', 'banned' => 'Banned', 'admin' => 'Admins'] as $k => $v): ?><option value="<?= $k ?>"<?= $fl === $k ? ' selected' : '' ?>><?= $v ?></option><?php endforeach; ?></select>
+    <button class="btn btn-primary">Filter</button><span class="muted small"><?= number_format($total) ?> found</span></form>
+  <div class="card nopad mt"><div class="table-wrap"><table class="table">
+    <thead><tr><th></th><th>Member</th><th>Info</th><th>Status</th><th>Joined / active</th><th>Actions</th></tr></thead><tbody>
+    <?php foreach ($list as $r): $prem = premium($r); ?>
+    <tr>
+      <td><img class="av" src="<?= e(avatar($r)) ?>" alt=""></td>
+      <td><a href="?page=profile&id=<?= (int)$r['id'] ?>"><b><?= e($r['name']) ?></b></a> <?= $r['is_verified'] ? '<i class="fa-solid fa-circle-check verified"></i>' : '' ?><br><small class="muted">#<?= (int)$r['id'] ?> · <?= e($r['email']) ?></small></td>
+      <td><small><?= e(opts('gender')[$r['gender']] ?? '') ?>, <?= (int)age($r['dob']) ?><br><?= e($r['country']) ?></small></td>
+      <td><span class="status s-<?= e($r['status']) ?>"><?= e($r['status']) ?></span><?= $r['role'] === 'admin' ? ' <span class="status s-admin">admin</span>' : '' ?><?= $prem ? '<br><small class="gold">Premium → ' . e(date('M j, Y', strtotime($r['premium_until']))) . '</small>' : '' ?></td>
+      <td><small><?= e(date('M j, Y', strtotime($r['created_at']))) ?><br><?= e(last_seen($r)) ?></small></td>
+      <td class="acts">
+        <?= $r['status'] === 'active' ? $btn('admin_user', $r['id'], 'ban', '<i class="fa-solid fa-ban"></i> Ban', 'btn-danger', 'Ban ' . $r['name'] . '?') : $btn('admin_user', $r['id'], 'unban', 'Unban', 'btn-ok') ?>
+        <?= $r['is_verified'] ? $btn('admin_user', $r['id'], 'unverify', 'Unverify') : $btn('admin_user', $r['id'], 'verify', '<i class="fa-solid fa-circle-check"></i> Verify') ?>
+        <?= $btn('admin_user', $r['id'], 'premium', '<i class="fa-solid fa-crown"></i> +Premium', 'btn-soft', '', '<input type="number" name="days" value="30" min="1" max="3650" class="mini-input" title="Days">') ?>
+        <?= $prem ? $btn('admin_user', $r['id'], 'revoke_premium', 'Revoke', 'btn-ghost', 'Revoke Premium?') : '' ?>
+        <?= $r['role'] === 'admin' ? $btn('admin_user', $r['id'], 'remove_admin', 'Remove admin', 'btn-ghost', 'Remove admin rights?') : $btn('admin_user', $r['id'], 'make_admin', 'Make admin', 'btn-ghost', 'Give ' . $r['name'] . ' full admin rights?') ?>
+        <?= $btn('admin_user', $r['id'], 'delete', '<i class="fa-solid fa-trash"></i>', 'btn-danger', 'Permanently delete ' . $r['name'] . ' and all their data?') ?>
+      </td>
+    </tr>
+    <?php endforeach; ?>
+    </tbody></table></div></div>
+  <?php $pages = (int)ceil($total / $per); if ($pages > 1): $qs = $_GET; ?><div class="pager"><?php for ($i = max(1, $pg - 4); $i <= min($pages, $pg + 4); $i++): $qs['p'] = $i; ?><a href="?<?= e(http_build_query($qs)) ?>" class="<?= $i === $pg ? 'active' : '' ?>"><?= $i ?></a><?php endfor; ?></div><?php endif; ?>
+<?php
+    } elseif ($tab === 'reports') {
+        $st = ($_GET['s'] ?? 'open') === 'all' ? '' : "WHERE r.status='open'";
+        $list = rows("SELECT r.*, a.name AS rname, b.name AS dname, b.status AS dstatus, b.photo AS dphoto, b.id AS did FROM reports r LEFT JOIN users a ON a.id=r.reporter_id LEFT JOIN users b ON b.id=r.reported_id $st ORDER BY r.id DESC LIMIT 200");
+        ?>
+  <p class="mb"><a href="?page=admin&tab=reports" class="<?= $st ? 'b' : '' ?>">Open</a> · <a href="?page=admin&tab=reports&s=all">All reports</a></p>
+  <?php if (!$list) { empty_state('fa-flag', 'No open reports', 'Great — the community is behaving.'); } else { ?>
+  <div class="card nopad"><div class="table-wrap"><table class="table"><thead><tr><th>Reported member</th><th>Reason</th><th>Reported by</th><th>Date</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+  <?php foreach ($list as $r): ?>
+    <tr><td><?php if ($r['did']): ?><a href="?page=profile&id=<?= (int)$r['did'] ?>"><img class="av av-sm" src="<?= e(avatar(['id' => $r['did'], 'name' => $r['dname'], 'photo' => $r['dphoto']])) ?>" alt=""> <b><?= e($r['dname']) ?></b></a> <small class="muted">(<?= e($r['dstatus']) ?>)</small><?php else: ?><span class="muted">Deleted</span><?php endif; ?></td>
+      <td><b><?= e($r['reason']) ?></b><?= $r['details'] ? '<br><small class="muted">' . nl2br(e($r['details'])) . '</small>' : '' ?></td>
+      <td><?= e($r['rname'] ?: '—') ?></td><td><small><?= e(date('M j, Y H:i', strtotime($r['created_at']))) ?></small></td>
+      <td><span class="status s-<?= e($r['status']) ?>"><?= e($r['status']) ?></span></td>
+      <td class="acts"><?php if ($r['status'] === 'open'): ?><?= $btn('admin_report', $r['id'], 'ban', 'Ban member', 'btn-danger', 'Ban this member?') ?><?= $btn('admin_report', $r['id'], 'resolve', 'Resolve', 'btn-ok') ?><?= $btn('admin_report', $r['id'], 'dismiss', 'Dismiss') ?><?php endif; ?></td></tr>
+  <?php endforeach; ?></tbody></table></div></div>
+  <?php }
+    } elseif ($tab === 'verifications') {
+        $list = rows("SELECT v.*, u.name, u.photo, u.id AS uid FROM verifications v JOIN users u ON u.id=v.user_id WHERE v.status='pending' ORDER BY v.id ASC");
+        if (!$list) { empty_state('fa-circle-check', 'No pending verifications', 'New selfie submissions will appear here.'); }
+        else { ?>
+  <div class="verif-grid"><?php foreach ($list as $v): $ph = rows("SELECT filename FROM photos WHERE user_id=? LIMIT 4", [$v['uid']]); ?>
+    <div class="card"><h3><a href="?page=profile&id=<?= (int)$v['uid'] ?>"><?= e($v['name']) ?></a> <small class="muted"><?= e(ago($v['created_at'])) ?></small></h3>
+      <div class="verif-imgs"><div><small>Selfie</small><img src="<?= e(UPLOAD_URL . rawurlencode((string)$v['filename'])) ?>" alt="selfie"></div><div><small>Profile photos</small><div class="mini-ph"><?php if (!$ph) echo '<span class="muted small">No photos</span>'; foreach ($ph as $p): ?><img src="<?= e(UPLOAD_URL . rawurlencode($p['filename'])) ?>" alt=""><?php endforeach; ?></div></div></div>
+      <div class="row-gap mt-sm"><?= $btn('admin_verification', $v['id'], 'approve', '<i class="fa-solid fa-check"></i> Approve', 'btn-ok') ?><?= $btn('admin_verification', $v['id'], 'reject', 'Reject', 'btn-danger') ?></div></div>
+  <?php endforeach; ?></div>
+  <?php }
+    } elseif ($tab === 'payments') {
+        $st = ($_GET['s'] ?? 'pending') === 'all' ? '' : "WHERE p.status='pending'";
+        $list = rows("SELECT p.*, u.name, u.email, pl.name AS plan_name, pl.days FROM payments p LEFT JOIN users u ON u.id=p.user_id LEFT JOIN plans pl ON pl.id=p.plan_id $st ORDER BY p.id DESC LIMIT 300");
+        ?>
+  <p class="mb"><a href="?page=admin&tab=payments">Pending</a> · <a href="?page=admin&tab=payments&s=all">All payments</a></p>
+  <?php if (!$list) { empty_state('fa-money-bill-wave', 'No pending payments', 'Payment submissions from members appear here for confirmation.'); } else { ?>
+  <div class="card nopad"><div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Member</th><th>Plan</th><th>Amount</th><th>Method</th><th>Reference</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+  <?php foreach ($list as $p): ?>
+    <tr><td><small><?= e(date('M j, Y H:i', strtotime($p['created_at']))) ?></small></td><td><?= $p['name'] ? '<a href="?page=profile&id=' . (int)$p['user_id'] . '">' . e($p['name']) . '</a><br><small class="muted">' . e($p['email']) . '</small>' : '<span class="muted">Deleted user</span>' ?></td>
+      <td><?= e($p['plan_name'] ?: '—') ?><br><small class="muted"><?= (int)$p['days'] ?> days</small></td><td><b><?= e($p['currency'] . ' ' . number_format((float)$p['amount'], 2)) ?></b></td><td><?= e($p['method']) ?></td><td><code><?= e($p['reference']) ?></code></td>
+      <td><span class="status s-<?= e($p['status']) ?>"><?= e($p['status']) ?></span></td>
+      <td class="acts"><?php if ($p['status'] === 'pending' && $p['name']): ?><?= $btn('admin_payment', $p['id'], 'approve', '<i class="fa-solid fa-check"></i> Approve', 'btn-ok', 'Confirm you received ' . $p['currency'] . ' ' . $p['amount'] . ' (ref ' . $p['reference'] . ')?') ?><?= $btn('admin_payment', $p['id'], 'reject', 'Reject', 'btn-danger', 'Reject this payment?') ?><?php endif; ?></td></tr>
+  <?php endforeach; ?></tbody></table></div></div>
+  <?php }
+    } elseif ($tab === 'photos') {
+        $pg = max(1, (int)($_GET['p'] ?? 1));
+        $list = rows("SELECT p.*, u.name FROM photos p JOIN users u ON u.id=p.user_id WHERE p.status='approved' ORDER BY p.id DESC LIMIT 48 OFFSET " . (($pg - 1) * 48));
+        $queue = rows("SELECT p.*, u.name, u.mod_strikes FROM photos p JOIN users u ON u.id=p.user_id WHERE p.status='pending' ORDER BY p.id ASC LIMIT 60");
+        ?>
+  <div class="card mb"><h3><i class="fa-solid fa-shield-halved"></i> Photo review queue <span class="badge"><?= count($queue) ?></span></h3>
+    <p class="muted small mb">AI moderation: <b><?= e(MODERATION_PROVIDER) ?></b>. Photos here are hidden from everyone until you approve them. Reject anything with nudity, sexual or graphic content.</p>
+    <?php if (!$queue): ?><p class="ok-txt"><i class="fa-solid fa-check"></i> Nothing waiting for review.</p><?php else: ?>
+    <div class="admin-photos"><?php foreach ($queue as $p): ?><div class="aph aph-pending" style="background-image:url('<?= e(UPLOAD_URL . rawurlencode($p['filename'])) ?>')"><div class="aph-bar" style="flex-wrap:wrap;gap:4px"><a href="?page=profile&id=<?= (int)$p['user_id'] ?>"><?= e($p['name']) ?><?= $p['mod_strikes'] ? ' ⚠' . (int)$p['mod_strikes'] : '' ?></a><span><?= $btn('admin_photo_review', $p['id'], 'approve', '<i class="fa-solid fa-check"></i>', 'btn-ok') ?><?= $btn('admin_photo_review', $p['id'], 'reject', '<i class="fa-solid fa-xmark"></i>', 'btn-danger', 'Reject and delete this photo?') ?></span></div></div><?php endforeach; ?></div>
+    <?php endif; ?></div>
+  <p class="muted mb">Published photos, newest first. Remove anything that breaks the rules.</p>
+  <div class="admin-photos"><?php foreach ($list as $p): ?><div class="aph" style="background-image:url('<?= e(UPLOAD_URL . rawurlencode($p['filename'])) ?>')"><div class="aph-bar"><a href="?page=profile&id=<?= (int)$p['user_id'] ?>"><?= e($p['name']) ?></a><?= $btn('admin_photo_delete', $p['id'], 'x', '<i class="fa-solid fa-trash"></i>', 'btn-danger', 'Delete this photo?') ?></div></div><?php endforeach; ?></div>
+  <div class="pager"><?php if ($pg > 1): ?><a href="?page=admin&tab=photos&p=<?= $pg - 1 ?>">← Newer</a><?php endif; ?><?php if (count($list) === 48): ?><a href="?page=admin&tab=photos&p=<?= $pg + 1 ?>">Older →</a><?php endif; ?></div>
+<?php
+    } elseif ($tab === 'plans') {
+        $plans = rows("SELECT * FROM plans ORDER BY sort, price");
+        $plans[] = ['id' => 0, 'name' => '', 'days' => 30, 'price' => '0.00', 'currency' => setting('currency', 'USD'), 'features' => '', 'active' => 1, 'sort' => count($plans) + 1];
+        ?>
+  <div class="grid g3"><?php foreach ($plans as $p): ?>
+    <form method="post" class="card"><?= csrf_field() ?><input type="hidden" name="action" value="admin_plan_save"><input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
+      <h3><?= $p['id'] ? '<i class="fa-solid fa-crown gold"></i> ' . e($p['name']) : '<i class="fa-solid fa-plus"></i> New plan' ?></h3>
+      <div class="field"><label>Name</label><input type="text" name="name" value="<?= e($p['name']) ?>" required></div>
+      <div class="grid g3"><div class="field"><label>Days</label><input type="number" name="days" min="1" value="<?= (int)$p['days'] ?>"></div><div class="field"><label>Price</label><input type="number" step="0.01" min="0" name="price" value="<?= e($p['price']) ?>"></div><div class="field"><label>Currency</label><input type="text" name="currency" maxlength="8" value="<?= e($p['currency']) ?>"></div></div>
+      <div class="field"><label>Features (one per line)</label><textarea name="features" rows="5"><?= e($p['features']) ?></textarea></div>
+      <div class="grid g2"><div class="field"><label>Sort order</label><input type="number" name="sort" value="<?= (int)$p['sort'] ?>"></div><div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" name="active" value="1" <?= $p['active'] ? 'checked' : '' ?>> Active</label></div></div>
+      <div class="row-gap"><button class="btn btn-primary btn-sm">Save</button></div>
+    </form>
+  <?php endforeach; ?></div>
+  <?php foreach ($plans as $p) if ($p['id']) echo ''; ?>
+  <div class="card mt"><h3>Delete a plan</h3><div class="row-gap"><?php foreach ($plans as $p) if ($p['id']) echo $btn('admin_plan_delete', $p['id'], 'x', '<i class="fa-solid fa-trash"></i> ' . e($p['name']), 'btn-danger', 'Delete plan ' . $p['name'] . '?'); ?></div></div>
+<?php
+    } elseif ($tab === 'settings') { ?>
+  <div class="grid g2">
+    <form method="post" class="card"><?= csrf_field() ?><input type="hidden" name="action" value="admin_settings">
+      <h3><i class="fa-solid fa-gear"></i> General</h3>
+      <div class="field"><label>Site name</label><input type="text" name="site_name" value="<?= e(setting('site_name')) ?>"></div>
+      <div class="field"><label>Tagline</label><input type="text" name="tagline" value="<?= e(setting('tagline')) ?>"></div>
+      <div class="field"><label>Contact / support email</label><input type="email" name="contact_email" value="<?= e(setting('contact_email')) ?>"></div>
+      <div class="grid g3">
+        <div class="field"><label>Free likes / day</label><input type="number" min="0" name="free_daily_likes" value="<?= e(setting('free_daily_likes')) ?>"></div>
+        <div class="field"><label>Free Super Likes / day</label><input type="number" min="0" name="free_daily_supers" value="<?= e(setting('free_daily_supers')) ?>"></div>
+        <div class="field"><label>Premium Super Likes / day</label><input type="number" min="0" name="premium_daily_supers" value="<?= e(setting('premium_daily_supers')) ?>"></div>
+      </div>
+      <p class="muted small mb">Set free likes to 0 for unlimited.</p>
+      <div class="field"><label>Default currency (new plans)</label><input type="text" name="currency" maxlength="8" value="<?= e(setting('currency')) ?>"></div>
+      <h3 class="mt"><i class="fa-solid fa-credit-card"></i> Payments</h3>
+      <div class="field"><label>Payment methods (comma separated)</label><input type="text" name="payment_methods" value="<?= e(setting('payment_methods')) ?>"></div>
+      <div class="field"><label>Payment instructions shown to members</label><textarea name="payment_instructions" rows="8"><?= e(setting('payment_instructions')) ?></textarea></div>
+      <label class="check mb"><input type="checkbox" name="allow_registration" value="1" <?= setting('allow_registration', '1') === '1' ? 'checked' : '' ?>> Allow new registrations</label>
+      <button class="btn btn-primary">Save settings</button>
+    </form>
+    <div>
+      <form method="post" class="card"><?= csrf_field() ?><input type="hidden" name="action" value="admin_broadcast">
+        <h3><i class="fa-solid fa-bullhorn"></i> Send announcement</h3>
+        <p class="muted small mb">Delivers a notification to every active member.</p>
+        <div class="field"><textarea name="message" maxlength="250" rows="3" required placeholder="e.g. Happy Valentine's week! Enjoy 20% off Premium."></textarea></div>
+        <button class="btn btn-soft" onclick="return confirm('Send to all members?')">Send to all</button>
+      </form>
+      <div class="card"><h3><i class="fa-solid fa-server"></i> System</h3>
+        <div class="bar-row"><span>PHP version</span><b><?= e(PHP_VERSION) ?></b></div>
+        <div class="bar-row"><span>GD image library</span><b><?= function_exists('imagecreatetruecolor') ? 'Yes' : 'No' ?></b></div>
+        <div class="bar-row"><span>Uploads folder writable</span><b><?= is_writable(UPLOAD_DIR) ? 'Yes' : 'No — set uploads/ to 755' ?></b></div>
+        <div class="bar-row"><span>Database schema</span><b>v<?= e(SCHEMA_REV) ?> (auto)</b></div>
+        <div class="bar-row"><span>HTTPS</span><b><?= $GLOBALS['IS_HTTPS'] ? 'Yes' : 'No — enable SSL in cPanel' ?></b></div>
+      </div>
+    </div>
+  </div>
+<?php } ?>
+</main>
+    <?php
+    layout_bottom();
+}
+
+/* =====================================================================
+ *  STYLES
+ * ===================================================================== */
+function css()
+{
+    echo <<<'CSS'
+:root{--brand:#e11d74;--brand2:#7c3aed;--grad:linear-gradient(135deg,#ff4d94 0%,#e11d74 45%,#7c3aed 100%);--ink:#1c1330;--muted:#6e6585;--line:#ece5f3;--bg:#f8f5fb;--card:#fff;--ok:#16a34a;--err:#dc2626;--gold:#f59e0b;--r:20px;--sh:0 18px 40px -18px rgba(70,20,110,.35)}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{font-family:'Plus Jakarta Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--ink);line-height:1.55;-webkit-font-smoothing:antialiased;min-height:100vh}
+a{color:var(--brand);text-decoration:none}
+img{max-width:100%;display:block}
+button{font-family:inherit}
+h1,h2,h3,h4{line-height:1.2;letter-spacing:-.015em}
+code{background:#f4effa;padding:2px 6px;border-radius:6px;font-size:13px}
+.container{max-width:1180px;margin:0 auto;padding:0 20px}
+.page{padding:30px 20px 70px}
+.narrow{max-width:820px}
+.muted{color:var(--muted)}.small{font-size:13px}.center{text-align:center}.b{font-weight:700}
+.mt{margin-top:20px}.mt-sm{margin-top:10px}.mb{margin-bottom:16px}.ml-auto{margin-left:auto}.float-r{float:right;font-weight:600}
+.row-gap{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.gold{color:var(--gold)}.verified{color:#1d9bf0}.on-txt{color:#16a34a!important;font-weight:600}.ok-txt{color:var(--ok);font-weight:600}.err-txt{color:var(--err)}
+.grad-text{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+/* NAV */
+.topnav{position:sticky;top:0;z-index:50;background:rgba(255,255,255,.9);backdrop-filter:saturate(180%) blur(14px);-webkit-backdrop-filter:saturate(180%) blur(14px);border-bottom:1px solid var(--line)}
+.topnav .container{display:flex;align-items:center;gap:16px;height:68px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:21px;letter-spacing:.06em;color:var(--ink)}
+.mark{width:38px;height:38px;border-radius:12px;background:var(--grad);display:grid;place-items:center;color:#fff;font-size:17px;box-shadow:0 8px 18px -8px #e11d74}
+.mark.big{width:58px;height:58px;font-size:26px;border-radius:18px;margin-bottom:16px;background:rgba(255,255,255,.2);box-shadow:none}
+.navlinks{display:flex;gap:2px;margin-left:24px;align-items:center}
+.navlinks a{position:relative;color:var(--muted);font-weight:600;font-size:14.5px;padding:9px 14px;border-radius:12px;display:flex;align-items:center;gap:8px;transition:.15s}
+.navlinks a:hover,.navlinks a.active{background:#f5edfb;color:var(--brand)}
+.nav-right{margin-left:auto;display:flex;align-items:center;gap:10px}
+.nav-ico{position:relative;width:42px;height:42px;border-radius:12px;display:grid;place-items:center;color:var(--muted);font-size:18px;cursor:pointer;flex:none}
+.nav-ico:hover{background:#f5edfb;color:var(--brand)}
+.nav-ico .badge{position:absolute;top:2px;right:0}
+.badge{background:var(--brand);color:#fff;font-size:11px;font-weight:800;min-width:19px;height:19px;border-radius:10px;display:inline-grid;place-items:center;padding:0 5px;line-height:1}
+.dropdown{position:relative}
+.dropdown summary{list-style:none;cursor:pointer}
+.dropdown summary::-webkit-details-marker{display:none}
+.dropdown .menu{position:absolute;right:0;top:calc(100% + 8px);background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:var(--sh);min-width:240px;padding:8px;z-index:70;animation:pop .15s ease}
+.dropdown .menu a,.dropdown .menu button{display:flex;gap:12px;align-items:center;width:100%;padding:10px 12px;border-radius:10px;color:var(--ink);font-size:14px;background:none;border:0;cursor:pointer;text-align:left;font-weight:500}
+.dropdown .menu a:hover,.dropdown .menu button:hover{background:#f7f1fc}
+.dropdown .menu i{width:18px;color:var(--muted)}
+.dropdown .menu hr{border:0;border-top:1px solid var(--line);margin:6px 0}
+.menu-head{padding:8px 12px 10px;border-bottom:1px solid var(--line);margin-bottom:6px}
+.menu-head b{display:block}.menu-head small{color:var(--muted)}
+@keyframes pop{from{opacity:0;transform:translateY(-4px) scale(.98)}to{opacity:1;transform:none}}
+.av{width:40px;height:40px;border-radius:50%;object-fit:cover;background:#eee;flex:none}
+.av-sm{width:32px;height:32px;display:inline-block;vertical-align:middle}.av-lg{width:56px;height:56px}
+/* BUTTONS */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:11px 20px;border-radius:12px;border:0;font-weight:700;font-size:14.5px;cursor:pointer;transition:.18s;line-height:1.2;white-space:nowrap;text-decoration:none}
+.btn-primary{background:var(--grad);color:#fff;box-shadow:0 10px 22px -10px rgba(225,29,116,.8)}
+.btn-primary:hover{transform:translateY(-1px);filter:brightness(1.05)}
+.btn-ghost{background:#fff;color:var(--ink);border:1.5px solid var(--line)}
+.btn-ghost:hover{border-color:var(--brand);color:var(--brand)}
+.btn-soft{background:#f4ecfc;color:#6d28d9}.btn-soft:hover{background:#ebdffa}
+.btn-gold{background:linear-gradient(135deg,#fbbf24,#f97316);color:#fff;box-shadow:0 10px 22px -10px rgba(249,115,22,.8)}
+.btn-gold:hover{filter:brightness(1.05)}
+.btn-danger{background:#fdecec;color:var(--err)}.btn-danger:hover{background:#fbd5d5}
+.btn-ok{background:#e6f7ec;color:var(--ok)}.btn-ok:hover{background:#d1f0dc}
+.btn-white{background:#fff;color:var(--brand)}.btn-white:hover{transform:translateY(-1px)}
+.btn-link-white{background:none;color:#fff;opacity:.85}
+.btn-sm{padding:7px 12px;font-size:13px;border-radius:10px}
+.btn-lg{padding:15px 28px;font-size:16px;border-radius:14px}
+.btn-block{width:100%}
+.icon-btn{padding:10px 13px}
+.faved{color:var(--brand);border-color:var(--brand)}
+/* CARDS & FORMS */
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:24px;box-shadow:0 1px 2px rgba(30,10,60,.03)}
+.card+.card{margin-top:18px}
+.card.nopad{padding:0;overflow:hidden}
+.card h3{font-size:16.5px;margin-bottom:14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.card h3 i{color:var(--brand)}
+.grid{display:grid;gap:16px}.g2{grid-template-columns:repeat(2,1fr)}.g3{grid-template-columns:repeat(3,1fr)}
+.grid>.card+.card{margin-top:0}
+label{display:block;font-size:13px;font-weight:700;color:#4b4263;margin-bottom:6px}
+.field{margin-bottom:16px}
+input[type=text],input[type=email],input[type=password],input[type=number],input[type=date],input[type=search],input[type=file],select,textarea{width:100%;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px;font:inherit;font-size:15px;background:#fff;color:var(--ink);transition:.15s}
+input[type=file]{padding:10px}
+input:focus,select:focus,textarea:focus{outline:0;border-color:var(--brand);box-shadow:0 0 0 4px rgba(225,29,116,.1)}
+textarea{min-height:100px;resize:vertical}
+.check{display:flex;gap:10px;align-items:flex-start;font-weight:500;color:var(--ink);font-size:14px;cursor:pointer;margin:0}
+.check input{margin-top:2px;accent-color:var(--brand);width:17px;height:17px;flex:none}
+.pw{position:relative}.pw input{padding-right:46px}
+.pw-eye{position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:0;color:var(--muted);cursor:pointer;padding:8px;font-size:15px}
+.switch-row{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:14px 0;border-bottom:1px solid var(--line)}
+.switch-row small{display:block;color:var(--muted);font-weight:500;font-size:13px}
+.toggle{position:relative;width:50px;height:28px;flex:none;margin:0}
+.toggle input{opacity:0;width:0;height:0}
+.toggle span{position:absolute;inset:0;background:#dcd3e6;border-radius:20px;cursor:pointer;transition:.2s}
+.toggle span:before{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.toggle input:checked+span{background:var(--brand)}
+.toggle input:checked+span:before{transform:translateX(22px)}
+.toggle input:disabled+span{opacity:.5;cursor:not-allowed}
+.flashes{max-width:1180px;margin:16px auto 0;padding:0 20px}
+.flash{padding:13px 16px;border-radius:14px;margin-bottom:10px;font-weight:600;font-size:14px;display:flex;gap:10px;align-items:center;animation:pop .2s}
+.flash span{flex:1}
+.flash.success{background:#e7f8ee;color:#166534}.flash.error{background:#fdecec;color:#991b1b}.flash.info{background:#eef0ff;color:#3730a3}
+.flash-x{background:none;border:0;font-size:20px;cursor:pointer;color:inherit;opacity:.6;line-height:1}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:7px 13px;border-radius:30px;background:#f4ecfb;color:#5b2a86;font-size:13px;font-weight:600;margin:0 6px 8px 0}
+.chip-match{background:#fde7f1;color:var(--brand)}
+.premium-badge{background:linear-gradient(135deg,#fbbf24,#f97316);color:#fff;font-size:10.5px;font-weight:800;padding:3px 8px;border-radius:20px;letter-spacing:.05em;vertical-align:middle}
+.page-head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-bottom:22px;flex-wrap:wrap}
+.page-head h1{font-size:28px}.page-head p{color:var(--muted)}
+.empty{text-align:center;padding:50px 20px}
+.empty h3{font-size:20px;margin:16px 0 6px}
+.empty p{max-width:420px;margin:0 auto 18px}
+.empty-ico{width:76px;height:76px;border-radius:24px;background:#fbeaf3;color:var(--brand);display:grid;place-items:center;font-size:30px;margin:0 auto}
+.gold-bg{background:#fff3dc;color:var(--gold);margin-bottom:14px}
+/* TABS */
+.tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);margin-bottom:22px;overflow-x:auto;scrollbar-width:none}
+.tabs a{padding:12px 16px;color:var(--muted);font-weight:700;font-size:14.5px;border-bottom:3px solid transparent;display:flex;gap:8px;align-items:center;white-space:nowrap}
+.tabs a.active,.tabs a:hover{color:var(--brand);border-color:var(--brand)}
+/* USER CARDS */
+.ugrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:18px}
+.ucard{background:#fff;border-radius:var(--r);overflow:hidden;border:1px solid var(--line);transition:.25s;position:relative}
+.ucard:hover{transform:translateY(-4px);box-shadow:var(--sh)}
+.ucard-img{display:block;aspect-ratio:4/5;background-size:cover;background-position:center;position:relative;color:#fff}
+.ucard-img:after{content:"";position:absolute;inset:auto 0 0 0;height:55%;background:linear-gradient(transparent,rgba(18,6,30,.82))}
+.ucard-meta{position:absolute;left:14px;right:14px;bottom:12px;z-index:2}
+.ucard-meta b{font-size:16px;display:block;line-height:1.3}
+.ucard-meta small{opacity:.92;font-size:12.5px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot-on{position:absolute;top:12px;right:12px;width:13px;height:13px;border-radius:50%;background:#22c55e;border:2.5px solid #fff;z-index:2}
+.dot-on.sm{top:auto;bottom:0;right:0;width:13px;height:13px}
+.ucard-tag{position:absolute;top:10px;left:10px;z-index:2;background:#fbbf24;color:#fff;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:13px}
+.ucard-actions{display:flex;gap:8px;padding:10px}
+.ucard-sub{padding:8px 14px}
+.new-tag{position:absolute;top:10px;left:10px;z-index:3;background:var(--brand);color:#fff;font-size:11px;font-weight:800;padding:4px 9px;border-radius:20px;letter-spacing:.05em}
+.super-tag{background:#1d9bf0}
+.blur .ucard-img{filter:blur(16px) saturate(1.2);transform:scale(1.08)}
+.blur .ucard-meta{filter:none}
+.blur{overflow:hidden}
+.pager{display:flex;gap:6px;justify-content:center;margin-top:26px;flex-wrap:wrap}
+.pager a{min-width:40px;height:40px;padding:0 12px;display:grid;place-items:center;border-radius:12px;background:#fff;border:1px solid var(--line);font-weight:700;color:var(--ink)}
+.pager a.active,.pager a:hover{background:var(--brand);color:#fff;border-color:var(--brand)}
+/* DISCOVER */
+.discover-wrap{display:grid;grid-template-columns:300px 1fr;gap:30px;align-items:start}
+.discover-side{position:sticky;top:90px}
+.discover-side .card p{font-size:14px}
+.warn-card{background:#fff8eb;border-color:#fde7bd}
+.boost-on{background:#fff3dc;color:#b45309;padding:10px 14px;border-radius:12px;font-weight:700;font-size:14px}
+.deck-col{display:flex;flex-direction:column;align-items:center}
+.deck{position:relative;width:100%;max-width:420px;aspect-ratio:3/4.1;user-select:none;-webkit-user-select:none}
+.deck-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:30px;background:#fff;border:2px dashed #e7dcf2;border-radius:28px}
+.deck-empty h3{margin:16px 0 6px}.deck-empty p{margin-bottom:18px;font-size:14px}
+.scard{position:absolute;inset:0;border-radius:28px;background-size:cover;background-position:center;box-shadow:0 24px 50px -22px rgba(40,10,70,.55);overflow:hidden;touch-action:none;cursor:grab;transition:transform .3s ease,opacity .3s;will-change:transform}
+.scard:active{cursor:grabbing}
+.scard:after{content:"";position:absolute;inset:auto 0 0 0;height:60%;background:linear-gradient(transparent,rgba(15,5,28,.92));pointer-events:none}
+.scard-info{position:absolute;left:22px;right:22px;bottom:22px;color:#fff;z-index:2;pointer-events:none}
+.scard-info h3{font-size:28px;font-weight:800}
+.scard-info h3 span{font-weight:500;opacity:.95}
+.scard-info p{font-size:14.5px;opacity:.95;margin-top:4px}
+.schips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.schips span{background:rgba(255,255,255,.2);backdrop-filter:blur(6px);padding:5px 11px;border-radius:20px;font-size:12.5px;font-weight:600}
+.sbio{font-size:13.5px!important;opacity:.88!important;margin-top:10px!important;line-height:1.45}
+.sinfo{position:absolute;top:16px;right:16px;z-index:3;width:40px;height:40px;border-radius:50%;background:rgba(0,0,0,.35);backdrop-filter:blur(6px);color:#fff;display:grid;place-items:center;font-size:18px}
+.stamp{position:absolute;top:40px;z-index:4;font-size:34px;font-weight:900;padding:4px 14px;border:5px solid;border-radius:12px;opacity:0;letter-spacing:.05em;pointer-events:none}
+.stamp.like{left:24px;color:#22c55e;border-color:#22c55e;transform:rotate(-16deg)}
+.stamp.nope{right:24px;color:#ef4444;border-color:#ef4444;transform:rotate(16deg)}
+.stamp.super{left:50%;top:auto;bottom:180px;transform:translateX(-50%);color:#1d9bf0;border-color:#1d9bf0}
+.deck-actions{display:flex;gap:22px;justify-content:center;margin:24px 0 10px;align-items:center}
+.act{border:0;background:#fff;border-radius:50%;display:grid;place-items:center;cursor:pointer;box-shadow:0 12px 28px -12px rgba(40,10,70,.4);transition:.18s}
+.act:hover{transform:scale(1.08)}
+.act:active{transform:scale(.94)}
+.act-no{width:66px;height:66px;color:#ef4444;font-size:28px}
+.act-super{width:52px;height:52px;color:#1d9bf0;font-size:20px}
+.act-yes{width:66px;height:66px;font-size:26px;color:#fff;background:var(--grad)}
+/* MATCH MODAL */
+.modal{position:fixed;inset:0;background:rgba(20,8,35,.6);backdrop-filter:blur(6px);z-index:200;display:none;align-items:center;justify-content:center;padding:20px}
+.modal.show{display:flex;animation:pop .2s}
+.modal-box{background:#fff;border-radius:26px;padding:30px;max-width:480px;width:100%;max-height:90vh;overflow:auto;box-shadow:0 30px 70px -20px rgba(0,0,0,.5)}
+.modal-box h2{margin-bottom:6px}
+.match-box{background:var(--grad);color:#fff;text-align:center}
+.match-title{font-size:40px;font-weight:800;font-style:italic;margin-bottom:6px}
+.match-avs{display:flex;align-items:center;justify-content:center;gap:4px;margin:26px 0}
+.match-avs img{width:110px;height:110px;border-radius:50%;object-fit:cover;border:4px solid #fff}
+.match-avs i{font-size:30px;margin:0 -10px;z-index:2;background:#fff;color:var(--brand);width:52px;height:52px;border-radius:50%;display:grid;place-items:center}
+/* PROFILE */
+.profile-grid{display:grid;grid-template-columns:minmax(300px,440px) 1fr;gap:26px;align-items:start}
+.gallery{position:sticky;top:90px}
+.g-main{aspect-ratio:4/5;background-size:cover;background-position:center;position:relative;transition:background-image .2s}
+.g-online{position:absolute;left:14px;top:14px;background:rgba(255,255,255,.95);color:#16a34a;font-weight:700;font-size:13px;padding:5px 12px;border-radius:20px}
+.g-online i{font-size:9px;vertical-align:middle}
+.g-thumbs{display:flex;gap:8px;padding:12px;overflow-x:auto}
+.g-thumb{width:64px;height:64px;border-radius:12px;background-size:cover;background-position:center;border:3px solid transparent;cursor:pointer;flex:none}
+.g-thumb.active{border-color:var(--brand)}
+.p-head h1{font-size:28px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.p-head p{margin-top:6px}
+.p-headline{font-size:16px;font-style:italic;color:#4b4263;margin-top:12px}
+.p-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px;align-items:center}
+.bio{white-space:normal;font-size:15px;color:#3a3150}
+.details{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
+.details>div{display:flex;gap:12px;align-items:center}
+.details>div>i{width:38px;height:38px;border-radius:12px;background:#f6effc;color:var(--brand2);display:grid;place-items:center;flex:none}
+.details small{display:block;color:var(--muted);font-size:12px;font-weight:600}
+.details span{font-weight:600;font-size:14.5px}
+.admin-inline{border-style:dashed}
+/* EDIT */
+.edit-grid{display:grid;grid-template-columns:1fr 320px;gap:24px;align-items:start}
+.edit-grid aside{position:sticky;top:90px}
+.photo-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:12px}
+.ph{aspect-ratio:4/5;border-radius:16px;background-size:cover;background-position:center;position:relative;overflow:hidden;border:2px solid transparent}
+.ph.main{border-color:var(--brand)}
+.ph-tag{position:absolute;left:8px;top:8px;background:var(--brand);color:#fff;font-size:11px;font-weight:800;padding:3px 8px;border-radius:12px}
+.ph-pending{background:#f59e0b;top:auto;bottom:46px}
+.shield-note{color:#166534;background:#e7f8ee;padding:8px 12px;border-radius:10px}
+.scam-warn{margin-top:6px;max-width:320px;background:#fff7e6;border:1px solid #fde2b0;color:#92400e;font-size:12.5px;padding:8px 10px;border-radius:12px;line-height:1.4}
+.aph-pending{outline:3px solid #f59e0b}
+.ph-acts{position:absolute;right:6px;bottom:6px;display:flex;gap:6px}
+.ph-acts button{width:32px;height:32px;border-radius:50%;border:0;background:rgba(255,255,255,.95);cursor:pointer;color:var(--ink)}
+.ph-acts button:hover{color:var(--brand)}
+.ph-add{border:2px dashed #dccbea;background:#fbf8fd;display:flex}
+.ph-add label{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;cursor:pointer;color:var(--brand);margin:0;font-size:14px}
+.ph-add label i{font-size:24px}
+.ph-add input{display:none}
+.loc-row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.suggest{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.suggest button{background:#f7f1fc;border:1px solid var(--line);border-radius:20px;padding:5px 11px;font-size:12.5px;cursor:pointer;color:#5b2a86;font-weight:600}
+.suggest button:hover{background:#efe3fa}
+.meter{height:10px;background:#f1e9f8;border-radius:10px;overflow:hidden}
+.meter span{display:block;height:100%;background:var(--grad);border-radius:10px}
+.tips{padding-left:18px;font-size:14px;color:#4b4263}.tips li{margin-bottom:6px}
+/* FILTERS */
+.filter-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.filter-grid label{margin-bottom:5px}
+.range2{display:flex;align-items:center;gap:8px}.range2 span{color:var(--muted);font-size:13px}
+.filter-foot{display:flex;gap:20px;align-items:center;flex-wrap:wrap;margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.filters-inline{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.filters-inline input{flex:1;min-width:200px}.filters-inline select{width:auto}
+/* MESSAGES */
+.match-strip{display:flex;gap:16px;overflow-x:auto;padding-bottom:4px}
+.match-strip a{display:flex;flex-direction:column;align-items:center;gap:6px;color:var(--ink);font-size:13px;font-weight:600;flex:none;width:68px;text-align:center}
+.match-strip img{border:3px solid var(--brand);padding:2px;width:64px;height:64px}
+.conv{display:flex;gap:14px;align-items:center;padding:16px 20px;border-bottom:1px solid var(--line);color:var(--ink);transition:.15s}
+.conv:last-child{border:0}
+.conv:hover{background:#faf6fd}
+.conv.unread{background:#fdf3f8}
+.conv.unread p{color:var(--ink);font-weight:700}
+.av-wrap{position:relative;flex:none}
+.conv-body{flex:1;min-width:0}
+.conv-top{display:flex;justify-content:space-between;gap:10px}
+.conv-top small{color:var(--muted);white-space:nowrap}
+.conv p{color:var(--muted);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* CHAT */
+.chat-page{max-width:860px;margin:0 auto;padding:20px}
+.chat-shell{background:#fff;border:1px solid var(--line);border-radius:var(--r);display:flex;flex-direction:column;height:calc(100vh - 130px);min-height:440px;overflow:hidden}
+.chat-head{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.chat-user{display:flex;align-items:center;gap:12px;color:var(--ink);min-width:0}
+.chat-user small{display:block;color:var(--muted);font-size:12.5px}
+.chat-box{flex:1;overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:4px;background:linear-gradient(180deg,#fdfbff,#f9f5fc)}
+.chat-intro{text-align:center;margin:10px auto 20px;max-width:340px}
+.chat-intro img{margin:0 auto 10px;width:80px;height:80px}
+.msg{display:flex;flex-direction:column;max-width:76%;margin-top:6px}
+.msg.me{align-self:flex-end;align-items:flex-end}
+.msg.them{align-self:flex-start}
+.bubble{padding:10px 15px;border-radius:20px;font-size:15px;line-height:1.45;word-wrap:break-word;overflow-wrap:anywhere}
+.msg.me .bubble{background:var(--grad);color:#fff;border-bottom-right-radius:6px}
+.msg.them .bubble{background:#fff;border:1px solid var(--line);border-bottom-left-radius:6px}
+.msg time{font-size:11px;color:var(--muted);margin:3px 6px 0}
+.seen-mark{font-size:11px;color:var(--brand2);font-weight:700;margin:2px 6px 0}
+.chat-form{display:flex;gap:10px;padding:12px 14px;border-top:1px solid var(--line);align-items:flex-end}
+.chat-form textarea{min-height:46px;max-height:140px;border-radius:24px;padding:12px 18px;resize:none}
+.send-btn{width:48px;height:48px;border-radius:50%;border:0;background:var(--grad);color:#fff;font-size:17px;cursor:pointer;flex:none}
+.chat-locked{display:flex;gap:12px;align-items:center;padding:16px 18px;border-top:1px solid var(--line);background:#fffaf0;font-size:14px;flex-wrap:wrap}
+.chat-locked span{flex:1}
+.icebreakers{display:flex;gap:8px;padding:10px 14px 0;overflow-x:auto}
+.icebreakers button{flex:none;background:#f6effc;border:1px solid var(--line);border-radius:18px;padding:8px 14px;font-size:13px;cursor:pointer;color:#5b2a86;font-weight:600}
+/* NOTIFS */
+.notif{display:flex;gap:14px;align-items:center;padding:15px 20px;border-bottom:1px solid var(--line);color:var(--ink)}
+.notif:last-child{border:0}
+.notif.unread{background:#fdf3f8}
+.notif:hover{background:#faf6fd}
+.notif p{font-size:14.5px}
+.n-ico{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;font-size:20px;flex:none}
+.n-ico.pink{background:#fde7f1;color:var(--brand)}.n-ico.blue{background:#e3f2fd;color:#1d9bf0}.n-ico.violet{background:#efe7fb;color:var(--brand2)}.n-ico.gold{background:#fff3dc;color:var(--gold)}.n-ico.red{background:#fdecec;color:var(--err)}.n-ico.green{background:#e6f7ec;color:var(--ok)}
+/* PREMIUM */
+.premium-hero{text-align:center;background:linear-gradient(135deg,#2a0f45,#5b1a7a 50%,#b0175e);color:#fff;border-radius:28px;padding:46px 24px;margin-bottom:26px}
+.premium-hero>i{font-size:42px;color:#fbbf24;margin-bottom:12px}
+.premium-hero h1{font-size:34px;margin-bottom:8px}
+.premium-hero p{opacity:.9;max-width:560px;margin:0 auto}
+.perks{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.perk{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px;display:flex;gap:12px;align-items:center;font-weight:600;font-size:14px}
+.perk i{width:38px;height:38px;border-radius:12px;background:#fff3dc;color:var(--gold);display:grid;place-items:center;flex:none}
+.plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:20px}
+.plan{background:#fff;border:1.5px solid var(--line);border-radius:24px;padding:28px;position:relative;display:flex;flex-direction:column}
+.plan.popular{border-color:var(--brand);box-shadow:0 24px 50px -24px rgba(225,29,116,.6);transform:translateY(-6px)}
+.plan h3{font-size:18px}
+.price{font-size:38px;font-weight:800;margin:10px 0 2px}
+.price small{font-size:15px;color:var(--muted);font-weight:700}
+.plan ul{list-style:none;margin:18px 0 22px;flex:1}
+.plan li{padding:6px 0;font-size:14px}
+.plan li i{color:var(--ok);margin-right:8px}
+.pop-tag{position:absolute;top:-13px;left:50%;transform:translateX(-50%);background:var(--grad);color:#fff;font-size:12px;font-weight:800;padding:5px 14px;border-radius:20px;white-space:nowrap}
+.pay-instr{background:#faf6fd;border:1px solid var(--line);border-radius:14px;padding:14px 16px;font-size:14px;margin:14px 0 18px;color:#3a3150}
+.upsell{display:flex;justify-content:space-between;align-items:center;gap:16px;background:linear-gradient(135deg,#f97316,#e11d74);color:#fff;border-radius:20px;padding:20px 24px;margin-bottom:20px;flex-wrap:wrap}
+.upsell>div{display:flex;gap:14px;align-items:center}
+.upsell>div>i{font-size:30px;color:#fde68a}
+.upsell p{opacity:.92;font-size:14px}
+/* TABLES */
+.table-wrap{overflow-x:auto}
+.table{width:100%;border-collapse:collapse;font-size:14px}
+.table th{text-align:left;padding:12px 14px;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.05em;border-bottom:1px solid var(--line);white-space:nowrap}
+.table td{padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:middle}
+.table tr:last-child td{border-bottom:0}
+.acts{white-space:normal;min-width:260px}
+.acts form{display:inline-flex;gap:4px;align-items:center;margin:2px}
+.inline{display:inline-flex}
+.mini-input{width:64px!important;padding:6px 8px!important;font-size:13px!important}
+.status{display:inline-block;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:700;text-transform:capitalize}
+.s-active,.s-approved,.s-resolved{background:#e6f7ec;color:#15803d}
+.s-banned,.s-rejected{background:#fdecec;color:#b91c1c}
+.s-pending,.s-open{background:#fff3dc;color:#b45309}
+.s-dismissed{background:#f1f0f4;color:#666}
+.s-admin{background:#efe7fb;color:#6d28d9}
+.list-row{display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.list-row:last-child{border:0}
+.danger-zone{border-color:#f7caca}
+.danger-zone h3 i{color:var(--err)}
+/* ADMIN */
+.admin-tabs a .badge{margin-left:2px}
+.stat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.stat{background:#fff;border:1px solid var(--line);border-radius:18px;padding:20px;display:flex;gap:14px;align-items:center}
+.stat>i{width:48px;height:48px;border-radius:14px;background:#fbeaf3;color:var(--brand);display:grid;place-items:center;font-size:19px}
+.stat b{font-size:24px;display:block;line-height:1.1}
+.stat span{color:var(--muted);font-size:13px;font-weight:600}
+.big-num{font-size:26px;font-weight:800}
+.bar-row{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}
+.bar-row:last-child{border:0}
+.verif-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:18px}
+.verif-grid .card+.card{margin-top:0}
+.verif-imgs{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.verif-imgs small{display:block;color:var(--muted);font-weight:700;margin-bottom:6px}
+.verif-imgs>div>img{border-radius:12px;aspect-ratio:3/4;object-fit:cover;width:100%}
+.mini-ph{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.mini-ph img{border-radius:8px;aspect-ratio:1;object-fit:cover;width:100%}
+.admin-photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
+.aph{aspect-ratio:4/5;border-radius:14px;background-size:cover;background-position:center;position:relative;overflow:hidden}
+.aph-bar{position:absolute;left:0;right:0;bottom:0;padding:8px;background:linear-gradient(transparent,rgba(0,0,0,.8));display:flex;justify-content:space-between;align-items:center}
+.aph-bar a{color:#fff;font-size:12.5px;font-weight:700}
+/* LANDING */
+.hero{background:radial-gradient(1200px 500px at 85% -10%,rgba(124,58,237,.16),transparent),radial-gradient(900px 500px at -10% 20%,rgba(225,29,116,.14),transparent);padding:70px 0 90px;overflow:hidden}
+.hero-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:center}
+.eyebrow{display:inline-flex;gap:8px;align-items:center;background:#fff;border:1px solid var(--line);color:var(--brand);font-weight:700;font-size:13px;padding:7px 14px;border-radius:30px;margin-bottom:18px}
+.hero h1{font-size:54px;font-weight:800;letter-spacing:-.03em;line-height:1.08}
+.lead{font-size:18px;color:var(--muted);margin:20px 0 30px;max-width:560px}
+.hero-cta{display:flex;gap:12px;flex-wrap:wrap}
+.hero-points{display:flex;gap:22px;margin-top:26px;color:var(--muted);font-weight:600;font-size:14px;flex-wrap:wrap}
+.hero-points i{color:var(--ok);margin-right:4px}
+.hero-art{position:relative;height:540px}
+.phone{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:300px;height:520px;background:#fff;border-radius:44px;box-shadow:0 40px 80px -30px rgba(60,10,90,.5);border:10px solid #1c1330;padding:16px}
+.pcard{position:absolute;left:16px;right:16px;top:16px;bottom:96px;border-radius:26px}
+.pc3{background:#e9ddf6;transform:rotate(8deg) translateY(10px)}
+.pc2{background:#f6cfe1;transform:rotate(-5deg) translateY(5px)}
+.pc1{background:var(--grad);overflow:hidden;display:flex;flex-direction:column}
+.pc-photo{flex:1;display:grid;place-items:center;font-size:110px;color:rgba(255,255,255,.35)}
+.pc-info{padding:18px;color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.35))}
+.pc-info b{font-size:20px;display:block}.pc-info small{opacity:.9}
+.pc-chips{display:flex;gap:6px;margin-top:10px}
+.pc-chips span{background:rgba(255,255,255,.25);padding:3px 10px;border-radius:12px;font-size:12px;font-weight:600}
+.pc-actions{position:absolute;left:0;right:0;bottom:20px;display:flex;justify-content:center;gap:16px}
+.pa{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;font-size:22px;box-shadow:0 10px 20px -8px rgba(0,0,0,.3);background:#fff}
+.pa.no{color:#ef4444}.pa.star{color:#1d9bf0;width:46px;height:46px;font-size:17px;margin-top:5px}.pa.yes{background:var(--grad);color:#fff}
+.float-bubble{position:absolute;background:#fff;padding:12px 18px;border-radius:18px;box-shadow:var(--sh);font-weight:700;font-size:14px;animation:float 4s ease-in-out infinite}
+.float-bubble i{color:var(--brand);margin-right:6px}
+.fb1{top:60px;right:0}.fb2{bottom:80px;left:-10px;animation-delay:-2s}
+@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-12px)}}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:-40px;position:relative;z-index:2}
+.stats div{background:#fff;border:1px solid var(--line);border-radius:20px;padding:24px;text-align:center;box-shadow:var(--sh)}
+.stats b{font-size:32px;display:block}.stats span{color:var(--muted);font-weight:600}
+.section{padding:80px 20px}
+.section-head{text-align:center;max-width:640px;margin:0 auto 46px}
+.section-head h2{font-size:36px;margin-bottom:12px}
+.features{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.feature{background:#fff;border:1px solid var(--line);border-radius:22px;padding:28px;transition:.25s}
+.feature:hover{transform:translateY(-4px);box-shadow:var(--sh)}
+.f-ico{width:54px;height:54px;border-radius:16px;background:var(--grad);color:#fff;display:grid;place-items:center;font-size:22px;margin-bottom:18px}
+.feature h3{font-size:18px;margin-bottom:8px}
+.feature p{font-size:14.5px}
+.how{background:#fff;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:24px}
+.step{text-align:center;padding:10px 20px}
+.step span{width:56px;height:56px;border-radius:50%;background:#fbeaf3;color:var(--brand);font-size:22px;font-weight:800;display:grid;place-items:center;margin:0 auto 16px}
+.step h3{margin-bottom:8px}
+.cta-band{background:var(--grad);border-radius:30px;padding:46px;color:#fff;display:flex;justify-content:space-between;align-items:center;gap:24px;margin:10px 0 80px;flex-wrap:wrap}
+.cta-band h2{font-size:30px;margin-bottom:6px}.cta-band p{opacity:.92}
+.footer{background:#150d24;color:#cfc6e0;padding:56px 0 24px}
+.footer .logo{color:#fff}
+.footer-grid{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:30px}
+.footer h4{color:#fff;margin-bottom:12px;font-size:15px}
+.footer a:not(.logo){display:block;color:#cfc6e0;font-size:14px;margin-bottom:8px}
+.footer a:hover{color:#fff}
+.footer .muted{color:#9b91b0}
+.footer-bottom{border-top:1px solid rgba(255,255,255,.1);margin-top:36px;padding-top:20px;font-size:13px;color:#8f86a6}
+/* AUTH */
+.auth{padding:40px 20px 70px;display:flex;justify-content:center}
+.auth-card{display:grid;grid-template-columns:.9fr 1.1fr;max-width:980px;width:100%;background:#fff;border-radius:28px;overflow:hidden;box-shadow:var(--sh);border:1px solid var(--line)}
+.auth-side{background:var(--grad);color:#fff;padding:44px;display:flex;flex-direction:column;justify-content:space-between;gap:30px}
+.auth-side h2{font-size:30px;letter-spacing:.06em}
+.auth-side p{opacity:.9;margin-top:6px}
+.auth-side ul{list-style:none}
+.auth-side li{padding:8px 0;font-weight:600}
+.auth-side li i{margin-right:10px;opacity:.9}
+.auth-form{padding:44px}
+.auth-form h1{font-size:28px;margin-bottom:6px}
+.prose h1{font-size:30px;margin-bottom:10px}
+.prose h3{margin:24px 0 8px;font-size:18px}
+.prose h3 i{color:var(--brand);width:24px}
+.prose p{color:#3d3453;margin-bottom:10px}
+.prose .lead{font-size:17px;margin:10px 0 0}
+.toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%) translateY(120px);background:#1c1330;color:#fff;padding:13px 22px;border-radius:14px;font-weight:600;font-size:14px;z-index:300;transition:.3s;max-width:90vw;text-align:center}
+.toast{opacity:0;visibility:hidden}.toast.show{transform:translateX(-50%) translateY(0);opacity:1;visibility:visible}
+.scard-info .on-txt{color:#4ade80!important}
+.bottomnav{display:none}
+.hide-sm{}
+/* RESPONSIVE */
+@media(max-width:1020px){
+  .navlinks a span{display:none}.navlinks a{padding:10px 12px}
+  .discover-wrap{grid-template-columns:1fr}.discover-side{position:static;order:2;display:grid;grid-template-columns:1fr 1fr;gap:16px}.discover-side .card+.card{margin-top:0}
+  .filter-grid{grid-template-columns:repeat(2,1fr)}
+  .stat-grid,.perks{grid-template-columns:repeat(2,1fr)}
+  .edit-grid{grid-template-columns:1fr}.edit-grid aside{position:static}
+  .hero-grid{grid-template-columns:1fr}.hero-art{height:460px}.hero h1{font-size:42px}
+  .features{grid-template-columns:repeat(2,1fr)}
+}
+@media(max-width:860px){
+  body.app{padding-bottom:78px}
+  .navlinks:not(.public-links){display:none}
+  .public-links{display:none}
+  .bottomnav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;background:rgba(255,255,255,.97);backdrop-filter:blur(12px);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+  .bottomnav a{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--muted);font-size:11px;font-weight:700;padding:6px 0;position:relative}
+  .bottomnav a i{font-size:19px}
+  .bottomnav a.active{color:var(--brand)}
+  .bottomnav .badge{position:absolute;top:0;left:55%}
+  .profile-grid{grid-template-columns:1fr}.gallery{position:static}
+  .auth-card{grid-template-columns:1fr}.auth-side{display:none}
+  .g3{grid-template-columns:repeat(2,1fr)}
+  .chat-page{padding:0}.chat-shell{border-radius:0;border-left:0;border-right:0;height:calc(100vh - 68px - 78px);height:calc(100dvh - 68px - 78px)}
+  .steps{grid-template-columns:1fr}
+  .footer-grid{grid-template-columns:1fr 1fr}
+  .hide-sm{display:none!important}
+}
+@media(max-width:560px){
+  .page{padding:20px 14px 60px}
+  .container{padding:0 14px}
+  .g2,.g3{grid-template-columns:1fr}
+  .ugrid{grid-template-columns:repeat(2,1fr);gap:10px}
+  .ucard-meta b{font-size:14.5px}
+  .filter-grid{grid-template-columns:1fr 1fr}
+  .details{grid-template-columns:1fr}
+  .discover-side{grid-template-columns:1fr}
+  .deck{max-width:100%}
+  .scard-info h3{font-size:24px}
+  .stats,.features{grid-template-columns:1fr}.stats{margin-top:20px}
+  .hero{padding:40px 0 60px}.hero h1{font-size:34px}.hero-art{height:420px;transform:scale(.88)}
+  .section{padding:56px 14px}.section-head h2{font-size:28px}
+  .cta-band{padding:30px}
+  .auth-form{padding:28px 22px}
+  .page-head h1{font-size:24px}
+  .logo{font-size:18px}
+  .card{padding:18px}
+  .modal-box{padding:24px}
+  .match-avs img{width:88px;height:88px}
+}
+CSS;
+}
+
+/* =====================================================================
+ *  JAVASCRIPT
+ * ===================================================================== */
+function js()
+{
+    echo <<<'JS'
+(function(){
+const Z = window.Z || {};
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+window.zpost = function(action, data){
+  const fd = new FormData();
+  Object.keys(data || {}).forEach(k => fd.append(k, data[k]));
+  fd.append('csrf', Z.csrf);
+  return fetch('?ajax=' + action, {method:'POST', body:fd, credentials:'same-origin'}).then(r => r.json());
+};
+let toastT;
+window.toast = function(msg){ const t = $('#toast'); if(!t) return; t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3200); };
+function setBadge(k, n){ $$('[data-badge="'+k+'"]').forEach(b => { b.textContent = n > 99 ? '99+' : n; b.style.display = n > 0 ? '' : 'none'; }); }
+if (Z.logged) setInterval(() => { if (document.hidden) return; zpost('counts', {}).then(r => { if (r.ok){ setBadge('msgs', r.msgs); setBadge('notifs', r.notifs); } }).catch(()=>{}); }, 20000);
+
+/* modals, dropdowns, confirm */
+function openModal(id){ const m = document.getElementById(id); if (m) m.classList.add('show'); }
+window.openModal = openModal;
+document.addEventListener('click', e => {
+  const o = e.target.closest('[data-open]');
+  if (o){ e.preventDefault(); if (o.dataset.plan){ $('#payPlanId').value = o.dataset.plan; $('#payPlanLabel').textContent = o.dataset.planLabel; } openModal(o.dataset.open); $$('details.dropdown[open]').forEach(d => d.removeAttribute('open')); return; }
+  if (e.target.closest('[data-close]') || e.target.classList.contains('modal')){ const m = e.target.closest('.modal'); if (m) m.classList.remove('show'); }
+  $$('details.dropdown[open]').forEach(d => { if (!d.contains(e.target)) d.removeAttribute('open'); });
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $$('.modal.show').forEach(m => m.classList.remove('show')); });
+document.addEventListener('submit', e => { const f = e.target; if (f.dataset.confirm && !confirm(f.dataset.confirm)) e.preventDefault(); });
+$$('.pw-eye').forEach(b => b.addEventListener('click', () => { const i = b.parentNode.querySelector('input'); i.type = i.type === 'password' ? 'text' : 'password'; b.innerHTML = i.type === 'password' ? '<i class="fa-regular fa-eye"></i>' : '<i class="fa-regular fa-eye-slash"></i>'; }));
+setTimeout(() => $$('.flash.success,.flash.info').forEach(f => { f.style.transition = '.4s'; f.style.opacity = 0; setTimeout(() => f.remove(), 400); }), 6000);
+
+/* match modal + limit */
+function showMatch(r){
+  const m = $('#matchModal'); if (!m) return;
+  $('#mName').textContent = r.user.name; $('#mThem').src = r.user.photo; $('#mMe').src = r.me; $('#mChat').href = '?page=chat&id=' + r.user.id;
+  m.classList.add('show');
+}
+function showLimit(msg){ const l = $('#limitMsg'); if (l){ l.textContent = msg; openModal('limitModal'); } else toast(msg); }
+
+/* like buttons (profile / likes page) */
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-like]'); if (!b) return;
+  e.preventDefault(); b.disabled = true;
+  zpost('like', {to: b.dataset.like, type: b.dataset.type}).then(r => {
+    b.disabled = false;
+    if (!r.ok){ r.limit ? showLimit(r.error) : toast(r.error || 'Something went wrong'); return; }
+    if (r.match) showMatch(r);
+    else if (b.dataset.type !== 'pass') toast(b.dataset.type === 'super' ? 'Super Like sent ⭐' : 'Like sent ❤');
+    if (b.dataset.remove){ const c = b.closest('.ucard'); if (c){ c.style.transition = '.3s'; c.style.opacity = 0; setTimeout(() => c.remove(), 300); } }
+    else { const wrap = b.parentNode; $$('[data-like]', wrap).forEach(x => x.remove()); const s = document.createElement('span'); s.className = 'chip' + (r.match ? ' chip-match' : ''); s.innerHTML = r.match ? '<i class="fa-solid fa-heart"></i> You matched' : '<i class="fa-solid fa-check"></i> Liked'; wrap.prepend(s); }
+  }).catch(() => { b.disabled = false; toast('Network error'); });
+});
+
+/* favorites */
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-fav]'); if (!b) return;
+  zpost('fav', {id: b.dataset.fav}).then(r => { if (!r.ok) return; b.classList.toggle('faved', r.fav); b.innerHTML = '<i class="fa-' + (r.fav ? 'solid' : 'regular') + ' fa-bookmark"></i>'; toast(r.fav ? 'Added to favorites' : 'Removed from favorites'); });
+});
+
+/* gallery */
+$$('.g-thumb').forEach(t => t.addEventListener('click', () => { $('#gMain').style.backgroundImage = "url('" + t.dataset.src + "')"; $$('.g-thumb').forEach(x => x.classList.remove('active')); t.classList.add('active'); }));
+
+/* photo upload auto submit */
+const pi = $('#photoInput'); if (pi) pi.addEventListener('change', () => { if (pi.files.length){ pi.closest('label').querySelector('span').textContent = 'Uploading ' + pi.files.length + '…'; $('#uploadForm').submit(); } });
+
+/* interest suggestions */
+$$('[data-tag]').forEach(b => b.addEventListener('click', () => { const i = $('#interestsInput'); const cur = i.value.split(',').map(s => s.trim()).filter(Boolean); if (!cur.map(s => s.toLowerCase()).includes(b.dataset.tag.toLowerCase())) cur.push(b.dataset.tag); i.value = cur.join(', '); b.style.opacity = .4; }));
+
+/* geolocation */
+const gb = $('#geoBtn');
+if (gb) gb.addEventListener('click', () => {
+  if (!navigator.geolocation){ toast('Location is not supported on this device'); return; }
+  gb.disabled = true; gb.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Locating…';
+  navigator.geolocation.getCurrentPosition(p => {
+    zpost('geo', {lat: p.coords.latitude, lng: p.coords.longitude}).then(r => { gb.disabled = false; gb.innerHTML = '<i class="fa-solid fa-location-crosshairs"></i> Update my location'; toast(r.ok ? 'Location saved — distances will now show' : (r.error || 'Could not save location')); });
+  }, () => { gb.disabled = false; gb.innerHTML = '<i class="fa-solid fa-location-crosshairs"></i> Use my location'; toast('Location permission was denied'); }, {enableHighAccuracy:false, timeout:12000});
+});
+
+/* SWIPE DECK */
+const deck = $('#deck');
+if (deck){
+  const top = () => { const c = $$('.scard', deck); return c.length ? c[c.length - 1] : null; };
+  let sx = 0, sy = 0, dx = 0, dy = 0, drag = false, card = null, busy = false;
+  const stamps = (c, x, y) => { $('.stamp.like', c).style.opacity = Math.max(0, Math.min(1, x / 100)); $('.stamp.nope', c).style.opacity = Math.max(0, Math.min(1, -x / 100)); $('.stamp.super', c).style.opacity = Math.max(0, Math.min(1, -y / 100 - Math.abs(x) / 200)); };
+  deck.addEventListener('pointerdown', e => {
+    card = top(); if (!card || !card.contains(e.target) || e.target.closest('a,button')) { card = null; return; }
+    drag = true; sx = e.clientX; sy = e.clientY; dx = dy = 0; card.setPointerCapture(e.pointerId); card.style.transition = 'none';
+  });
+  deck.addEventListener('pointermove', e => {
+    if (!drag || !card) return;
+    dx = e.clientX - sx; dy = e.clientY - sy;
+    card.style.transform = 'translate(' + dx + 'px,' + dy + 'px) rotate(' + (dx / 14) + 'deg)';
+    stamps(card, dx, dy);
+  });
+  const end = () => {
+    if (!drag || !card) return; drag = false; card.style.transition = '';
+    if (dx > 110) decide('like'); else if (dx < -110) decide('pass'); else if (dy < -120) decide('super');
+    else { card.style.transform = ''; stamps(card, 0, 0); }
+  };
+  deck.addEventListener('pointerup', end); deck.addEventListener('pointercancel', end);
+  function decide(type){
+    const c = top(); if (!c || busy) return; busy = true;
+    const id = c.dataset.id;
+    stamps(c, type === 'like' ? 120 : type === 'pass' ? -120 : 0, type === 'super' ? -150 : 0);
+    c.style.transition = 'transform .45s ease, opacity .45s ease';
+    c.style.transform = type === 'super' ? 'translateY(-130%) scale(.9)' : 'translate(' + (type === 'like' ? 150 : -150) + '%,' + (dy || 0) + 'px) rotate(' + (type === 'like' ? 28 : -28) + 'deg)';
+    c.style.opacity = 0;
+    const parent = c.parentNode;
+    setTimeout(() => { if (c.parentNode) c.parentNode.removeChild(c); busy = false; }, 380);
+    zpost('like', {to: id, type: type}).then(r => {
+      if (!r.ok){
+        c.style.transition = 'none'; c.style.transform = ''; c.style.opacity = 1; stamps(c, 0, 0);
+        setTimeout(() => { parent.appendChild(c); c.style.transition = ''; }, 400);
+        r.limit ? showLimit(r.error) : toast(r.error || 'Something went wrong');
+        return;
+      }
+      if (r.left >= 0 && $('#likesLeft')) $('#likesLeft').textContent = r.left;
+      if (r.match) showMatch(r);
+    }).catch(() => toast('Network error — please try again'));
+  }
+  $$('[data-swipe]').forEach(b => b.addEventListener('click', () => decide(b.dataset.swipe)));
+  document.addEventListener('keydown', e => {
+    if ($('.modal.show') || /input|textarea|select/i.test(document.activeElement.tagName)) return;
+    if (e.key === 'ArrowRight') decide('like'); else if (e.key === 'ArrowLeft') decide('pass'); else if (e.key === 'ArrowUp'){ e.preventDefault(); decide('super'); }
+  });
+}
+
+/* CHAT */
+const box = $('#chatBox');
+if (box){
+  const other = box.dataset.with; let last = 0, seen = parseInt(box.dataset.seen || '0', 10), sending = false;
+  const fmt = ts => { const d = new Date(ts), n = new Date(); const t = d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}); return d.toDateString() === n.toDateString() ? t : d.toLocaleDateString([], {month:'short', day:'numeric'}) + ', ' + t; };
+  const nearBottom = () => box.scrollHeight - box.scrollTop - box.clientHeight < 140;
+  const toBottom = () => { box.scrollTop = box.scrollHeight; };
+  function add(m){
+    if (document.getElementById('m' + m.id)) return;
+    const el = document.createElement('div'); el.className = 'msg ' + (m.mine ? 'me' : 'them'); el.id = 'm' + m.id; el.dataset.id = m.id; el.dataset.mine = m.mine ? 1 : 0;
+    const warn = (!m.mine && m.flag) ? '<div class="scam-warn">' + (m.flag === 'money' ? '⚠️ Scam Shield: this message mentions money or payments. Never send money to someone you have not met in person.' : '⚠️ Scam Shield: asking to move to another app or sharing contacts early is a common scam tactic. Stay here until you trust them.') + '</div>' : '';
+    el.innerHTML = '<div class="bubble">' + m.html + '</div>' + warn + '<time>' + fmt(m.ts) + '</time>';
+    box.appendChild(el); last = Math.max(last, m.id);
+  }
+  function renderSeen(){
+    $$('.seen-mark', box).forEach(x => x.remove());
+    const mine = $$('.msg.me', box); if (!mine.length) return;
+    const lastMine = mine[mine.length - 1];
+    if (parseInt(lastMine.dataset.id, 10) <= seen){ const s = document.createElement('div'); s.className = 'seen-mark'; s.innerHTML = '<i class="fa-solid fa-check-double"></i> Seen'; lastMine.appendChild(s); }
+  }
+  try { JSON.parse($('#chatData').textContent).forEach(add); } catch(e){}
+  renderSeen(); toBottom();
+  const form = $('#chatForm'), input = $('#chatInput');
+  if (input){
+    const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(140, input.scrollHeight) + 'px'; };
+    input.addEventListener('input', grow);
+    input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && window.innerWidth > 700){ e.preventDefault(); form.requestSubmit ? form.requestSubmit() : form.dispatchEvent(new Event('submit', {cancelable:true})); } });
+    form.addEventListener('submit', e => {
+      e.preventDefault(); const body = input.value.trim(); if (!body || sending) return;
+      sending = true; input.value = ''; grow();
+      zpost('send', {to: other, body: body}).then(r => { sending = false; if (!r.ok){ toast(r.error); input.value = body; return; } add(r.msg); renderSeen(); toBottom(); const ib = $('.icebreakers'); if (ib) ib.remove(); }).catch(() => { sending = false; input.value = body; toast('Message not sent — check your connection'); });
+    });
+    $$('[data-ice]').forEach(b => b.addEventListener('click', () => { input.value = b.dataset.ice; grow(); input.focus(); }));
+  }
+  const poll = () => {
+    if (document.hidden) return;
+    zpost('poll', {with: other, after: last}).then(r => {
+      if (!r.ok) return; const nb = nearBottom();
+      r.msgs.forEach(add); seen = r.seen; renderSeen();
+      if (r.msgs.length && nb) toBottom();
+      const st = $('#chatStatus'); if (st && r.status){ st.textContent = r.status; st.classList.toggle('on-txt', r.status === 'Online now'); }
+    }).catch(()=>{});
+  };
+  setInterval(poll, 3000);
+}
+})();
+JS;
+}

@@ -1,0 +1,1056 @@
+<?php
+/* =====================================================================
+ *  ZAVENTRA — Mobile API (JSON)  ·  https://zaventra.salesmaster.co.tz/api.php
+ *  Shares the database, uploads/ folder and settings with the website (index.php).
+ *  All tables and columns are created / upgraded automatically.
+ *  Built for SKY TANZANIA TECHNOLOGY
+ *
+ *  Auth:  Authorization: Bearer <token>   (or X-Auth-Token: <token>)
+ *  Route: api.php?r=<route>               e.g. api.php?r=auth/login
+ * ===================================================================== */
+
+define('API_VERSION', '1.0.0');
+define('SCHEMA_REV', '2.0.0');
+define('UPLOAD_DIR', __DIR__ . '/uploads/');
+define('MAX_PHOTOS', 9);
+define('MAX_UPLOAD_MB', 10);
+
+error_reporting(E_ALL);
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+@ini_set('memory_limit', '256M');
+date_default_timezone_set('UTC');
+
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store');
+header('X-Content-Type-Options: nosniff');
+header('Access-Control-Allow-Origin: *');
+header('Access-Control-Allow-Headers: Authorization, X-Auth-Token, Content-Type');
+header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') { http_response_code(204); exit; }
+
+if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
+foreach (['DB_HOST' => 'localhost', 'DB_NAME' => '', 'DB_USER' => '', 'DB_PASS' => '', 'SITE_URL' => '', 'MODERATION_PROVIDER' => 'none',
+             'SIGHTENGINE_USER' => '', 'SIGHTENGINE_SECRET' => '', 'OPENAI_API_KEY' => '', 'MODERATION_STRICT' => true] as $k => $v) {
+    if (!defined($k)) define($k, $v);
+}
+
+function out($data, $code = 200) { http_response_code($code); echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); exit; }
+function ok($data = []) { out(['ok' => true] + $data); }
+function fail($msg, $code = 400, $extra = []) { out(['ok' => false, 'error' => $msg] + $extra, $code); }
+
+set_exception_handler(function ($e) { error_log('ZAVENTRA API: ' . $e->getMessage() . ' @' . $e->getFile() . ':' . $e->getLine()); fail('Server error. Please try again.', 500); });
+
+try {
+    $pdo = new PDO('mysql:host=' . DB_HOST . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES => true]);
+    $pdo->exec("SET time_zone = '+00:00'");
+} catch (PDOException $e) {
+    error_log('ZAVENTRA API DB: ' . $e->getMessage());
+    fail('Service temporarily unavailable.', 503);
+}
+
+/* ---------------- SCHEMA (shared with website) ---------------- */
+function schema()
+{
+    $id = "INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY";
+    $ts = "DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP";
+    $uid = "INT UNSIGNED NOT NULL";
+    return [
+        'settings' => ['cols' => ['k' => "VARCHAR(64) NOT NULL PRIMARY KEY", 'v' => "TEXT NULL"], 'idx' => []],
+        'users' => ['cols' => [
+            'id' => $id, 'email' => "VARCHAR(190) NOT NULL", 'password' => "VARCHAR(255) NOT NULL", 'name' => "VARCHAR(80) NOT NULL",
+            'gender' => "VARCHAR(20) NOT NULL DEFAULT 'male'", 'looking_for' => "VARCHAR(20) NOT NULL DEFAULT 'female'", 'dob' => "DATE NULL",
+            'country' => "VARCHAR(80) NULL", 'city' => "VARCHAR(80) NULL", 'lat' => "DECIMAL(10,7) NULL", 'lng' => "DECIMAL(10,7) NULL",
+            'headline' => "VARCHAR(120) NULL", 'bio' => "TEXT NULL", 'occupation' => "VARCHAR(100) NULL", 'education' => "VARCHAR(60) NULL",
+            'height_cm' => "SMALLINT UNSIGNED NULL", 'body_type' => "VARCHAR(30) NULL", 'relationship_goal' => "VARCHAR(40) NULL",
+            'marital_status' => "VARCHAR(30) NULL", 'children' => "VARCHAR(40) NULL", 'religion' => "VARCHAR(40) NULL",
+            'smoking' => "VARCHAR(20) NULL", 'drinking' => "VARCHAR(20) NULL", 'languages' => "VARCHAR(200) NULL", 'interests' => "VARCHAR(500) NULL",
+            'photo' => "VARCHAR(120) NULL", 'pref_age_min' => "TINYINT UNSIGNED NOT NULL DEFAULT 18", 'pref_age_max' => "TINYINT UNSIGNED NOT NULL DEFAULT 60",
+            'pref_country' => "VARCHAR(80) NULL", 'role' => "VARCHAR(10) NOT NULL DEFAULT 'user'", 'status' => "VARCHAR(10) NOT NULL DEFAULT 'active'",
+            'is_verified' => "TINYINT(1) NOT NULL DEFAULT 0", 'premium_until' => "DATETIME NULL", 'boost_until' => "DATETIME NULL",
+            'incognito' => "TINYINT(1) NOT NULL DEFAULT 0", 'hide_age' => "TINYINT(1) NOT NULL DEFAULT 0", 'show_distance' => "TINYINT(1) NOT NULL DEFAULT 1",
+            'email_notify' => "TINYINT(1) NOT NULL DEFAULT 1", 'profile_views' => "INT UNSIGNED NOT NULL DEFAULT 0", 'reset_token' => "VARCHAR(64) NULL",
+            'reset_expires' => "DATETIME NULL", 'last_active' => "DATETIME NULL", 'last_ip' => "VARCHAR(45) NULL", 'created_at' => $ts,
+            // app features
+            'tz_offset' => "SMALLINT NULL", 'vibe' => "VARCHAR(20) NULL", 'vibe_until' => "DATETIME NULL", 'soul_first' => "TINYINT(1) NOT NULL DEFAULT 0",
+            'dna' => "VARCHAR(20) NULL", 'mod_strikes' => "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+        ], 'idx' => ['UNIQUE KEY uq_email (email)', 'KEY k_status_active (status, last_active)', 'KEY k_gender (gender, looking_for)', 'KEY k_country (country)', 'KEY k_reset (reset_token)']],
+        'photos' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NOT NULL", 'created_at' => $ts,
+            'status' => "VARCHAR(12) NOT NULL DEFAULT 'approved'", 'mod_score' => "DECIMAL(5,3) NULL", 'mod_note' => "VARCHAR(160) NULL"],
+            'idx' => ['KEY k_user (user_id)', 'KEY k_pstatus (status)']],
+        'likes' => ['cols' => ['id' => $id, 'from_id' => $uid, 'to_id' => $uid, 'type' => "VARCHAR(10) NOT NULL DEFAULT 'like'", 'created_at' => $ts, 'note' => "VARCHAR(300) NULL"],
+            'idx' => ['UNIQUE KEY uq_pair (from_id, to_id)', 'KEY k_to (to_id, type)', 'KEY k_from_date (from_id, created_at)']],
+        'matches' => ['cols' => ['id' => $id, 'user1' => $uid, 'user2' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_match (user1, user2)', 'KEY k_user2 (user2)']],
+        'messages' => ['cols' => ['id' => $id, 'sender_id' => $uid, 'receiver_id' => $uid, 'body' => "TEXT NOT NULL", 'is_read' => "TINYINT(1) NOT NULL DEFAULT 0", 'created_at' => $ts, 'flag' => "VARCHAR(20) NULL"],
+            'idx' => ['KEY k_conv (sender_id, receiver_id, id)', 'KEY k_recv (receiver_id, is_read)']],
+        'notifications' => ['cols' => ['id' => $id, 'user_id' => $uid, 'type' => "VARCHAR(24) NOT NULL", 'from_id' => "INT UNSIGNED NULL", 'data' => "VARCHAR(255) NULL", 'is_read' => "TINYINT(1) NOT NULL DEFAULT 0", 'created_at' => $ts],
+            'idx' => ['KEY k_user (user_id, is_read)']],
+        'visits' => ['cols' => ['id' => $id, 'visitor_id' => $uid, 'visited_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_visit (visitor_id, visited_id)', 'KEY k_visited (visited_id, created_at)']],
+        'favorites' => ['cols' => ['id' => $id, 'user_id' => $uid, 'fav_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_fav (user_id, fav_id)']],
+        'blocks' => ['cols' => ['id' => $id, 'blocker_id' => $uid, 'blocked_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_block (blocker_id, blocked_id)', 'KEY k_blocked (blocked_id)']],
+        'reports' => ['cols' => ['id' => $id, 'reporter_id' => $uid, 'reported_id' => $uid, 'reason' => "VARCHAR(60) NOT NULL", 'details' => "TEXT NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'open'", 'created_at' => $ts], 'idx' => ['KEY k_status (status)']],
+        'plans' => ['cols' => ['id' => $id, 'name' => "VARCHAR(60) NOT NULL", 'days' => "INT UNSIGNED NOT NULL DEFAULT 30", 'price' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'features' => "TEXT NULL", 'active' => "TINYINT(1) NOT NULL DEFAULT 1", 'sort' => "INT NOT NULL DEFAULT 0"], 'idx' => []],
+        'payments' => ['cols' => ['id' => $id, 'user_id' => $uid, 'plan_id' => $uid, 'amount' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'method' => "VARCHAR(60) NULL", 'reference' => "VARCHAR(120) NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'pending'", 'created_at' => $ts, 'reviewed_at' => "DATETIME NULL"],
+            'idx' => ['KEY k_status (status)', 'KEY k_user (user_id)']],
+        'verifications' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'pending'", 'created_at' => $ts], 'idx' => ['KEY k_status (status)']],
+        'login_attempts' => ['cols' => ['ip' => "VARCHAR(45) NOT NULL PRIMARY KEY", 'attempts' => "INT UNSIGNED NOT NULL DEFAULT 0", 'last_at' => $ts], 'idx' => []],
+        // app tables
+        'api_tokens' => ['cols' => ['id' => $id, 'user_id' => $uid, 'token_hash' => "CHAR(64) NOT NULL", 'device' => "VARCHAR(100) NULL", 'created_at' => $ts, 'last_used' => "DATETIME NULL"],
+            'idx' => ['UNIQUE KEY uq_token (token_hash)', 'KEY k_tuser (user_id)']],
+        'spark_answers' => ['cols' => ['id' => $id, 'user_id' => $uid, 'qdate' => "DATE NOT NULL", 'answer' => "VARCHAR(300) NOT NULL", 'created_at' => $ts],
+            'idx' => ['UNIQUE KEY uq_spark (user_id, qdate)', 'KEY k_qdate (qdate)']],
+        'safe_dates' => ['cols' => ['id' => $id, 'user_id' => $uid, 'with_id' => "INT UNSIGNED NULL", 'with_name' => "VARCHAR(80) NULL", 'place' => "VARCHAR(160) NOT NULL", 'starts_at' => "DATETIME NOT NULL",
+            'contact_name' => "VARCHAR(80) NULL", 'contact_phone' => "VARCHAR(40) NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'planned'", 'checked_in_at' => "DATETIME NULL", 'created_at' => $ts],
+            'idx' => ['KEY k_suser (user_id)']],
+    ];
+}
+
+function migrate(PDO $pdo)
+{
+    foreach (schema() as $table => $def) {
+        $parts = [];
+        foreach ($def['cols'] as $c => $t) $parts[] = "`$c` $t";
+        foreach ($def['idx'] as $i) $parts[] = $i;
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `$table` (" . implode(', ', $parts) . ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $have = [];
+        foreach ($pdo->query("SHOW COLUMNS FROM `$table`") as $r) $have[strtolower($r['Field'])] = true;
+        $prev = null;
+        foreach ($def['cols'] as $c => $t) {
+            if (!isset($have[strtolower($c)])) {
+                $t2 = str_ireplace([' PRIMARY KEY', ' AUTO_INCREMENT'], '', $t);
+                try { $pdo->exec("ALTER TABLE `$table` ADD COLUMN `$c` $t2" . ($prev ? " AFTER `$prev`" : " FIRST")); } catch (PDOException $e) { error_log($e->getMessage()); }
+            }
+            $prev = $c;
+        }
+        $idx = [];
+        foreach ($pdo->query("SHOW INDEX FROM `$table`") as $r) $idx[strtolower($r['Key_name'])] = true;
+        foreach ($def['idx'] as $i) {
+            if (preg_match('/KEY\s+`?(\w+)`?/i', $i, $m) && !isset($idx[strtolower($m[1])])) {
+                try { $pdo->exec("ALTER TABLE `$table` ADD $i"); } catch (PDOException $e) { error_log($e->getMessage()); }
+            }
+        }
+    }
+    $defaults = ['site_name' => 'ZAVENTRA', 'tagline' => 'Meet someone worth meeting — anywhere in the world', 'currency' => 'USD',
+        'free_daily_likes' => '25', 'free_daily_supers' => '1', 'premium_daily_supers' => '5', 'allow_registration' => '1', 'contact_email' => '',
+        'payment_methods' => 'Mobile Money, Bank Transfer, PayPal',
+        'payment_instructions' => "Pay the plan amount using one of the methods below, then submit the transaction reference. Premium is activated as soon as our team confirms your payment.\n\nMobile Money: [your number & registered name]\nBank: [bank name, account name, account number]\nPayPal: [your PayPal email]"];
+    $st = $pdo->prepare("INSERT IGNORE INTO settings (k, v) VALUES (?, ?)");
+    foreach ($defaults as $k => $v) $st->execute([$k, $v]);
+    if ((int)$pdo->query("SELECT COUNT(*) FROM plans")->fetchColumn() === 0) {
+        $p = $pdo->prepare("INSERT INTO plans (name, days, price, currency, features, sort) VALUES (?,?,?,?,?,?)");
+        $f = "Unlimited likes\nSee who liked you\nSee who viewed your profile\nMessage anyone without matching\n5 Super Likes per day\nDaily profile Boost\nIncognito mode\nPremium badge";
+        $p->execute(['1 Month', 30, 9.99, 'USD', $f, 1]); $p->execute(['3 Months', 90, 24.99, 'USD', $f, 2]); $p->execute(['12 Months', 365, 59.99, 'USD', $f, 3]);
+    }
+    ensure_upload_dir();
+}
+function ensure_upload_dir()
+{
+    if (!is_dir(UPLOAD_DIR)) @mkdir(UPLOAD_DIR, 0755, true);
+    $ht = UPLOAD_DIR . '.htaccess';
+    if (is_dir(UPLOAD_DIR) && !is_file($ht)) {
+        @file_put_contents($ht, "Options -Indexes\n<FilesMatch \"\\.(php|php\\d|phtml|phar|pl|py|cgi|sh|htaccess)$\">\n  <IfModule mod_authz_core.c>\n    Require all denied\n  </IfModule>\n  <IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n  </IfModule>\n</FilesMatch>\n");
+        @file_put_contents(UPLOAD_DIR . 'index.html', '');
+    }
+}
+$schemaHash = md5(json_encode(schema()) . SCHEMA_REV);
+try { $cur = $pdo->query("SELECT v FROM settings WHERE k='api_schema_hash'")->fetchColumn(); } catch (PDOException $e) { $cur = false; }
+if ($cur !== $schemaHash) { migrate($pdo); $pdo->prepare("REPLACE INTO settings (k, v) VALUES ('api_schema_hash', ?)")->execute([$schemaHash]); }
+
+/* ---------------- HELPERS ---------------- */
+function db() { global $pdo; return $pdo; }
+function q($sql, $p = []) { $s = db()->prepare($sql); $s->execute($p); return $s; }
+function row($sql, $p = []) { $r = q($sql, $p)->fetch(); return $r ?: null; }
+function rows($sql, $p = []) { return q($sql, $p)->fetchAll(); }
+function val($sql, $p = []) { return q($sql, $p)->fetchColumn(); }
+function ip() { return substr($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0', 0, 45); }
+function setting($k, $d = '') { static $c = null; if ($c === null) { $c = []; foreach (rows("SELECT k, v FROM settings") as $r) $c[$r['k']] = $r['v']; } return array_key_exists($k, $c) ? $c[$k] : $d; }
+function site() { return setting('site_name', 'ZAVENTRA'); }
+function clean($s, $max) { return mb_substr(trim(strip_tags((string)$s)), 0, $max); }
+
+$IN = $_POST;
+if (stripos($_SERVER['CONTENT_TYPE'] ?? '', 'application/json') !== false) {
+    $j = json_decode(file_get_contents('php://input'), true);
+    if (is_array($j)) $IN = $j + $IN;
+}
+function inp($k, $d = null) { global $IN; if (array_key_exists($k, $IN)) return $IN[$k]; return array_key_exists($k, $_GET) ? $_GET[$k] : $d; }
+function inp_int($k, $d = 0) { return (int)inp($k, $d); }
+function inp_bool($k) { $v = inp($k, false); return $v === true || $v === 1 || $v === '1' || $v === 'true' || $v === 'on'; }
+
+function age($dob) { if (!$dob) return null; try { return (new DateTime($dob))->diff(new DateTime('today'))->y; } catch (Exception $e) { return null; } }
+function premium($u) { return $u && !empty($u['premium_until']) && strtotime($u['premium_until']) > time(); }
+function online($u) { return !empty($u['last_active']) && strtotime($u['last_active']) > time() - 300; }
+function ago($dt) { if (!$dt) return ''; $d = time() - strtotime($dt); if ($d < 60) return 'just now'; if ($d < 3600) return floor($d / 60) . 'm ago'; if ($d < 86400) return floor($d / 3600) . 'h ago'; if ($d < 604800) return floor($d / 86400) . 'd ago'; return date('M j, Y', strtotime($dt)); }
+function last_seen($u) { return online($u) ? 'Online now' : (!empty($u['last_active']) ? 'Active ' . ago($u['last_active']) : 'Offline'); }
+function iso($dt) { return $dt ? gmdate('Y-m-d\TH:i:s\Z', strtotime($dt)) : null; }
+function img_url($f) { return $f ? rtrim(SITE_URL, '/') . '/uploads/' . rawurlencode($f) : null; }
+function blocked($a, $b) { return (bool)val("SELECT 1 FROM blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?) LIMIT 1", [$a, $b, $b, $a]); }
+function matched($a, $b) { return (bool)val("SELECT 1 FROM matches WHERE user1=? AND user2=?", [min($a, $b), max($a, $b)]); }
+function can_message($me, $oid) { if (blocked($me['id'], $oid)) return false; if (matched($me['id'], $oid) || premium($me)) return true; return (bool)val("SELECT 1 FROM messages WHERE sender_id=? AND receiver_id=? LIMIT 1", [$oid, $me['id']]); }
+function notify($uid, $type, $from = null, $data = '') { q("INSERT INTO notifications (user_id, type, from_id, data) VALUES (?,?,?,?)", [$uid, $type, $from, mb_substr((string)$data, 0, 255)]); }
+function likes_today($uid, $super = false) { return (int)val("SELECT COUNT(*) FROM likes WHERE from_id=? AND created_at>=CURDATE() AND " . ($super ? "type='super'" : "type<>'pass'"), [$uid]); }
+function split_tags($s) { return array_values(array_filter(array_map('trim', explode(',', (string)$s)), 'strlen')); }
+function tags($s, $max = 15)
+{
+    if (is_array($s)) $s = implode(',', $s);
+    $out = [];
+    foreach (explode(',', (string)$s) as $t) { $t = trim(preg_replace('/\s+/u', ' ', strip_tags($t))); if ($t !== '' && !isset($out[mb_strtolower($t)])) $out[mb_strtolower($t)] = mb_substr($t, 0, 30); }
+    return implode(', ', array_slice(array_values($out), 0, $max));
+}
+function dist_km($a, $b)
+{
+    if (!$a || $a['lat'] === null || $a['lng'] === null || $b['lat'] === null || $b['lng'] === null || empty($b['show_distance'])) return null;
+    $la1 = deg2rad((float)$a['lat']); $la2 = deg2rad((float)$b['lat']); $dla = $la2 - $la1; $dlo = deg2rad((float)$b['lng'] - (float)$a['lng']);
+    $h = sin($dla / 2) ** 2 + cos($la1) * cos($la2) * sin($dlo / 2) ** 2;
+    $km = 2 * 6371 * asin(min(1, sqrt($h)));
+    return $km < 1 ? 1 : (int)round($km);
+}
+function send_mail($to, $subject, $html)
+{
+    $host = parse_url(SITE_URL, PHP_URL_HOST) ?: ($_SERVER['HTTP_HOST'] ?? 'localhost');
+    $from = 'no-reply@' . preg_replace('/^www\./', '', $host);
+    $headers = "MIME-Version: 1.0\r\nContent-type: text/html; charset=UTF-8\r\nFrom: " . site() . " <$from>\r\n";
+    return @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;padding:24px"><h2 style="color:#e11d74">' . htmlspecialchars(site()) . '</h2>' . $html . '</div>', $headers);
+}
+
+function excl_sql($meId) { $meId = (int)$meId; return " AND u.status='active' AND u.id<>$meId AND u.id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=$meId) AND u.id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id=$meId) "; }
+function incog_sql($meId) { $meId = (int)$meId; return " AND (u.incognito=0 OR u.premium_until IS NULL OR u.premium_until<NOW() OR u.id IN (SELECT from_id FROM likes WHERE to_id=$meId AND type<>'pass')) "; }
+function gender_sql($me) { $s = $me['looking_for'] === 'everyone' ? '' : " AND u.gender=" . db()->quote($me['looking_for']); return $s . " AND (u.looking_for='everyone' OR u.looking_for=" . db()->quote($me['gender']) . ") "; }
+
+/* ---------------- OPTION LISTS & FEATURE CONTENT ---------------- */
+function opts()
+{
+    return [
+        'gender' => ['male' => 'Man', 'female' => 'Woman', 'other' => 'Non-binary'],
+        'looking_for' => ['female' => 'Women', 'male' => 'Men', 'everyone' => 'Everyone'],
+        'relationship_goal' => ['Long-term relationship', 'Marriage', 'Something casual', 'New friends', 'Still figuring it out'],
+        'education' => ['High school', 'College / Diploma', "Bachelor's degree", "Master's degree", 'Doctorate', 'Trade school', 'Other'],
+        'body_type' => ['Slim', 'Athletic', 'Average', 'Curvy', 'Muscular', 'A few extra pounds'],
+        'marital_status' => ['Never married', 'Divorced', 'Separated', 'Widowed'],
+        'children' => ['No children', 'Have children', 'Want children someday', "Don't want children", 'Open to children'],
+        'religion' => ['Christian', 'Muslim', 'Hindu', 'Buddhist', 'Jewish', 'Spiritual', 'Agnostic', 'Atheist', 'Other', 'Prefer not to say'],
+        'smoking' => ['Never', 'Socially', 'Regularly', 'Trying to quit'],
+        'drinking' => ['Never', 'Socially', 'Regularly'],
+        'report_reason' => ['Fake profile or scam', 'Asking for money', 'Inappropriate photos', 'Harassment or abusive messages', 'Appears to be under 18', 'Spam or advertising', 'Other'],
+    ];
+}
+function pick($k, $v)
+{
+    $o = opts()[$k]; $v = (string)$v;
+    if (array_keys($o) !== range(0, count($o) - 1)) return isset($o[$v]) ? $v : null;
+    return in_array($v, $o, true) ? $v : null;
+}
+function vibes()
+{
+    return ['chat' => '☕ Up for a chat', 'video' => '📹 Open to a video date', 'deep' => '🌙 Deep talks tonight',
+        'weekend' => '🎉 Free this weekend', 'serious' => '💍 Looking for something serious', 'travel' => '✈️ Travelling soon'];
+}
+function dna_questions()
+{
+    return [
+        ['q' => 'Your ideal Friday night?', 'a' => ['Cozy night in', 'Dinner out', 'Dancing & parties', 'Spontaneous adventure']],
+        ['q' => 'Long term, you want…', 'a' => ['Marriage', 'A committed partnership', 'To take it slow', 'Not sure yet']],
+        ['q' => 'Children?', 'a' => ['I want kids', 'I have kids & want more', 'I have kids, that\'s enough', 'No kids for me']],
+        ['q' => 'Faith in your life is…', 'a' => ['Central', 'Important', 'A small part', 'Not part of it']],
+        ['q' => 'With money you are…', 'a' => ['A saver', 'Balanced', 'A spender', 'An investor']],
+        ['q' => 'In a disagreement you…', 'a' => ['Talk it out right away', 'Cool off first', 'Write it down', 'Let it go']],
+        ['q' => 'Your love language?', 'a' => ['Words of affirmation', 'Quality time', 'Acts of service', 'Physical touch']],
+        ['q' => 'Where would you love to live?', 'a' => ['Big city', 'Small town', 'Countryside', 'Abroad / anywhere']],
+        ['q' => 'Your social battery?', 'a' => ['Introvert', 'Ambivert', 'Extrovert', 'Depends on the day']],
+        ['q' => 'A perfect Sunday morning?', 'a' => ['Early workout', 'Sleeping in', 'Brunch with friends', 'Worship & family time']],
+        ['q' => 'Travel for you is…', 'a' => ['A lifestyle', 'A few trips a year', 'Rare', 'A dream to live abroad']],
+        ['q' => 'How do you like to keep in touch?', 'a' => ['Texting all day', 'A few messages a day', 'Once a day is enough', 'I prefer calls']],
+    ];
+}
+function spark_questions()
+{
+    return ['What small thing instantly makes your day better?', 'Describe your perfect first date in one sentence.', 'What is a dream you have never told anyone?',
+        'Which country would you move to tomorrow, and why?', 'What song is stuck in your head lately?', 'What does home mean to you?',
+        'The best advice anyone ever gave you?', 'What are you secretly really good at?', 'What would your friends say is your best quality?',
+        'Pineapple on pizza: love it or crime? Defend yourself.', 'What is the most beautiful place you have ever been?', 'What are you grateful for today?',
+        'If we had one day anywhere in the world, where are we going?', 'What is your love language and how do you show it?', 'What makes you laugh every time?',
+        'Your go-to comfort food?', 'What is something you are proud of this year?', 'Early bird or night owl — and what do you do with those hours?',
+        'What is a deal-breaker for you in a relationship?', 'Which skill would you love to learn together with a partner?', 'What book or film changed you?',
+        'Describe your family in three words.', 'What is your idea of a perfect weekend?', 'What tradition from your culture do you love most?',
+        'Coffee, tea or something else to start the day?', 'What does a healthy relationship look like to you?', 'What is the bravest thing you have done?',
+        'What would you cook for someone you like?', 'What is on your bucket list for next year?', 'Who inspires you the most and why?',
+        'Beach holiday or mountain escape?', 'What is a green flag you look for?', 'What is your hidden talent?', 'Which language would you love to speak fluently?',
+        'Describe your vibe using only emojis.', 'What is the kindest thing a stranger did for you?', 'What does success look like for you in five years?',
+        'Your favourite way to spend a rainy day?', 'What is a small habit that changed your life?', 'What question do you wish people asked you more often?'];
+}
+function spark_today() { $d = gmdate('Y-m-d'); $qs = spark_questions(); $i = (int)floor((strtotime($d) - strtotime('2024-01-01')) / 86400) % count($qs); return [$d, $qs[$i]]; }
+function countries()
+{
+    return explode('|', "Afghanistan|Albania|Algeria|Andorra|Angola|Antigua and Barbuda|Argentina|Armenia|Australia|Austria|Azerbaijan|Bahamas|Bahrain|Bangladesh|Barbados|Belarus|Belgium|Belize|Benin|Bhutan|Bolivia|Bosnia and Herzegovina|Botswana|Brazil|Brunei|Bulgaria|Burkina Faso|Burundi|Cabo Verde|Cambodia|Cameroon|Canada|Central African Republic|Chad|Chile|China|Colombia|Comoros|Congo|Costa Rica|Cote d'Ivoire|Croatia|Cuba|Cyprus|Czechia|Democratic Republic of the Congo|Denmark|Djibouti|Dominica|Dominican Republic|Ecuador|Egypt|El Salvador|Equatorial Guinea|Eritrea|Estonia|Eswatini|Ethiopia|Fiji|Finland|France|Gabon|Gambia|Georgia|Germany|Ghana|Greece|Grenada|Guatemala|Guinea|Guinea-Bissau|Guyana|Haiti|Honduras|Hong Kong|Hungary|Iceland|India|Indonesia|Iran|Iraq|Ireland|Israel|Italy|Jamaica|Japan|Jordan|Kazakhstan|Kenya|Kiribati|Kosovo|Kuwait|Kyrgyzstan|Laos|Latvia|Lebanon|Lesotho|Liberia|Libya|Liechtenstein|Lithuania|Luxembourg|Madagascar|Malawi|Malaysia|Maldives|Mali|Malta|Marshall Islands|Mauritania|Mauritius|Mexico|Micronesia|Moldova|Monaco|Mongolia|Montenegro|Morocco|Mozambique|Myanmar|Namibia|Nauru|Nepal|Netherlands|New Zealand|Nicaragua|Niger|Nigeria|North Korea|North Macedonia|Norway|Oman|Pakistan|Palau|Palestine|Panama|Papua New Guinea|Paraguay|Peru|Philippines|Poland|Portugal|Puerto Rico|Qatar|Romania|Russia|Rwanda|Saint Kitts and Nevis|Saint Lucia|Saint Vincent and the Grenadines|Samoa|San Marino|Sao Tome and Principe|Saudi Arabia|Senegal|Serbia|Seychelles|Sierra Leone|Singapore|Slovakia|Slovenia|Solomon Islands|Somalia|South Africa|South Korea|South Sudan|Spain|Sri Lanka|Sudan|Suriname|Sweden|Switzerland|Syria|Taiwan|Tajikistan|Tanzania|Thailand|Timor-Leste|Togo|Tonga|Trinidad and Tobago|Tunisia|Turkey|Turkmenistan|Tuvalu|Uganda|Ukraine|United Arab Emirates|United Kingdom|United States|Uruguay|Uzbekistan|Vanuatu|Vatican City|Venezuela|Vietnam|Yemen|Zambia|Zimbabwe");
+}
+
+/* ---------------- UNIQUE FEATURES ---------------- */
+// Values DNA: % of shared answers among questions both answered
+function dna_match($a, $b)
+{
+    $x = (string)($a['dna'] ?? ''); $y = (string)($b['dna'] ?? '');
+    $both = 0; $same = 0;
+    for ($i = 0, $n = min(strlen($x), strlen($y)); $i < $n; $i++) {
+        if ($x[$i] !== '0' && $y[$i] !== '0') { $both++; if ($x[$i] === $y[$i]) $same++; }
+    }
+    return $both >= 4 ? (int)round(40 + 60 * $same / $both) : null;
+}
+// Golden Hours: when both people are awake (08:00–23:00 local), expressed in the viewer's local time
+function golden_hours($me, $o)
+{
+    if ($me['tz_offset'] === null || $o['tz_offset'] === null) return null;
+    $ta = (int)$me['tz_offset']; $tb = (int)$o['tz_offset'];
+    $awake = function ($utcMin, $tz) { $l = (($utcMin + $tz) % 1440 + 1440) % 1440; return $l >= 480 && $l < 1380; };
+    $slots = [];
+    for ($s = 0; $s < 48; $s++) { $m = $s * 30; if ($awake($m, $ta) && $awake($m, $tb)) $slots[] = ((($m + $ta) % 1440) + 1440) % 1440; }
+    sort($slots);
+    $ranges = []; $start = null; $prev = null;
+    foreach ($slots as $l) {
+        if ($start === null) { $start = $l; $prev = $l; continue; }
+        if ($l !== $prev + 30) { $ranges[] = [$start, $prev + 30]; $start = $l; }
+        $prev = $l;
+    }
+    if ($start !== null) $ranges[] = [$start, $prev + 30];
+    $fmt = function ($m) { $m = $m % 1440; return sprintf('%02d:%02d', intdiv($m, 60), $m % 60); };
+    $theirNow = ((intdiv(time(), 60) + $tb) % 1440 + 1440) % 1440;
+    $diff = ($tb - $ta) / 60;
+    return ['hours' => count($slots) / 2, 'ranges' => array_map(function ($r) use ($fmt) { return [$fmt($r[0]), $fmt($r[1])]; }, $ranges),
+        'their_time' => $fmt((int)$theirNow), 'diff_hours' => $diff];
+}
+// Kindness badge: replies to people who message first, and no recent reports
+function kindness($uid)
+{
+    $r = row("SELECT COUNT(*) c, COALESCE(SUM(EXISTS(SELECT 1 FROM messages x WHERE x.sender_id=? AND x.receiver_id=f.sender_id)),0) rep
+        FROM (SELECT sender_id, MIN(id) mid FROM messages WHERE receiver_id=? GROUP BY sender_id) f
+        WHERE NOT EXISTS (SELECT 1 FROM messages e WHERE e.sender_id=? AND e.receiver_id=f.sender_id AND e.id < f.mid)", [$uid, $uid, $uid]);
+    $c = (int)$r['c']; $rep = (int)$r['rep'];
+    $reports = (int)val("SELECT COUNT(*) FROM reports WHERE reported_id=? AND status<>'dismissed' AND created_at > NOW() - INTERVAL 90 DAY", [$uid]);
+    $rate = $c ? (int)round(100 * $rep / $c) : null;
+    return ['reply_rate' => $rate, 'badge' => $c >= 3 && $rate >= 70 && $reports === 0];
+}
+// Scam Shield: flags risky messages, blocks explicit ones
+function scan_message($body)
+{
+    $b = mb_strtolower($body);
+    if (preg_match('/\b(send (me )?nudes?|nude pics?|dick pics?|sexting|sex chat|blow ?job|porn|pussy|horny)\b/u', $b)) return 'blocked';
+    if (preg_match('/\b(western union|money ?gram|gift ?cards?|itunes card|steam card|bitcoin|btc|usdt|crypto|binance|forex|investment|invest with me)\b/u', $b)
+        || preg_match('/\b(send|transfer|wire|lend|loan|borrow|need)\b.{0,40}\b(money|cash|dollars?|usd|euros?|pounds?|tsh|ksh|naira|cedis|rand|m-?pesa|airtime|fees?)\b/u', $b)
+        || preg_match('/\b(bank account|account number|card number|cvv|pin code)\b/u', $b)) return 'money';
+    if (preg_match('/\b(whats ?app|telegram|snap ?chat|wechat|signal app|kik|viber|instagram|insta)\b/u', $b)
+        || preg_match('/(\+?\d[\d\s\-().]{7,}\d)/', $b) || preg_match('/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/', $b) || preg_match('/https?:\/\//', $b)) return 'offplatform';
+    return null;
+}
+// Soul First: photos stay blurred to others until both have sent 3+ messages
+function revealed($a, $b)
+{
+    static $c = [];
+    $k = min($a, $b) . '-' . max($a, $b);
+    if (!isset($c[$k])) $c[$k] = (int)val("SELECT COUNT(*) FROM messages WHERE sender_id=? AND receiver_id=?", [$a, $b]) >= 3 && (int)val("SELECT COUNT(*) FROM messages WHERE sender_id=? AND receiver_id=?", [$b, $a]) >= 3;
+    return $c[$k];
+}
+function blurred_file($f)
+{
+    if (!$f || strpos($f, '/') !== false) return null;
+    $b = 'b_' . preg_replace('/\.\w+$/', '', $f) . '.jpg';
+    if (is_file(UPLOAD_DIR . $b)) return $b;
+    if (!function_exists('imagecreatefromstring') || !is_file(UPLOAD_DIR . $f)) return null;
+    $src = @imagecreatefromstring(file_get_contents(UPLOAD_DIR . $f));
+    if (!$src) return null;
+    $w = imagesx($src); $h = imagesy($src);
+    $tw = 18; $th = max(1, (int)round($h * $tw / $w));
+    $tiny = imagecreatetruecolor($tw, $th); imagecopyresampled($tiny, $src, 0, 0, 0, 0, $tw, $th, $w, $h);
+    $ow = 480; $oh = (int)round($h * $ow / $w);
+    $big = imagecreatetruecolor($ow, $oh); imagecopyresampled($big, $tiny, 0, 0, 0, 0, $ow, $oh, $tw, $th);
+    for ($i = 0; $i < 6; $i++) imagefilter($big, IMG_FILTER_GAUSSIAN_BLUR);
+    imagejpeg($big, UPLOAD_DIR . $b, 70);
+    imagedestroy($src); imagedestroy($tiny); imagedestroy($big);
+    return $b;
+}
+function photo_url_for($owner, $viewer, $file, $forceBlur = false)
+{
+    if (!$file) return [null, false];
+    $blur = $forceBlur || (!empty($owner['soul_first']) && $viewer && (int)$viewer['id'] !== (int)$owner['id'] && !revealed($viewer['id'], $owner['id']));
+    if ($blur) return [img_url(blurred_file($file)), true];
+    return [img_url($file), false];
+}
+
+/* ---------------- NUDITY / ADULT CONTENT SHIELD ---------------- */
+function moderate_image($path)
+{
+    $prov = strtolower((string)MODERATION_PROVIDER);
+    try {
+        if ($prov === 'sightengine' && SIGHTENGINE_USER && SIGHTENGINE_SECRET) {
+            $ch = curl_init('https://api.sightengine.com/1.0/check.json');
+            curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30, CURLOPT_POSTFIELDS => [
+                'media' => new CURLFile($path, 'image/jpeg', 'photo.jpg'), 'models' => 'nudity-2.1,gore-2.0', 'api_user' => SIGHTENGINE_USER, 'api_secret' => SIGHTENGINE_SECRET]]);
+            $r = json_decode((string)curl_exec($ch), true); curl_close($ch);
+            if (!is_array($r) || ($r['status'] ?? '') !== 'success') throw new Exception('Sightengine: ' . json_encode($r['error'] ?? $r));
+            $n = $r['nudity'] ?? [];
+            $explicit = max((float)($n['sexual_activity'] ?? 0), (float)($n['sexual_display'] ?? 0), (float)($n['erotica'] ?? 0), (float)($n['sextoys'] ?? 0));
+            $very = (float)($n['very_suggestive'] ?? 0);
+            $gore = (float)($r['gore']['prob'] ?? 0);
+            $score = max($explicit, $very, $gore);
+            if ($explicit >= 0.5 || $very >= 0.85 || $gore >= 0.6) return ['status' => 'rejected', 'score' => $score, 'note' => 'Nudity, sexual or graphic content detected'];
+            if ($explicit >= 0.15 || $very >= 0.5 || $gore >= 0.3) return ['status' => 'pending', 'score' => $score, 'note' => 'Borderline — needs human review'];
+            return ['status' => 'approved', 'score' => $score, 'note' => 'AI check passed'];
+        }
+        if ($prov === 'openai' && OPENAI_API_KEY) {
+            $data = 'data:image/jpeg;base64,' . base64_encode(file_get_contents($path));
+            $ch = curl_init('https://api.openai.com/v1/moderations');
+            curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30,
+                CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Authorization: Bearer ' . OPENAI_API_KEY],
+                CURLOPT_POSTFIELDS => json_encode(['model' => 'omni-moderation-latest', 'input' => [['type' => 'image_url', 'image_url' => ['url' => $data]]]])]);
+            $r = json_decode((string)curl_exec($ch), true); curl_close($ch);
+            $res = $r['results'][0] ?? null;
+            if (!$res) throw new Exception('OpenAI: ' . json_encode($r['error'] ?? $r));
+            $s = (float)($res['category_scores']['sexual'] ?? 0); $vg = (float)($res['category_scores']['violence/graphic'] ?? 0);
+            $score = max($s, $vg);
+            if ($s >= 0.5 || $vg >= 0.7 || !empty($res['categories']['sexual'])) return ['status' => 'rejected', 'score' => $score, 'note' => 'Nudity, sexual or graphic content detected'];
+            if ($s >= 0.15 || $vg >= 0.35) return ['status' => 'pending', 'score' => $score, 'note' => 'Borderline — needs human review'];
+            return ['status' => 'approved', 'score' => $score, 'note' => 'AI check passed'];
+        }
+    } catch (Throwable $e) {
+        error_log('ZAVENTRA moderation: ' . $e->getMessage());
+        return ['status' => 'pending', 'score' => null, 'note' => 'AI check unavailable — sent for human review'];
+    }
+    return MODERATION_STRICT ? ['status' => 'pending', 'score' => null, 'note' => 'Awaiting human review'] : ['status' => 'approved', 'score' => null, 'note' => 'No AI check configured'];
+}
+
+function save_image($tmp, $prefix)
+{
+    if (!is_uploaded_file($tmp) || filesize($tmp) > MAX_UPLOAD_MB * 1048576) return null;
+    $info = @getimagesize($tmp);
+    if (!$info) return null;
+    $ok = [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_GIF];
+    if (defined('IMAGETYPE_WEBP')) $ok[] = IMAGETYPE_WEBP;
+    if (!in_array($info[2], $ok, true) || !function_exists('imagecreatetruecolor')) return null;
+    ensure_upload_dir();
+    $src = @imagecreatefromstring(file_get_contents($tmp));
+    if (!$src) return null;
+    if ($info[2] == IMAGETYPE_JPEG && function_exists('exif_read_data')) {
+        $o = (@exif_read_data($tmp))['Orientation'] ?? 1;
+        if ($o == 3) $src = imagerotate($src, 180, 0); elseif ($o == 6) $src = imagerotate($src, -90, 0); elseif ($o == 8) $src = imagerotate($src, 90, 0);
+    }
+    $w = imagesx($src); $h = imagesy($src); $s = min(1, 1280 / max($w, $h)); $nw = (int)round($w * $s); $nh = (int)round($h * $s);
+    $dst = imagecreatetruecolor($nw, $nh); imagefill($dst, 0, 0, imagecolorallocate($dst, 255, 255, 255));
+    imagecopyresampled($dst, $src, 0, 0, 0, 0, $nw, $nh, $w, $h);
+    $name = $prefix . '_' . bin2hex(random_bytes(12)) . '.jpg';
+    $ok = imagejpeg($dst, UPLOAD_DIR . $name, 86);
+    imagedestroy($src); imagedestroy($dst);
+    return $ok ? $name : null;
+}
+function unlink_upload($f) { if ($f && strpos($f, '/') === false && strpos($f, '..') === false) { @unlink(UPLOAD_DIR . $f); $b = 'b_' . preg_replace('/\.\w+$/', '', $f) . '.jpg'; if (is_file(UPLOAD_DIR . $b)) @unlink(UPLOAD_DIR . $b); } }
+function refresh_primary($uid)
+{
+    $cur = val("SELECT photo FROM users WHERE id=?", [$uid]);
+    if ($cur && val("SELECT 1 FROM photos WHERE user_id=? AND filename=? AND status='approved'", [$uid, $cur])) return;
+    $next = val("SELECT filename FROM photos WHERE user_id=? AND status='approved' ORDER BY id ASC LIMIT 1", [$uid]);
+    q("UPDATE users SET photo=? WHERE id=?", [$next ?: null, $uid]);
+}
+
+/* ---------------- USER JSON ---------------- */
+function active_vibe($u) { return (!empty($u['vibe']) && !empty($u['vibe_until']) && strtotime($u['vibe_until']) > time()) ? ['key' => $u['vibe'], 'label' => vibes()[$u['vibe']] ?? ''] : null; }
+function card($u, $me, $forceBlur = false)
+{
+    list($photo, $blur) = photo_url_for($u, $me, $u['photo'], $forceBlur);
+    return [
+        'id' => (int)$u['id'], 'name' => $u['name'], 'age' => $u['hide_age'] ? null : age($u['dob']), 'city' => $u['city'], 'country' => $u['country'],
+        'distance' => dist_km($me, $u), 'photo' => $photo, 'blurred' => $blur, 'verified' => (bool)$u['is_verified'], 'online' => online($u),
+        'premium' => premium($u), 'headline' => $u['headline'], 'goal' => $u['relationship_goal'], 'occupation' => $u['occupation'],
+        'vibe' => active_vibe($u), 'match' => $me ? dna_match($me, $u) : null, 'interests' => array_slice(split_tags($u['interests']), 0, 6),
+        'tz_offset' => $u['tz_offset'] === null ? null : (int)$u['tz_offset'], 'soul_first' => (bool)$u['soul_first'],
+        'boosted' => !empty($u['boost_until']) && strtotime($u['boost_until']) > time(), 'last_seen' => last_seen($u),
+    ];
+}
+function gated_card($u) { return ['id' => 0, 'name' => 'Someone', 'photo' => img_url(blurred_file($u['photo'])), 'blurred' => true, 'age' => null, 'city' => null, 'country' => $u['country'], 'verified' => false, 'online' => false, 'gated' => true]; }
+function me_json($u)
+{
+    $photos = array_map(function ($p) use ($u) { return ['id' => (int)$p['id'], 'url' => img_url($p['filename']), 'status' => $p['status'], 'note' => $p['status'] === 'approved' ? null : $p['mod_note'], 'primary' => $p['filename'] === $u['photo']]; },
+        rows("SELECT * FROM photos WHERE user_id=? ORDER BY id ASC", [$u['id']]));
+    $ver = row("SELECT status FROM verifications WHERE user_id=? ORDER BY id DESC LIMIT 1", [$u['id']]);
+    $fields = ['photo' => 20, 'bio' => 15, 'headline' => 10, 'interests' => 10, 'occupation' => 6, 'relationship_goal' => 6, 'education' => 4, 'height_cm' => 4, 'languages' => 4, 'city' => 3, 'lat' => 4, 'is_verified' => 6, 'dna' => 8];
+    $score = 0; foreach ($fields as $k => $w) if (!empty($u[$k])) $score += $w;
+    $prem = premium($u);
+    $out = [];
+    foreach (['id', 'email', 'name', 'gender', 'looking_for', 'dob', 'country', 'city', 'headline', 'bio', 'occupation', 'education', 'height_cm', 'body_type', 'relationship_goal',
+                 'marital_status', 'children', 'religion', 'smoking', 'drinking', 'languages', 'interests', 'pref_age_min', 'pref_age_max', 'pref_country', 'role', 'dna'] as $k) $out[$k] = $u[$k];
+    foreach (['id', 'height_cm', 'pref_age_min', 'pref_age_max'] as $k) $out[$k] = $out[$k] === null ? null : (int)$out[$k];
+    return $out + [
+        'age' => age($u['dob']), 'photo' => img_url($u['photo']), 'photos' => $photos, 'verified' => (bool)$u['is_verified'], 'verification' => $ver['status'] ?? null,
+        'premium' => $prem, 'premium_until' => iso($u['premium_until']), 'boost_until' => iso($u['boost_until']),
+        'hide_age' => (bool)$u['hide_age'], 'show_distance' => (bool)$u['show_distance'], 'email_notify' => (bool)$u['email_notify'], 'incognito' => (bool)$u['incognito'] && $prem,
+        'soul_first' => (bool)$u['soul_first'], 'vibe' => active_vibe($u), 'has_location' => $u['lat'] !== null, 'tz_offset' => $u['tz_offset'] === null ? null : (int)$u['tz_offset'],
+        'profile_views' => (int)$u['profile_views'], 'completeness' => min(100, $score), 'kindness' => kindness($u['id']),
+        'likes_left' => $prem ? -1 : max(0, (int)setting('free_daily_likes', 25) - likes_today($u['id'])),
+        'supers_left' => max(0, (int)setting($prem ? 'premium_daily_supers' : 'free_daily_supers', $prem ? 5 : 1) - likes_today($u['id'], true)),
+    ];
+}
+
+/* ---------------- AUTH ---------------- */
+function bearer()
+{
+    $h = $_SERVER['HTTP_AUTHORIZATION'] ?? ($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
+    if (!$h && function_exists('apache_request_headers')) { foreach (apache_request_headers() as $k => $v) if (strtolower($k) === 'authorization') $h = $v; }
+    if (preg_match('/Bearer\s+([a-f0-9]{64})/i', $h, $m)) return strtolower($m[1]);
+    $x = $_SERVER['HTTP_X_AUTH_TOKEN'] ?? '';
+    return preg_match('/^[a-f0-9]{64}$/i', $x) ? strtolower($x) : null;
+}
+function auth_user($required = true)
+{
+    static $u = false;
+    if ($u === false) {
+        $u = null;
+        if ($t = bearer()) {
+            $tok = row("SELECT * FROM api_tokens WHERE token_hash=?", [hash('sha256', $t)]);
+            if ($tok) {
+                $u = row("SELECT * FROM users WHERE id=?", [$tok['user_id']]);
+                if ($u && $u['status'] !== 'active') { if ($required) fail('Your account has been suspended.', 403, ['code' => 'banned']); $u = null; }
+                if ($u && (empty($tok['last_used']) || strtotime($tok['last_used']) < time() - 120)) {
+                    q("UPDATE api_tokens SET last_used=NOW() WHERE id=?", [$tok['id']]);
+                    q("UPDATE users SET last_active=NOW(), last_ip=? WHERE id=?", [ip(), $u['id']]);
+                    $u['last_active'] = gmdate('Y-m-d H:i:s');
+                }
+            }
+        }
+    }
+    if ($required && !$u) fail('Please log in again.', 401, ['code' => 'auth']);
+    return $u;
+}
+function issue_token($uid)
+{
+    $t = bin2hex(random_bytes(32));
+    q("INSERT INTO api_tokens (user_id, token_hash, device, last_used) VALUES (?,?,?,NOW())", [$uid, hash('sha256', $t), clean(inp('device', 'app'), 100)]);
+    q("DELETE FROM api_tokens WHERE user_id=? AND id NOT IN (SELECT id FROM (SELECT id FROM api_tokens WHERE user_id=? ORDER BY id DESC LIMIT 10) x)", [$uid, $uid]);
+    return $t;
+}
+function tz_in() { $t = inp('tz_offset', null); return ($t === null || $t === '') ? null : max(-720, min(840, (int)$t)); }
+
+/* ---------------- LIKE / MATCH CORE ---------------- */
+function do_like($me, $to, $type, $note = null)
+{
+    $t = row("SELECT * FROM users WHERE id=? AND status='active'", [$to]);
+    if (!$t || $to === (int)$me['id'] || blocked($me['id'], $to)) fail('This member is no longer available.');
+    $prem = premium($me);
+    if ($type === 'super') {
+        $lim = (int)setting($prem ? 'premium_daily_supers' : 'free_daily_supers', $prem ? 5 : 1);
+        if (likes_today($me['id'], true) >= $lim) fail($prem ? 'You have used all your Super Likes for today.' : 'You have used your free Super Like for today. Premium gives you 5 every day.', 429, ['code' => 'limit']);
+    }
+    if ($type !== 'pass' && !$prem) {
+        $lim = (int)setting('free_daily_likes', 25);
+        if ($lim > 0 && likes_today($me['id']) >= $lim) fail("You've reached today's free like limit. Go Premium for unlimited likes.", 429, ['code' => 'limit']);
+    }
+    q("INSERT INTO likes (from_id, to_id, type, note) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE type=VALUES(type), note=VALUES(note), created_at=NOW()", [$me['id'], $to, $type, $note]);
+    $isMatch = false;
+    if ($type !== 'pass') {
+        if (val("SELECT 1 FROM likes WHERE from_id=? AND to_id=? AND type<>'pass'", [$to, $me['id']])) {
+            $ins = q("INSERT IGNORE INTO matches (user1, user2) VALUES (?,?)", [min($me['id'], $to), max($me['id'], $to)]);
+            $isMatch = true;
+            if ($ins->rowCount() > 0) {
+                notify($to, 'match', $me['id']); notify($me['id'], 'match', $to);
+                if ($t['email_notify'] && !online($t)) send_mail($t['email'], "You have a new match on " . site() . "!", '<p>Hi ' . htmlspecialchars($t['name']) . ',</p><p><b>' . htmlspecialchars($me['name']) . "</b> liked you back — it's a match! Open the app to say hello.</p>");
+            }
+        } else {
+            notify($to, $note ? 'spark' : ($type === 'super' ? 'superlike' : 'like'), $me['id'], $note ? mb_substr($note, 0, 200) : '');
+        }
+    }
+    return ['match' => $isMatch, 'user' => card($t, $me), 'likes_left' => $prem ? -1 : max(0, (int)setting('free_daily_likes', 25) - likes_today($me['id']))];
+}
+function delete_user($id)
+{
+    $id = (int)$id;
+    foreach (rows("SELECT filename FROM photos WHERE user_id=?", [$id]) as $p) unlink_upload($p['filename']);
+    foreach (rows("SELECT filename FROM verifications WHERE user_id=?", [$id]) as $p) unlink_upload($p['filename']);
+    foreach (['photos' => 'user_id=?', 'verifications' => 'user_id=?', 'likes' => 'from_id=? OR to_id=?', 'matches' => 'user1=? OR user2=?', 'messages' => 'sender_id=? OR receiver_id=?',
+                 'notifications' => 'user_id=? OR from_id=?', 'visits' => 'visitor_id=? OR visited_id=?', 'favorites' => 'user_id=? OR fav_id=?', 'blocks' => 'blocker_id=? OR blocked_id=?',
+                 'reports' => 'reporter_id=? OR reported_id=?', 'api_tokens' => 'user_id=?', 'spark_answers' => 'user_id=?', 'safe_dates' => 'user_id=?', 'users' => 'id=?'] as $t => $w) {
+        q("DELETE FROM `$t` WHERE $w", array_fill(0, substr_count($w, '?'), $id));
+    }
+}
+function msg_json($m, $meId) { return ['id' => (int)$m['id'], 'mine' => (int)$m['sender_id'] === (int)$meId, 'body' => $m['body'], 'ts' => iso($m['created_at']), 'flag' => $m['flag'], 'read' => (bool)$m['is_read']]; }
+
+/* =====================================================================
+ *  ROUTES
+ * ===================================================================== */
+$route = trim(preg_replace('#[^a-z0-9/_-]#', '', strtolower((string)($_GET['r'] ?? ($_SERVER['PATH_INFO'] ?? '')))), '/');
+
+switch ($route) {
+
+case '':
+case 'ping':
+    ok(['service' => site() . ' API', 'version' => API_VERSION, 'time' => gmdate('c')]);
+
+case 'config':
+    list($d, $qn) = spark_today();
+    ok(['site_name' => site(), 'tagline' => setting('tagline'), 'site_url' => SITE_URL, 'contact_email' => setting('contact_email'),
+        'allow_registration' => setting('allow_registration', '1') === '1', 'options' => opts(), 'countries' => countries(), 'vibes' => vibes(),
+        'dna_questions' => dna_questions(), 'spark' => ['date' => $d, 'question' => $qn],
+        'free_daily_likes' => (int)setting('free_daily_likes', 25), 'moderation' => MODERATION_PROVIDER !== 'none' ? 'ai' : 'human']);
+
+/* ---- auth ---- */
+case 'auth/register':
+    if (setting('allow_registration', '1') !== '1') fail('New registrations are temporarily closed.');
+    $name = clean(inp('name'), 60); $email = strtolower(trim((string)inp('email'))); $pass = (string)inp('password', '');
+    $gender = pick('gender', inp('gender')); $lf = pick('looking_for', inp('looking_for')); $dob = (string)inp('dob', '');
+    $country = (string)inp('country', ''); $city = clean(inp('city'), 80);
+    if (mb_strlen($name) < 2) fail('Please enter your first name.');
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) fail('Please enter a valid email address.');
+    if (strlen($pass) < 8) fail('Your password must be at least 8 characters.');
+    if (!$gender || !$lf) fail('Please choose your gender and who you would like to meet.');
+    $dt = DateTime::createFromFormat('Y-m-d', $dob); $ag = ($dt && $dt->format('Y-m-d') === $dob) ? age($dob) : null;
+    if ($ag === null || $ag < 18 || $ag > 100) fail('You must be at least 18 years old to join.');
+    if (!in_array($country, countries(), true)) fail('Please select your country.');
+    if (!inp_bool('agree')) fail('Please confirm you are 18+ and accept the Terms.');
+    if (val("SELECT id FROM users WHERE email=?", [$email])) fail('An account with this email already exists. Try logging in.');
+    $role = ((int)val("SELECT COUNT(*) FROM users")) === 0 ? 'admin' : 'user';
+    q("INSERT INTO users (email, password, name, gender, looking_for, dob, country, city, role, pref_age_min, pref_age_max, last_active, last_ip, tz_offset) VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW(),?,?)",
+        [$email, password_hash($pass, PASSWORD_DEFAULT), $name, $gender, $lf, $dob, $country, $city, $role, max(18, $ag - 8), min(99, $ag + 10), ip(), tz_in()]);
+    $id = (int)db()->lastInsertId();
+    ok(['token' => issue_token($id), 'user' => me_json(row("SELECT * FROM users WHERE id=?", [$id]))]);
+
+case 'auth/login':
+    $email = strtolower(trim((string)inp('email'))); $pass = (string)inp('password', '');
+    $la = row("SELECT * FROM login_attempts WHERE ip=?", [ip()]);
+    if ($la && $la['attempts'] >= 8 && strtotime($la['last_at']) > time() - 900) fail('Too many failed attempts. Please wait 15 minutes.', 429);
+    $u = row("SELECT * FROM users WHERE email=?", [$email]);
+    if (!$u || !password_verify($pass, $u['password'])) {
+        q("INSERT INTO login_attempts (ip, attempts, last_at) VALUES (?, 1, NOW()) ON DUPLICATE KEY UPDATE attempts=IF(last_at < NOW() - INTERVAL 15 MINUTE, 1, attempts+1), last_at=NOW()", [ip()]);
+        fail('Incorrect email or password.', 401, ['code' => 'credentials']);
+    }
+    if ($u['status'] === 'banned') fail('Your account has been suspended.', 403, ['code' => 'banned']);
+    q("DELETE FROM login_attempts WHERE ip=?", [ip()]);
+    if (password_needs_rehash($u['password'], PASSWORD_DEFAULT)) q("UPDATE users SET password=? WHERE id=?", [password_hash($pass, PASSWORD_DEFAULT), $u['id']]);
+    if (($tz = tz_in()) !== null) q("UPDATE users SET tz_offset=? WHERE id=?", [$tz, $u['id']]);
+    q("UPDATE users SET last_active=NOW(), last_ip=? WHERE id=?", [ip(), $u['id']]);
+    ok(['token' => issue_token($u['id']), 'user' => me_json(row("SELECT * FROM users WHERE id=?", [$u['id']]))]);
+
+case 'auth/logout':
+    if ($t = bearer()) q("DELETE FROM api_tokens WHERE token_hash=?", [hash('sha256', $t)]);
+    ok();
+
+case 'auth/forgot':
+    $email = strtolower(trim((string)inp('email')));
+    $u = row("SELECT * FROM users WHERE email=? AND status='active'", [$email]);
+    if ($u) {
+        $tok = bin2hex(random_bytes(32));
+        q("UPDATE users SET reset_token=?, reset_expires=DATE_ADD(NOW(), INTERVAL 1 HOUR) WHERE id=?", [hash('sha256', $tok), $u['id']]);
+        send_mail($u['email'], 'Reset your ' . site() . ' password', '<p>Hi ' . htmlspecialchars($u['name']) . ',</p><p>Tap the link below to choose a new password (valid for 1 hour):</p><p><a href="' . htmlspecialchars(rtrim(SITE_URL, '/') . '/index.php?page=reset&token=' . $tok) . '">Reset my password</a></p><p>If you did not ask for this, ignore this email.</p>');
+    }
+    ok(['message' => 'If that email is registered, a reset link is on its way.']);
+
+/* ---- me ---- */
+case 'me':
+    $u = auth_user();
+    if (($tz = tz_in()) !== null && (string)$tz !== (string)$u['tz_offset']) { q("UPDATE users SET tz_offset=? WHERE id=?", [$tz, $u['id']]); $u['tz_offset'] = $tz; }
+    ok(['user' => me_json($u)]);
+
+case 'me/update':
+    $u = auth_user(); $f = [];
+    if (($v = inp('name')) !== null) { $v = clean($v, 60); if (mb_strlen($v) < 2) fail('Name must be at least 2 characters.'); $f['name'] = $v; }
+    foreach (['headline' => 120, 'bio' => 2000, 'city' => 80, 'occupation' => 100] as $k => $m) if (($v = inp($k)) !== null) $f[$k] = clean($v, $m);
+    foreach (['gender', 'looking_for', 'education', 'body_type', 'relationship_goal', 'marital_status', 'children', 'religion', 'smoking', 'drinking'] as $k) {
+        if (($v = inp($k)) !== null) { $p = pick($k, $v); if (in_array($k, ['gender', 'looking_for'], true) && !$p) continue; $f[$k] = $p; }
+    }
+    if (($v = inp('dob')) !== null) { $dt = DateTime::createFromFormat('Y-m-d', (string)$v); $ag = ($dt && $dt->format('Y-m-d') === $v) ? age($v) : null; if ($ag === null || $ag < 18) fail('You must be 18 or older.'); $f['dob'] = $v; }
+    if (($v = inp('country')) !== null) { if (!in_array($v, countries(), true)) fail('Please choose a valid country.'); $f['country'] = $v; }
+    if (($v = inp('pref_country')) !== null) $f['pref_country'] = in_array($v, countries(), true) ? $v : null;
+    if (($v = inp('height_cm')) !== null) { $h = (int)$v; $f['height_cm'] = ($h >= 120 && $h <= 230) ? $h : null; }
+    if (($v = inp('languages')) !== null) $f['languages'] = tags($v, 8);
+    if (($v = inp('interests')) !== null) $f['interests'] = tags($v, 15);
+    if (inp('pref_age_min') !== null || inp('pref_age_max') !== null) {
+        $mn = max(18, min(99, inp_int('pref_age_min', $u['pref_age_min']))); $mx = max(18, min(99, inp_int('pref_age_max', $u['pref_age_max'])));
+        if ($mn > $mx) { $t = $mn; $mn = $mx; $mx = $t; }
+        $f['pref_age_min'] = $mn; $f['pref_age_max'] = $mx;
+    }
+    if ($f) {
+        $sets = []; $vals = [];
+        foreach ($f as $k => $v) { $sets[] = "`$k`=?"; $vals[] = ($v === '' ? null : $v); }
+        $vals[] = $u['id'];
+        q("UPDATE users SET " . implode(', ', $sets) . " WHERE id=?", $vals);
+    }
+    ok(['user' => me_json(row("SELECT * FROM users WHERE id=?", [$u['id']]))]);
+
+case 'me/location':
+    $u = auth_user(); $lat = (float)inp('lat', 0); $lng = (float)inp('lng', 0);
+    if ($lat < -90 || $lat > 90 || $lng < -180 || $lng > 180 || ($lat == 0 && $lng == 0)) fail('Invalid location.');
+    q("UPDATE users SET lat=?, lng=? WHERE id=?", [round($lat, 4), round($lng, 4), $u['id']]);
+    ok();
+
+case 'me/privacy':
+    $u = auth_user(); $prem = premium($u);
+    $inc = inp_bool('incognito') && $prem ? 1 : 0;
+    q("UPDATE users SET hide_age=?, show_distance=?, email_notify=?, incognito=?, soul_first=? WHERE id=?",
+        [inp_bool('hide_age') ? 1 : 0, inp_bool('show_distance') ? 1 : 0, inp_bool('email_notify') ? 1 : 0, $inc, inp_bool('soul_first') ? 1 : 0, $u['id']]);
+    ok(['user' => me_json(row("SELECT * FROM users WHERE id=?", [$u['id']])), 'message' => (inp_bool('incognito') && !$prem) ? 'Incognito mode is a Premium feature.' : 'Saved']);
+
+case 'me/vibe':
+    $u = auth_user(); $v = (string)inp('vibe', '');
+    if ($v === '' || $v === 'none') q("UPDATE users SET vibe=NULL, vibe_until=NULL WHERE id=?", [$u['id']]);
+    elseif (isset(vibes()[$v])) q("UPDATE users SET vibe=?, vibe_until=DATE_ADD(NOW(), INTERVAL 24 HOUR) WHERE id=?", [$v, $u['id']]);
+    else fail('Unknown vibe.');
+    ok(['user' => me_json(row("SELECT * FROM users WHERE id=?", [$u['id']]))]);
+
+case 'me/dna':
+    $u = auth_user(); $a = preg_replace('/[^0-4]/', '', (string)inp('answers', ''));
+    $n = count(dna_questions());
+    $a = str_pad(substr($a, 0, $n), $n, '0');
+    q("UPDATE users SET dna=? WHERE id=?", [$a, $u['id']]);
+    ok(['user' => me_json(row("SELECT * FROM users WHERE id=?", [$u['id']]))]);
+
+case 'me/photos':
+    $u = auth_user();
+    if ((int)val("SELECT COUNT(*) FROM photos WHERE user_id=?", [$u['id']]) >= MAX_PHOTOS) fail('You can have up to ' . MAX_PHOTOS . ' photos.');
+    if (empty($_FILES['photo']['tmp_name']) || $_FILES['photo']['error'] !== UPLOAD_ERR_OK) fail('Please choose a photo (JPG, PNG or WEBP, max ' . MAX_UPLOAD_MB . ' MB).');
+    $fn = save_image($_FILES['photo']['tmp_name'], 'p' . $u['id']);
+    if (!$fn) fail('That file could not be used. Please choose a JPG, PNG or WEBP photo.');
+    $m = moderate_image(UPLOAD_DIR . $fn);
+    if ((int)$u['mod_strikes'] >= 3 && $m['status'] === 'approved') { $m['status'] = 'pending'; $m['note'] = 'Account under review — a moderator will check this photo'; }
+    if ($m['status'] === 'rejected') {
+        unlink_upload($fn);
+        q("UPDATE users SET mod_strikes=mod_strikes+1 WHERE id=?", [$u['id']]);
+        if ((int)$u['mod_strikes'] + 1 >= 3) foreach (rows("SELECT id FROM users WHERE role='admin'") as $ad) notify($ad['id'], 'system', $u['id'], 'Member #' . $u['id'] . ' had 3+ photos rejected for adult content');
+        fail('This photo was not accepted. Photos with nudity, sexual or graphic content are not allowed on ' . site() . '.', 422, ['code' => 'nsfw']);
+    }
+    q("INSERT INTO photos (user_id, filename, status, mod_score, mod_note) VALUES (?,?,?,?,?)", [$u['id'], $fn, $m['status'], $m['score'], $m['note']]);
+    if ($m['status'] === 'approved') refresh_primary($u['id']);
+    ok(['status' => $m['status'], 'message' => $m['status'] === 'approved' ? 'Photo added!' : 'Thanks! Your photo is being reviewed and will appear once approved.',
+        'user' => me_json(row("SELECT * FROM users WHERE id=?", [$u['id']]))]);
+
+case 'me/photos/primary':
+    $u = auth_user();
+    $p = row("SELECT * FROM photos WHERE id=? AND user_id=?", [inp_int('id'), $u['id']]);
+    if (!$p) fail('Photo not found.');
+    if ($p['status'] !== 'approved') fail('Only approved photos can be your main photo.');
+    q("UPDATE users SET photo=? WHERE id=?", [$p['filename'], $u['id']]);
+    ok(['user' => me_json(row("SELECT * FROM users WHERE id=?", [$u['id']]))]);
+
+case 'me/photos/delete':
+    $u = auth_user();
+    $p = row("SELECT * FROM photos WHERE id=? AND user_id=?", [inp_int('id'), $u['id']]);
+    if ($p) { unlink_upload($p['filename']); q("DELETE FROM photos WHERE id=?", [$p['id']]); refresh_primary($u['id']); }
+    ok(['user' => me_json(row("SELECT * FROM users WHERE id=?", [$u['id']]))]);
+
+case 'me/verify':
+    $u = auth_user();
+    if ($u['is_verified']) ok(['message' => 'You are already verified.']);
+    if (empty($_FILES['selfie']['tmp_name']) || $_FILES['selfie']['error'] !== UPLOAD_ERR_OK) fail('Please take a selfie.');
+    $fn = save_image($_FILES['selfie']['tmp_name'], 'v' . $u['id']);
+    if (!$fn) fail('That image could not be used.');
+    foreach (rows("SELECT * FROM verifications WHERE user_id=? AND status='pending'", [$u['id']]) as $o) { unlink_upload($o['filename']); q("DELETE FROM verifications WHERE id=?", [$o['id']]); }
+    q("INSERT INTO verifications (user_id, filename) VALUES (?,?)", [$u['id'], $fn]);
+    ok(['message' => 'Selfie sent! Our team will verify you shortly.', 'user' => me_json(row("SELECT * FROM users WHERE id=?", [$u['id']]))]);
+
+case 'me/password':
+    $u = auth_user();
+    if (!password_verify((string)inp('current', ''), $u['password'])) fail('Your current password is incorrect.');
+    $n = (string)inp('new', '');
+    if (strlen($n) < 8) fail('New password must be at least 8 characters.');
+    q("UPDATE users SET password=? WHERE id=?", [password_hash($n, PASSWORD_DEFAULT), $u['id']]);
+    q("DELETE FROM api_tokens WHERE user_id=? AND token_hash<>?", [$u['id'], hash('sha256', bearer())]);
+    ok(['message' => 'Password changed.']);
+
+case 'me/delete':
+    $u = auth_user();
+    if (!password_verify((string)inp('password', ''), $u['password'])) fail('Password is incorrect.');
+    if ($u['role'] === 'admin' && (int)val("SELECT COUNT(*) FROM users WHERE role='admin'") <= 1) fail('You are the only administrator. Make another member admin first (on the website).');
+    delete_user($u['id']);
+    ok(['message' => 'Your account has been deleted.']);
+
+case 'counts':
+    $u = auth_user();
+    ok(['messages' => (int)val("SELECT COUNT(*) FROM messages WHERE receiver_id=? AND is_read=0", [$u['id']]),
+        'notifications' => (int)val("SELECT COUNT(*) FROM notifications WHERE user_id=? AND is_read=0", [$u['id']]),
+        'likes' => (int)val("SELECT COUNT(*) FROM likes l JOIN users u ON u.id=l.from_id WHERE l.to_id=? AND l.type<>'pass' AND u.status='active' AND l.from_id NOT IN (SELECT to_id FROM likes WHERE from_id=?)", [$u['id'], $u['id']])]);
+
+/* ---- discover & search ---- */
+case 'discover':
+    $me = auth_user(); $id = (int)$me['id'];
+    $vibe = (string)inp('vibe', '');
+    $sql = "SELECT u.* FROM users u WHERE u.dob IS NOT NULL" . excl_sql($id) . gender_sql($me) . incog_sql($id)
+        . " AND TIMESTAMPDIFF(YEAR, u.dob, CURDATE()) BETWEEN " . (int)$me['pref_age_min'] . " AND " . (int)$me['pref_age_max']
+        . " AND u.id NOT IN (SELECT to_id FROM likes WHERE from_id=$id)"
+        . ($me['pref_country'] ? " AND u.country=" . db()->quote($me['pref_country']) : '')
+        . (isset(vibes()[$vibe]) ? " AND u.vibe=" . db()->quote($vibe) . " AND u.vibe_until>NOW()" : '')
+        . " ORDER BY (u.boost_until > NOW()) DESC, (u.id IN (SELECT from_id FROM likes WHERE to_id=$id AND type='super')) DESC, (u.photo IS NOT NULL) DESC, u.last_active DESC LIMIT 40";
+    $list = rows($sql);
+    $cards = array_map(function ($u) use ($me) { return card($u, $me); }, $list);
+    if (inp('sort') === 'dna') usort($cards, function ($a, $b) { return ($b['match'] ?? 0) <=> ($a['match'] ?? 0); });
+    ok(['users' => $cards, 'likes_left' => premium($me) ? -1 : max(0, (int)setting('free_daily_likes', 25) - likes_today($id))]);
+
+case 'search':
+    $me = auth_user(); $id = (int)$me['id'];
+    $g = pick('looking_for', inp('gender', $me['looking_for'])) ?: 'everyone';
+    $mn = max(18, min(99, inp_int('min', $me['pref_age_min']))); $mx = max(18, min(99, inp_int('max', $me['pref_age_max'])));
+    if ($mn > $mx) { $t = $mn; $mn = $mx; $mx = $t; }
+    $w = "u.dob IS NOT NULL" . excl_sql($id) . incog_sql($id) . " AND TIMESTAMPDIFF(YEAR, u.dob, CURDATE()) BETWEEN $mn AND $mx"; $p = [];
+    if ($g !== 'everyone') { $w .= " AND u.gender=?"; $p[] = $g; }
+    if (in_array(inp('country'), countries(), true)) { $w .= " AND u.country=?"; $p[] = inp('country'); }
+    if (($c = clean(inp('city', ''), 80)) !== '') { $w .= " AND u.city LIKE ?"; $p[] = "%$c%"; }
+    if ($goal = pick('relationship_goal', inp('goal', ''))) { $w .= " AND u.relationship_goal=?"; $p[] = $goal; }
+    if (($kw = clean(inp('q', ''), 60)) !== '') { $w .= " AND (u.name LIKE ? OR u.interests LIKE ? OR u.occupation LIKE ? OR u.headline LIKE ?)"; $l = "%$kw%"; array_push($p, $l, $l, $l, $l); }
+    if (inp_bool('online')) $w .= " AND u.last_active > NOW() - INTERVAL 5 MINUTE";
+    if (inp_bool('photo')) $w .= " AND u.photo IS NOT NULL";
+    if (inp_bool('verified')) $w .= " AND u.is_verified=1";
+    if (($v = (string)inp('vibe', '')) && isset(vibes()[$v])) { $w .= " AND u.vibe=? AND u.vibe_until>NOW()"; $p[] = $v; }
+    $order = "(u.boost_until > NOW()) DESC, u.last_active DESC";
+    if (inp('sort') === 'new') $order = "u.created_at DESC";
+    if (inp('sort') === 'distance' && $me['lat'] !== null) $order = "(u.lat IS NULL), POW(u.lat-" . (float)$me['lat'] . ",2)+POW((u.lng-" . (float)$me['lng'] . ")*COS(RADIANS(" . (float)$me['lat'] . ")),2) ASC";
+    $total = (int)val("SELECT COUNT(*) FROM users u WHERE $w", $p);
+    $per = 24; $page = max(1, inp_int('page', 1));
+    $list = rows("SELECT u.* FROM users u WHERE $w ORDER BY $order LIMIT $per OFFSET " . (($page - 1) * $per), $p);
+    ok(['total' => $total, 'page' => $page, 'has_more' => $page * $per < $total, 'users' => array_map(function ($u) use ($me) { return card($u, $me); }, $list)]);
+
+case 'user':
+    $me = auth_user(); $uid = inp_int('id');
+    $u = row("SELECT * FROM users WHERE id=?", [$uid]);
+    $self = $uid === (int)$me['id'];
+    if (!$u || $u['status'] !== 'active' || (!$self && blocked($me['id'], $uid))) fail('This member is no longer available.', 404);
+    if (!$self && !(premium($me) && $me['incognito'])) {
+        $prev = val("SELECT created_at FROM visits WHERE visitor_id=? AND visited_id=?", [$me['id'], $uid]);
+        q("INSERT INTO visits (visitor_id, visited_id) VALUES (?,?) ON DUPLICATE KEY UPDATE created_at=NOW()", [$me['id'], $uid]);
+        q("UPDATE users SET profile_views=profile_views+1 WHERE id=?", [$uid]);
+        if (!$prev || strtotime($prev) < time() - 86400) notify($uid, 'visit', $me['id']);
+    }
+    $c = card($u, $me);
+    $photos = [];
+    foreach (rows("SELECT filename FROM photos WHERE user_id=? AND status='approved' ORDER BY (filename=?) DESC, id ASC", [$uid, (string)$u['photo']]) as $ph) {
+        list($url, $bl) = photo_url_for($u, $me, $ph['filename']); if ($url) $photos[] = $url;
+    }
+    $myLike = $self ? null : val("SELECT type FROM likes WHERE from_id=? AND to_id=?", [$me['id'], $uid]);
+    $g = opts();
+    ok(['user' => $c + [
+        'bio' => $u['bio'], 'photos' => $photos, 'interests' => split_tags($u['interests']), 'languages' => split_tags($u['languages']),
+        'gender_label' => $g['gender'][$u['gender']] ?? '', 'looking_for_label' => $g['looking_for'][$u['looking_for']] ?? '',
+        'details' => array_values(array_filter([
+            ['icon' => 'work', 'label' => 'Work', 'value' => $u['occupation']], ['icon' => 'school', 'label' => 'Education', 'value' => $u['education']],
+            ['icon' => 'height', 'label' => 'Height', 'value' => $u['height_cm'] ? $u['height_cm'] . ' cm' : null], ['icon' => 'body', 'label' => 'Body type', 'value' => $u['body_type']],
+            ['icon' => 'ring', 'label' => 'Status', 'value' => $u['marital_status']], ['icon' => 'child', 'label' => 'Children', 'value' => $u['children']],
+            ['icon' => 'faith', 'label' => 'Religion', 'value' => $u['religion']], ['icon' => 'smoke', 'label' => 'Smoking', 'value' => $u['smoking']],
+            ['icon' => 'drink', 'label' => 'Drinking', 'value' => $u['drinking']]], function ($d) { return !empty($d['value']); })),
+        'golden_hours' => $self ? null : golden_hours($me, $u), 'kindness' => kindness($uid),
+        'liked' => $myLike && $myLike !== 'pass', 'matched' => !$self && matched($me['id'], $uid),
+        'favorite' => !$self && (bool)val("SELECT 1 FROM favorites WHERE user_id=? AND fav_id=?", [$me['id'], $uid]),
+        'can_message' => !$self && can_message($me, $uid), 'is_me' => $self,
+        'spark_answer' => val("SELECT answer FROM spark_answers WHERE user_id=? AND qdate=?", [$uid, gmdate('Y-m-d')]) ?: null,
+        'revealed' => !$u['soul_first'] || $self || revealed($me['id'], $uid),
+    ]]);
+
+/* ---- interactions ---- */
+case 'like':
+    $me = auth_user();
+    $type = in_array(inp('type'), ['like', 'pass', 'super'], true) ? inp('type') : 'like';
+    ok(do_like($me, inp_int('to'), $type));
+
+case 'fav':
+    $me = auth_user(); $id = inp_int('id');
+    if (!$id || $id === (int)$me['id']) fail('Invalid member.');
+    if (val("SELECT 1 FROM favorites WHERE user_id=? AND fav_id=?", [$me['id'], $id])) { q("DELETE FROM favorites WHERE user_id=? AND fav_id=?", [$me['id'], $id]); ok(['favorite' => false]); }
+    q("INSERT IGNORE INTO favorites (user_id, fav_id) VALUES (?,?)", [$me['id'], $id]);
+    ok(['favorite' => true]);
+
+case 'block':
+    $me = auth_user(); $id = inp_int('id');
+    if ($id && $id !== (int)$me['id']) {
+        q("INSERT IGNORE INTO blocks (blocker_id, blocked_id) VALUES (?,?)", [$me['id'], $id]);
+        q("DELETE FROM matches WHERE user1=? AND user2=?", [min($me['id'], $id), max($me['id'], $id)]);
+        q("DELETE FROM favorites WHERE (user_id=? AND fav_id=?) OR (user_id=? AND fav_id=?)", [$me['id'], $id, $id, $me['id']]);
+    }
+    ok(['message' => 'Member blocked.']);
+
+case 'unblock':
+    $me = auth_user(); q("DELETE FROM blocks WHERE blocker_id=? AND blocked_id=?", [$me['id'], inp_int('id')]); ok();
+
+case 'blocked':
+    $me = auth_user();
+    ok(['users' => array_map(function ($u) { return ['id' => (int)$u['id'], 'name' => $u['name'], 'photo' => img_url($u['photo'])]; },
+        rows("SELECT u.id, u.name, u.photo FROM blocks b JOIN users u ON u.id=b.blocked_id WHERE b.blocker_id=? ORDER BY b.id DESC", [$me['id']]))]);
+
+case 'report':
+    $me = auth_user(); $id = inp_int('id'); $reason = pick('report_reason', inp('reason'));
+    if (!$id || !$reason || $id === (int)$me['id']) fail('Please choose a reason.');
+    q("INSERT INTO reports (reporter_id, reported_id, reason, details) VALUES (?,?,?,?)", [$me['id'], $id, $reason, clean(inp('details', ''), 2000)]);
+    if (inp_bool('block')) {
+        q("INSERT IGNORE INTO blocks (blocker_id, blocked_id) VALUES (?,?)", [$me['id'], $id]);
+        q("DELETE FROM matches WHERE user1=? AND user2=?", [min($me['id'], $id), max($me['id'], $id)]);
+    }
+    ok(['message' => 'Thank you. Our safety team will review this report.']);
+
+case 'unmatch':
+    $me = auth_user(); $id = inp_int('id');
+    q("DELETE FROM matches WHERE user1=? AND user2=?", [min($me['id'], $id), max($me['id'], $id)]);
+    q("UPDATE likes SET type='pass' WHERE from_id=? AND to_id=?", [$me['id'], $id]);
+    ok();
+
+case 'matches':
+    $me = auth_user(); $id = (int)$me['id'];
+    $list = rows("SELECT u.*, m.created_at AS matched_at, (SELECT COUNT(*) FROM messages x WHERE (x.sender_id=u.id AND x.receiver_id=?) OR (x.sender_id=? AND x.receiver_id=u.id)) AS msg_count
+        FROM matches m JOIN users u ON u.id = IF(m.user1=?, m.user2, m.user1) WHERE (m.user1=? OR m.user2=?) AND u.status='active' ORDER BY m.id DESC", [$id, $id, $id, $id, $id]);
+    ok(['users' => array_map(function ($u) use ($me) { return card($u, $me) + ['matched_at' => iso($u['matched_at']), 'has_messages' => (int)$u['msg_count'] > 0]; }, $list)]);
+
+/* ---- chat ---- */
+case 'conversations':
+    $me = auth_user(); $id = (int)$me['id'];
+    $convs = rows("SELECT u.*, m.body AS last_body, m.created_at AS mtime, m.sender_id AS last_sender, m.flag AS last_flag,
+        (SELECT COUNT(*) FROM messages x WHERE x.sender_id=u.id AND x.receiver_id=? AND x.is_read=0) AS unread
+        FROM (SELECT IF(sender_id=?, receiver_id, sender_id) AS other, MAX(id) AS last_id FROM messages WHERE sender_id=? OR receiver_id=? GROUP BY other) c
+        JOIN messages m ON m.id=c.last_id JOIN users u ON u.id=c.other
+        WHERE u.status='active' AND u.id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=?) AND u.id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id=?)
+        ORDER BY m.id DESC LIMIT 200", [$id, $id, $id, $id, $id, $id]);
+    $new = rows("SELECT u.* FROM matches m JOIN users u ON u.id = IF(m.user1=?, m.user2, m.user1)
+        WHERE (m.user1=? OR m.user2=?) AND u.status='active' AND NOT EXISTS (SELECT 1 FROM messages x WHERE (x.sender_id=u.id AND x.receiver_id=?) OR (x.sender_id=? AND x.receiver_id=u.id))
+        ORDER BY m.id DESC LIMIT 30", [$id, $id, $id, $id, $id]);
+    ok(['conversations' => array_map(function ($c) use ($me) {
+        return ['user' => card($c, $me), 'last' => ['body' => $c['last_body'], 'mine' => (int)$c['last_sender'] === (int)$me['id'], 'ts' => iso($c['mtime']), 'flag' => $c['last_flag']], 'unread' => (int)$c['unread']];
+    }, $convs), 'new_matches' => array_map(function ($u) use ($me) { return card($u, $me); }, $new)]);
+
+case 'messages':
+    $me = auth_user(); $w = inp_int('with'); $after = inp_int('after');
+    $o = row("SELECT * FROM users WHERE id=? AND status='active'", [$w]);
+    if (!$o || blocked($me['id'], $w)) fail('This conversation is not available.', 404);
+    q("UPDATE messages SET is_read=1 WHERE sender_id=? AND receiver_id=? AND is_read=0", [$w, $me['id']]);
+    $ms = $after > 0
+        ? rows("SELECT * FROM messages WHERE id>? AND ((sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?)) ORDER BY id ASC LIMIT 300", [$after, $me['id'], $w, $w, $me['id']])
+        : rows("SELECT * FROM (SELECT * FROM messages WHERE (sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?) ORDER BY id DESC LIMIT 300) t ORDER BY id ASC", [$me['id'], $w, $w, $me['id']]);
+    $res = ['messages' => array_map(function ($m) use ($me) { return msg_json($m, $me['id']); }, $ms),
+        'seen' => (int)val("SELECT COALESCE(MAX(id),0) FROM messages WHERE sender_id=? AND receiver_id=? AND is_read=1", [$me['id'], $w]),
+        'status' => last_seen($o), 'online' => online($o)];
+    if ($after <= 0) $res += ['user' => card($o, $me), 'golden_hours' => golden_hours($me, $o), 'can_message' => can_message($me, $w), 'matched' => matched($me['id'], $w), 'revealed' => !$o['soul_first'] || revealed($me['id'], $w)];
+    ok($res);
+
+case 'send':
+    $me = auth_user(); $to = inp_int('to'); $body = trim((string)inp('body', ''));
+    if ($body === '') fail('Write a message first.');
+    $body = mb_substr($body, 0, 2000);
+    $t = row("SELECT * FROM users WHERE id=? AND status='active'", [$to]);
+    if (!$t || !can_message($me, $to)) fail('You can message this member once you match — or right away with Premium.', 403, ['code' => 'locked']);
+    $flag = scan_message($body);
+    if ($flag === 'blocked') fail('Keep it respectful — explicit messages are not allowed on ' . site() . '.', 422, ['code' => 'explicit']);
+    $firstUnread = !val("SELECT 1 FROM messages WHERE sender_id=? AND receiver_id=? AND is_read=0", [$me['id'], $to]);
+    q("INSERT INTO messages (sender_id, receiver_id, body, flag) VALUES (?,?,?,?)", [$me['id'], $to, $body, $flag]);
+    $m = row("SELECT * FROM messages WHERE id=?", [db()->lastInsertId()]);
+    if ($firstUnread && $t['email_notify'] && !online($t)) send_mail($t['email'], $me['name'] . ' sent you a message on ' . site(), '<p>Hi ' . htmlspecialchars($t['name']) . ',</p><p>You have a new message from <b>' . htmlspecialchars($me['name']) . '</b>. Open the app to reply.</p>');
+    ok(['message' => msg_json($m, $me['id'])]);
+
+/* ---- likes, visitors, favorites ---- */
+case 'likes':
+    $me = auth_user(); $id = (int)$me['id']; $prem = premium($me);
+    $tab = in_array(inp('tab'), ['likes', 'visitors', 'favorites', 'sent'], true) ? inp('tab') : 'likes';
+    $ex = " AND u.status='active' AND u.id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=$id) AND u.id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id=$id)";
+    if ($tab === 'likes') $list = rows("SELECT u.*, l.type AS ltype, l.note AS lnote, l.created_at AS at FROM likes l JOIN users u ON u.id=l.from_id WHERE l.to_id=? AND l.type<>'pass' AND l.from_id NOT IN (SELECT to_id FROM likes WHERE from_id=?) $ex ORDER BY l.created_at DESC LIMIT 150", [$id, $id]);
+    elseif ($tab === 'visitors') $list = rows("SELECT u.*, v.created_at AS at FROM visits v JOIN users u ON u.id=v.visitor_id WHERE v.visited_id=? $ex ORDER BY v.created_at DESC LIMIT 150", [$id]);
+    elseif ($tab === 'favorites') $list = rows("SELECT u.*, f.created_at AS at FROM favorites f JOIN users u ON u.id=f.fav_id WHERE f.user_id=? $ex ORDER BY f.id DESC LIMIT 150", [$id]);
+    else $list = rows("SELECT u.*, l.type AS ltype, l.created_at AS at FROM likes l JOIN users u ON u.id=l.to_id WHERE l.from_id=? AND l.type<>'pass' $ex ORDER BY l.created_at DESC LIMIT 150", [$id]);
+    $gated = !$prem && in_array($tab, ['likes', 'visitors'], true);
+    ok(['tab' => $tab, 'gated' => $gated, 'count' => count($list), 'users' => array_map(function ($u) use ($me, $gated) {
+        $c = $gated ? gated_card($u) : card($u, $me);
+        return $c + ['type' => $u['ltype'] ?? null, 'note' => $gated ? null : ($u['lnote'] ?? null), 'at' => iso($u['at'])];
+    }, $list)]);
+
+case 'notifications':
+    $me = auth_user(); $prem = premium($me);
+    $list = rows("SELECT n.*, u.id AS uid, u.name, u.photo, u.soul_first, u.status AS ustatus FROM notifications n LEFT JOIN users u ON u.id=n.from_id WHERE n.user_id=? ORDER BY n.id DESC LIMIT 100", [$me['id']]);
+    q("UPDATE notifications SET is_read=1 WHERE user_id=? AND is_read=0", [$me['id']]);
+    $out = [];
+    foreach ($list as $n) {
+        $hidden = !$prem && in_array($n['type'], ['like', 'superlike', 'visit'], true);
+        $who = $hidden ? 'Someone' : ($n['name'] ?: 'A member');
+        $texts = ['like' => "$who liked you", 'superlike' => "$who Super Liked you! ⭐", 'match' => "You matched with $who! Say hello 👋", 'visit' => "$who viewed your profile",
+            'spark' => "$who replied to your Spark: “" . $n['data'] . "”", 'premium' => 'Your Premium is active (' . $n['data'] . ' added). Enjoy!',
+            'payment_rejected' => 'Your payment (ref ' . $n['data'] . ') could not be confirmed.', 'verified' => 'Congratulations — your profile is now verified! ✔',
+            'verification_rejected' => 'Your verification selfie was not approved. Please try again.', 'photo_approved' => 'Your photo was approved and is now visible.',
+            'photo_rejected' => 'A photo you uploaded was removed because it broke our photo rules.', 'system' => (string)$n['data'], 'admin_payment' => "New payment from $who: " . $n['data']];
+        $out[] = ['id' => (int)$n['id'], 'type' => $n['type'], 'text' => $texts[$n['type']] ?? (string)$n['data'], 'read' => (bool)$n['is_read'], 'ts' => iso($n['created_at']),
+            'gated' => $hidden, 'user_id' => (!$hidden && $n['uid'] && $n['ustatus'] === 'active') ? (int)$n['uid'] : null,
+            'photo' => (!$hidden && $n['photo'] && !$n['soul_first']) ? img_url($n['photo']) : null, 'name' => $hidden ? null : $n['name']];
+    }
+    ok(['notifications' => $out]);
+
+/* ---- Daily Spark ---- */
+case 'spark':
+    $me = auth_user(); $id = (int)$me['id'];
+    list($d, $qn) = spark_today();
+    $mine = val("SELECT answer FROM spark_answers WHERE user_id=? AND qdate=?", [$id, $d]);
+    $base = "FROM spark_answers s JOIN users u ON u.id=s.user_id WHERE s.qdate=? AND u.dob IS NOT NULL" . excl_sql($id) . gender_sql($me) . incog_sql($id);
+    $total = (int)val("SELECT COUNT(*) $base", [$d]);
+    $answers = [];
+    if ($mine) {
+        $page = max(1, inp_int('page', 1));
+        $list = rows("SELECT u.*, s.id AS sid, s.answer, s.created_at AS sat $base ORDER BY s.id DESC LIMIT 30 OFFSET " . (($page - 1) * 30), [$d]);
+        foreach ($list as $u) $answers[] = ['id' => (int)$u['sid'], 'answer' => $u['answer'], 'ts' => iso($u['sat']), 'user' => card($u, $me),
+            'liked' => (bool)val("SELECT 1 FROM likes WHERE from_id=? AND to_id=? AND type<>'pass'", [$id, $u['id']])];
+    }
+    ok(['date' => $d, 'question' => $qn, 'my_answer' => $mine ?: null, 'total' => $total, 'answers' => $answers, 'locked' => !$mine]);
+
+case 'spark/answer':
+    $me = auth_user(); $a = clean(inp('answer', ''), 300);
+    if (mb_strlen($a) < 2) fail('Write a short answer first.');
+    if (scan_message($a) === 'blocked') fail('Keep it respectful — explicit content is not allowed.');
+    list($d,) = spark_today();
+    q("INSERT INTO spark_answers (user_id, qdate, answer) VALUES (?,?,?) ON DUPLICATE KEY UPDATE answer=VALUES(answer)", [$me['id'], $d, $a]);
+    ok(['message' => 'Your Spark is live! 24 hours to make an impression ✨']);
+
+case 'spark/react':
+    $me = auth_user();
+    $s = row("SELECT * FROM spark_answers WHERE id=?", [inp_int('answer_id')]);
+    if (!$s) fail('That Spark is no longer available.');
+    $note = clean(inp('note', ''), 200);
+    if (mb_strlen($note) < 1) fail('Write a short reply.');
+    if (scan_message($note) === 'blocked') fail('Keep it respectful — explicit content is not allowed.');
+    ok(do_like($me, (int)$s['user_id'], 'like', $note));
+
+/* ---- Safe Date ---- */
+case 'dates':
+    $me = auth_user();
+    ok(['dates' => array_map(function ($d) { return ['id' => (int)$d['id'], 'with_id' => $d['with_id'] ? (int)$d['with_id'] : null, 'with_name' => $d['with_name'], 'place' => $d['place'],
+        'starts_at' => iso($d['starts_at']), 'contact_name' => $d['contact_name'], 'contact_phone' => $d['contact_phone'], 'status' => $d['status'], 'checked_in_at' => iso($d['checked_in_at'])]; },
+        rows("SELECT * FROM safe_dates WHERE user_id=? ORDER BY starts_at DESC LIMIT 50", [$me['id']]))]);
+
+case 'dates/create':
+    $me = auth_user();
+    $place = clean(inp('place', ''), 160); $starts = (string)inp('starts_at', '');
+    $ts = strtotime($starts);
+    if (mb_strlen($place) < 2 || !$ts) fail('Add the place and time of your date.');
+    $wid = inp_int('with_id'); $wname = clean(inp('with_name', ''), 80);
+    if ($wid && ($o = row("SELECT name FROM users WHERE id=?", [$wid]))) $wname = $o['name'];
+    q("INSERT INTO safe_dates (user_id, with_id, with_name, place, starts_at, contact_name, contact_phone) VALUES (?,?,?,?,?,?,?)",
+        [$me['id'], $wid ?: null, $wname, $place, gmdate('Y-m-d H:i:s', $ts), clean(inp('contact_name', ''), 80), clean(inp('contact_phone', ''), 40)]);
+    ok(['id' => (int)db()->lastInsertId(), 'message' => 'Date plan saved.']);
+
+case 'dates/checkin':
+    $me = auth_user();
+    q("UPDATE safe_dates SET status='safe', checked_in_at=NOW() WHERE id=? AND user_id=?", [inp_int('id'), $me['id']]);
+    ok(['message' => "Glad you're safe! 💚"]);
+
+case 'dates/delete':
+    $me = auth_user(); q("DELETE FROM safe_dates WHERE id=? AND user_id=?", [inp_int('id'), $me['id']]); ok();
+
+/* ---- Premium ---- */
+case 'premium':
+    $me = auth_user();
+    ok(['premium' => premium($me), 'premium_until' => iso($me['premium_until']), 'boost_until' => iso($me['boost_until']),
+        'plans' => array_map(function ($p) { return ['id' => (int)$p['id'], 'name' => $p['name'], 'days' => (int)$p['days'], 'price' => (float)$p['price'], 'currency' => $p['currency'], 'features' => array_values(array_filter(array_map('trim', explode("\n", (string)$p['features']))))]; },
+            rows("SELECT * FROM plans WHERE active=1 ORDER BY sort, price")),
+        'methods' => array_values(array_filter(array_map('trim', explode(',', setting('payment_methods', 'Mobile Money'))))),
+        'instructions' => setting('payment_instructions'),
+        'payments' => array_map(function ($p) { return ['id' => (int)$p['id'], 'plan' => $p['plan_name'], 'amount' => (float)$p['amount'], 'currency' => $p['currency'], 'method' => $p['method'], 'reference' => $p['reference'], 'status' => $p['status'], 'ts' => iso($p['created_at'])]; },
+            rows("SELECT p.*, pl.name AS plan_name FROM payments p LEFT JOIN plans pl ON pl.id=p.plan_id WHERE p.user_id=? ORDER BY p.id DESC LIMIT 20", [$me['id']]))]);
+
+case 'premium/pay':
+    $me = auth_user();
+    $p = row("SELECT * FROM plans WHERE id=? AND active=1", [inp_int('plan_id')]);
+    $method = clean(inp('method', ''), 60); $ref = clean(inp('reference', ''), 120);
+    if (!$p || $method === '' || mb_strlen($ref) < 4) fail('Choose a plan, a payment method and enter your transaction reference.');
+    if (val("SELECT 1 FROM payments WHERE reference=? AND status<>'rejected'", [$ref])) fail('This transaction reference was already submitted.');
+    q("INSERT INTO payments (user_id, plan_id, amount, currency, method, reference) VALUES (?,?,?,?,?,?)", [$me['id'], $p['id'], $p['price'], $p['currency'], $method, $ref]);
+    foreach (rows("SELECT id FROM users WHERE role='admin'") as $ad) notify($ad['id'], 'admin_payment', $me['id'], $p['name'] . ' — ' . $p['currency'] . ' ' . $p['price']);
+    ok(['message' => 'Payment submitted! Premium will be activated as soon as it is confirmed.']);
+
+case 'boost':
+    $me = auth_user();
+    if (!premium($me)) fail('Boost is a Premium feature.', 402, ['code' => 'premium']);
+    if ($me['boost_until'] && strtotime($me['boost_until']) > time() - 86400 + 1800) fail('You can boost once every 24 hours.');
+    q("UPDATE users SET boost_until=DATE_ADD(NOW(), INTERVAL 30 MINUTE) WHERE id=?", [$me['id']]);
+    ok(['message' => 'Boost activated! You are shown first for 30 minutes ⚡', 'user' => me_json(row("SELECT * FROM users WHERE id=?", [$me['id']]))]);
+
+default:
+    fail('Unknown endpoint.', 404);
+}

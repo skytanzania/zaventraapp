@@ -1,0 +1,122 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../core/api.dart';
+import '../core/app_state.dart';
+import '../core/models.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart';
+import 'edit_profile_screen.dart';
+import 'premium_screen.dart';
+import 'profile_screen.dart';
+
+class NotificationsScreen extends StatefulWidget {
+  const NotificationsScreen({super.key});
+  @override
+  State<NotificationsScreen> createState() => _NotificationsScreenState();
+}
+
+class _NotificationsScreenState extends State<NotificationsScreen> {
+  List<Map<String, dynamic>>? _list;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await Api.get('notifications');
+      if (!mounted) return;
+      setState(() => _list = asMapList(r['notifications']));
+      context.read<AppState>().clearNotificationBadge();
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
+  }
+
+  IconData _icon(String t) {
+    switch (t) {
+      case 'like':
+        return Icons.favorite_rounded;
+      case 'superlike':
+        return Icons.star_rounded;
+      case 'match':
+        return Icons.favorite_rounded;
+      case 'visit':
+        return Icons.visibility_rounded;
+      case 'spark':
+        return Icons.bolt_rounded;
+      case 'premium':
+        return Icons.workspace_premium_rounded;
+      case 'verified':
+        return Icons.verified_rounded;
+      case 'photo_approved':
+        return Icons.check_circle_rounded;
+      case 'photo_rejected':
+        return Icons.shield_rounded;
+      default:
+        return Icons.notifications_rounded;
+    }
+  }
+
+  void _tap(Map<String, dynamic> n) {
+    final t = asStr(n['type']) ?? '';
+    final uid = asInt(n['user_id']);
+    if (asBool(n['gated'])) {
+      push(context, const PremiumScreen());
+    } else if (uid != null) {
+      push(context, ProfileScreen(userId: uid));
+    } else if (t.startsWith('photo') || t == 'verification_rejected') {
+      push(context, const EditProfileScreen());
+    } else if (t == 'premium' || t == 'payment_rejected') {
+      push(context, const PremiumScreen());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = _list;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Notifications')),
+      body: _error != null
+          ? ErrorRetry(message: _error!, onRetry: () {
+              setState(() => _error = null);
+              _load();
+            })
+          : l == null
+              ? const Loading()
+              : l.isEmpty
+                  ? const EmptyState(icon: Icons.notifications_none_rounded, title: "You're all caught up", text: 'Likes, matches and visitors will show up here.')
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      child: ListView.separated(
+                        itemCount: l.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1, color: ZColors.line),
+                        itemBuilder: (_, i) {
+                          final n = l[i];
+                          final type = asStr(n['type']) ?? '';
+                          final gated = asBool(n['gated']);
+                          final photo = asStr(n['photo']);
+                          return ListTile(
+                            tileColor: asBool(n['read']) ? null : const Color(0xFFFDF3F8),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+                            leading: photo != null && !gated
+                                ? ZAvatar(url: photo, name: asStr(n['name']), seed: asInt(n['user_id']) ?? 0, size: 50)
+                                : CircleAvatar(
+                                    radius: 25,
+                                    backgroundColor: ZColors.soft,
+                                    child: Icon(gated ? Icons.lock_rounded : _icon(type), color: ZColors.brand),
+                                  ),
+                            title: Text(asStr(n['text']) ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5)),
+                            subtitle: Text(timeAgo(n['ts']), style: const TextStyle(color: ZColors.muted, fontSize: 12)),
+                            onTap: () => _tap(n),
+                          );
+                        },
+                      ),
+                    ),
+    );
+  }
+}
