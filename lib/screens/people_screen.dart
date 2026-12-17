@@ -197,15 +197,15 @@ class _PeopleScreenState extends State<PeopleScreen> {
     final applied = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => SafeArea(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(22, 22, 22, 14),
+            padding: EdgeInsets.fromLTRB(22, 22, 22, 14),
             child: SingleChildScrollView(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                 Row(children: [
-                  const Expanded(child: Text('Filters', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800))),
+                  Expanded(child: Text('Filters', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800))),
                   TextButton(
                     onPressed: () => set(() {
                       gender = 'everyone';
@@ -213,40 +213,40 @@ class _PeopleScreenState extends State<PeopleScreen> {
                       ages = const RangeValues(18, 99);
                       radius = 100;
                     }),
-                    child: const Text('Reset'),
+                    child: Text('Reset'),
                   ),
                 ]),
-                const SizedBox(height: 12),
-                const Text('Show me', style: TextStyle(fontWeight: FontWeight.w700, color: ZColors.muted)),
-                const SizedBox(height: 8),
+                SizedBox(height: 12),
+                Text('Show me', style: TextStyle(fontWeight: FontWeight.w700, color: ZColors.muted)),
+                SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
                   children: s.assocOption('looking_for').entries.map((e) => ChoiceChip(label: Text(e.value), selected: gender == e.key, onSelected: (_) => set(() => gender = e.key))).toList(),
                 ),
-                const SizedBox(height: 18),
-                Text('Age ${ages.start.round()} – ${ages.end.round()}', style: const TextStyle(fontWeight: FontWeight.w700, color: ZColors.muted)),
+                SizedBox(height: 18),
+                Text('Age ${ages.start.round()} – ${ages.end.round()}', style: TextStyle(fontWeight: FontWeight.w700, color: ZColors.muted)),
                 RangeSlider(values: ages, min: 18, max: 99, divisions: 81, onChanged: (v) => set(() => ages = v)),
-                const SizedBox(height: 6),
-                const Text('Country', style: TextStyle(fontWeight: FontWeight.w700, color: ZColors.muted)),
-                const SizedBox(height: 6),
+                SizedBox(height: 6),
+                Text('Country', style: TextStyle(fontWeight: FontWeight.w700, color: ZColors.muted)),
+                SizedBox(height: 6),
                 Material(
                   color: ZColors.bg,
                   borderRadius: BorderRadius.circular(14),
                   child: ListTile(
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    leading: const Icon(Icons.public_rounded),
-                    title: Text(country ?? 'Anywhere in the world', style: const TextStyle(fontWeight: FontWeight.w600)),
-                    trailing: const Icon(Icons.chevron_right_rounded),
+                    leading: Icon(Icons.public_rounded),
+                    title: Text(country ?? 'Anywhere in the world', style: TextStyle(fontWeight: FontWeight.w600)),
+                    trailing: Icon(Icons.chevron_right_rounded),
                     onTap: () async {
                       final c = await pickFromList(ctx, 'Country', s.countries, current: country, clearLabel: 'Anywhere in the world');
                       if (c != null) set(() => country = c.isEmpty ? null : c);
                     },
                   ),
                 ),
-                const SizedBox(height: 16),
-                Text('Nearby distance: up to ${radius.round()} km', style: const TextStyle(fontWeight: FontWeight.w700, color: ZColors.muted)),
+                SizedBox(height: 16),
+                Text('Nearby distance: up to ${radius.round()} km', style: TextStyle(fontWeight: FontWeight.w700, color: ZColors.muted)),
                 Slider(value: radius, min: 5, max: 1000, divisions: 199, label: '${radius.round()} km', onChanged: (v) => set(() => radius = v)),
-                const SizedBox(height: 10),
+                SizedBox(height: 10),
                 GradientButton(label: 'Show people', onPressed: () => Navigator.pop(ctx, true)),
               ]),
             ),
@@ -299,7 +299,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
           onRefresh: () => _load(),
           child: CustomScrollView(
             controller: _scroll,
-            physics: const AlwaysScrollableScrollPhysics(),
+            physics: AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverToBoxAdapter(child: _header()),
               SliverPersistentHeader(pinned: true, delegate: _TabsHeader(child: _tabBar())),
@@ -317,10 +317,10 @@ class _PeopleScreenState extends State<PeopleScreen> {
     final sexLabel = _gender == null ? 'Everyone' : (s.assocOption('looking_for')[_gender] ?? 'Everyone');
     final ageCustom = _ages.start != 18 || _ages.end != 99;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 12, 10, 2),
+      padding: EdgeInsets.fromLTRB(18, 12, 10, 2),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Expanded(
+          Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('People', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -.6)),
               SizedBox(height: 2),
@@ -329,13 +329,13 @@ class _PeopleScreenState extends State<PeopleScreen> {
           ),
           IconButton(
             tooltip: 'All filters',
-            icon: Badge(isLabelVisible: _activeFilters > 0, label: Text('$_activeFilters'), child: const Icon(Icons.tune_rounded, size: 27)),
+            icon: Badge(isLabelVisible: _activeFilters > 0, label: Text('$_activeFilters'), child: Icon(Icons.tune_rounded, size: 27)),
             onPressed: _filters,
           ),
         ]),
-        const SizedBox(height: 10),
+        SizedBox(height: 10),
         Padding(
-          padding: const EdgeInsets.only(right: 8),
+          padding: EdgeInsets.only(right: 8),
           child: TextField(
             controller: _q,
             textInputAction: TextInputAction.search,
@@ -346,24 +346,24 @@ class _PeopleScreenState extends State<PeopleScreen> {
             },
             decoration: InputDecoration(
               hintText: 'Search name, country, city, interest…',
-              prefixIcon: const Icon(Icons.search_rounded),
+              prefixIcon: Icon(Icons.search_rounded),
               suffixIcon: _q.text.isEmpty
                   ? null
                   : IconButton(
-                      icon: const Icon(Icons.close_rounded),
+                      icon: Icon(Icons.close_rounded),
                       onPressed: () {
                         _q.clear();
                         setState(() {});
                         _load();
                       },
                     ),
-              contentPadding: const EdgeInsets.symmetric(vertical: 12),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: const BorderSide(color: ZColors.line)),
-              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: const BorderSide(color: ZColors.line)),
+              contentPadding: EdgeInsets.symmetric(vertical: 12),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: BorderSide(color: ZColors.line)),
+              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: BorderSide(color: ZColors.line)),
             ),
           ),
         ),
-        const SizedBox(height: 10),
+        SizedBox(height: 10),
         SizedBox(
           height: 40,
           child: ListView(scrollDirection: Axis.horizontal, children: [
@@ -372,8 +372,8 @@ class _PeopleScreenState extends State<PeopleScreen> {
             _quick(Icons.public_rounded, _country == null ? 'Country: All' : '${flagFor(_country!)} $_country', _country != null, _pickCountry),
             if (_activeFilters > 0 || _q.text.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: TextButton.icon(onPressed: _clearAll, icon: const Icon(Icons.restart_alt_rounded, size: 18), label: const Text('Show everyone')),
+                padding: EdgeInsets.only(right: 8),
+                child: TextButton.icon(onPressed: _clearAll, icon: Icon(Icons.restart_alt_rounded, size: 18), label: Text('Show everyone')),
               ),
           ]),
         ),
@@ -383,20 +383,20 @@ class _PeopleScreenState extends State<PeopleScreen> {
 
   Widget _quick(IconData icon, String label, bool active, VoidCallback onTap) {
     return Padding(
-      padding: const EdgeInsets.only(right: 8),
+      padding: EdgeInsets.only(right: 8),
       child: Material(
-        color: active ? ZColors.soft : Colors.white,
+        color: active ? ZColors.soft : ZColors.card,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30), side: BorderSide(color: active ? ZColors.brand : ZColors.line)),
         child: InkWell(
           borderRadius: BorderRadius.circular(30),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: EdgeInsets.symmetric(horizontal: 12),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(icon, size: 17, color: active ? ZColors.brand : ZColors.muted),
-              const SizedBox(width: 6),
+              SizedBox(width: 6),
               Text(label, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: active ? ZColors.brand : ZColors.ink)),
-              const SizedBox(width: 2),
+              SizedBox(width: 2),
               Icon(Icons.expand_more_rounded, size: 18, color: active ? ZColors.brand : ZColors.muted),
             ]),
           ),
@@ -409,16 +409,16 @@ class _PeopleScreenState extends State<PeopleScreen> {
     final opts = context.read<AppState>().assocOption('looking_for');
     final v = await showModalBottomSheet<String>(
       context: context,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (ctx) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Padding(padding: EdgeInsets.fromLTRB(20, 20, 20, 8), child: Text('Show me', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800))),
+          Padding(padding: EdgeInsets.fromLTRB(20, 20, 20, 8), child: Text('Show me', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800))),
           ...opts.entries.map((e) => ListTile(
-                title: Text(e.value, style: const TextStyle(fontWeight: FontWeight.w600)),
-                trailing: _gend == e.key ? const Icon(Icons.check_circle_rounded, color: ZColors.brand) : null,
+                title: Text(e.value, style: TextStyle(fontWeight: FontWeight.w600)),
+                trailing: _gend == e.key ? Icon(Icons.check_circle_rounded, color: ZColors.brand) : null,
                 onTap: () => Navigator.pop(ctx, e.key),
               )),
-          const SizedBox(height: 8),
+          SizedBox(height: 8),
         ]),
       ),
     );
@@ -431,20 +431,20 @@ class _PeopleScreenState extends State<PeopleScreen> {
     var ages = _ages;
     final ok = await showModalBottomSheet<bool>(
       context: context,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => SafeArea(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(22, 22, 22, 14),
+            padding: EdgeInsets.fromLTRB(22, 22, 22, 14),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Age ${ages.start.round()} – ${ages.end.round()}', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 8),
+              Text('Age ${ages.start.round()} – ${ages.end.round()}', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+              SizedBox(height: 8),
               RangeSlider(values: ages, min: 18, max: 99, divisions: 81, labels: RangeLabels('${ages.start.round()}', '${ages.end.round()}'), onChanged: (v) => set(() => ages = v)),
-              const SizedBox(height: 8),
+              SizedBox(height: 8),
               Row(children: [
-                Expanded(child: OutlinedButton(onPressed: () => set(() => ages = const RangeValues(18, 99)), child: const Text('Any age'))),
-                const SizedBox(width: 10),
-                Expanded(child: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Apply'))),
+                Expanded(child: OutlinedButton(onPressed: () => set(() => ages = const RangeValues(18, 99)), child: Text('Any age'))),
+                SizedBox(width: 10),
+                Expanded(child: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text('Apply'))),
               ]),
             ]),
           ),
@@ -487,10 +487,10 @@ class _PeopleScreenState extends State<PeopleScreen> {
       height: 54,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+        padding: EdgeInsets.fromLTRB(14, 8, 14, 8),
         children: _tabs.entries
             .map((e) => Padding(
-                  padding: const EdgeInsets.only(right: 8),
+                  padding: EdgeInsets.only(right: 8),
                   child: ChoiceChip(
                     label: Text(e.value),
                     selected: _tab == e.key,
@@ -505,27 +505,27 @@ class _PeopleScreenState extends State<PeopleScreen> {
 
   Widget _locationBanner() {
     return Container(
-      margin: const EdgeInsets.fromLTRB(14, 4, 14, 6),
-      padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: ZColors.line)),
+      margin: EdgeInsets.fromLTRB(14, 4, 14, 6),
+      padding: EdgeInsets.fromLTRB(14, 12, 10, 12),
+      decoration: BoxDecoration(color: ZColors.card, borderRadius: BorderRadius.circular(16), border: Border.all(color: ZColors.line)),
       child: Row(children: [
         Container(
           width: 40,
           height: 40,
           decoration: BoxDecoration(color: ZColors.soft, borderRadius: BorderRadius.circular(12)),
-          child: const Icon(Icons.near_me_rounded, color: ZColors.brand),
+          child: Icon(Icons.near_me_rounded, color: ZColors.brand),
         ),
-        const SizedBox(width: 12),
-        const Expanded(
+        SizedBox(width: 12),
+        Expanded(
           child: Text('Turn on location to see how far away people are and who is near you.', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, height: 1.3)),
         ),
-        TextButton(onPressed: _enableLocation, child: const Text('Turn on')),
+        TextButton(onPressed: _enableLocation, child: Text('Turn on')),
       ]),
     );
   }
 
   List<Widget> _content(AppState s) {
-    if (_loading && _list.isEmpty) return const [SliverSkeletonGrid()];
+    if (_loading && _list.isEmpty) return [SliverSkeletonGrid()];
     if (_tab == 'nearby' && !_hasLocation) {
       return [
         SliverFillRemaining(
@@ -534,7 +534,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
             icon: Icons.near_me_rounded,
             title: 'See who is near you',
             text: 'Turn on location to find members close to you, sorted by distance.',
-            action: FilledButton.icon(onPressed: _enableLocation, icon: const Icon(Icons.my_location_rounded), label: const Text('Turn on location')),
+            action: FilledButton.icon(onPressed: _enableLocation, icon: Icon(Icons.my_location_rounded), label: Text('Turn on location')),
           ),
         ),
       ];
@@ -554,7 +554,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
                 : _tab == 'nearby'
                     ? 'No members within ${_radius.round()} km. Try a bigger distance in Filters.'
                     : 'Try fewer filters, another country or a wider age range.',
-            action: OutlinedButton(onPressed: _filters, child: const Text('Change filters')),
+            action: OutlinedButton(onPressed: _filters, child: Text('Change filters')),
           ),
         ),
       ];
@@ -562,17 +562,17 @@ class _PeopleScreenState extends State<PeopleScreen> {
     return [
       SliverToBoxAdapter(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 2, 18, 4),
+          padding: EdgeInsets.fromLTRB(18, 2, 18, 4),
           child: Text(
             _tab == 'foryou' ? 'Best matches for you first · $_total members' : '$_total member${_total == 1 ? '' : 's'}',
-            style: const TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600, fontSize: 13),
+            style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600, fontSize: 13),
           ),
         ),
       ),
       SliverPadding(
-        padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+        padding: EdgeInsets.fromLTRB(14, 6, 14, 10),
         sliver: SliverGrid(
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 12, crossAxisSpacing: 12, childAspectRatio: .62),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 12, crossAxisSpacing: 12, childAspectRatio: .62),
           delegate: SliverChildBuilderDelegate(
             (_, i) {
               final m = _list[i];
@@ -593,14 +593,14 @@ class _PeopleScreenState extends State<PeopleScreen> {
           ),
         ),
       ),
-      if (_hasMore) const SliverSkeletonGrid(count: 4),
+      if (_hasMore) SliverSkeletonGrid(count: 4),
       SliverToBoxAdapter(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(0, 6, 0, 30),
+          padding: EdgeInsets.fromLTRB(0, 6, 0, 30),
           child: Center(
             child: !_hasMore
-                ? const Text('You’ve seen everyone here ✨', style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600))
-                : const SizedBox(height: 10),
+                ? Text('You’ve seen everyone here ✨', style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600))
+                : SizedBox(height: 10),
           ),
         ),
       ),

@@ -88,10 +88,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
       context: context,
       builder: (c) => AlertDialog(
         title: Text('Block $name?'),
-        content: const Text('They will not be able to see your profile or message you. You can unblock them in Settings.'),
+        content: Text('They will not be able to see your profile or message you. You can unblock them in Settings.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Block')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text('Block')),
         ],
       ),
     );
@@ -127,7 +127,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (u == null) {
       return Scaffold(
         appBar: AppBar(title: Text(widget.preview?.name ?? '')),
-        body: const Loading(),
+        body: Loading(),
       );
     }
     final m = Member(u);
@@ -147,17 +147,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
           backgroundColor: ZColors.bg,
           foregroundColor: Colors.white,
           leading: Padding(
-            padding: const EdgeInsets.all(6),
-            child: CircleAvatar(backgroundColor: Colors.black38, child: IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: () => Navigator.pop(context))),
+            padding: EdgeInsets.all(6),
+            child: CircleAvatar(backgroundColor: Colors.black38, child: IconButton(icon: Icon(Icons.arrow_back, color: Colors.white), onPressed: () => Navigator.pop(context))),
           ),
           actions: [
             if (!isMe)
               Padding(
-                padding: const EdgeInsets.only(right: 6),
+                padding: EdgeInsets.only(right: 6),
                 child: CircleAvatar(
                   backgroundColor: Colors.black38,
                   child: PopupMenuButton<String>(
-                    icon: const Icon(Icons.more_vert, color: Colors.white),
+                    icon: Icon(Icons.more_vert, color: Colors.white),
                     onSelected: (v) {
                       if (!requireAuth(context)) return;
                       if (v == 'report') showReportSheet(context, widget.userId, m.name);
@@ -166,10 +166,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       if (v == 'date') push(context, SafeDateFormScreen(withMember: m));
                     },
                     itemBuilder: (_) => [
-                      const PopupMenuItem(value: 'date', child: Text('Plan a Safe Date')),
-                      if (asBool(u['matched'])) const PopupMenuItem(value: 'unmatch', child: Text('Unmatch')),
-                      const PopupMenuItem(value: 'report', child: Text('Report')),
-                      const PopupMenuItem(value: 'block', child: Text('Block')),
+                      PopupMenuItem(value: 'date', child: Text('Plan a Safe Date')),
+                      if (asBool(u['matched'])) PopupMenuItem(value: 'unmatch', child: Text('Unmatch')),
+                      PopupMenuItem(value: 'report', child: Text('Report')),
+                      PopupMenuItem(value: 'block', child: Text('Block')),
                     ],
                   ),
                 ),
@@ -196,7 +196,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       (i) => Expanded(
                         child: Container(
                           height: 4,
-                          margin: const EdgeInsets.symmetric(horizontal: 2),
+                          margin: EdgeInsets.symmetric(horizontal: 2),
                           decoration: BoxDecoration(color: i == _photo ? Colors.white : Colors.white38, borderRadius: BorderRadius.circular(4)),
                         ),
                       ),
@@ -217,74 +217,74 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 18, 18, 120),
+            padding: EdgeInsets.fromLTRB(18, 18, 18, 120),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
-                Flexible(child: Text(m.nameAge, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -.5))),
-                if (m.verified) const Padding(padding: EdgeInsets.only(left: 6), child: Icon(Icons.verified, color: ZColors.blue, size: 24)),
-                if (m.premium) const Padding(padding: EdgeInsets.only(left: 8), child: PremiumBadge()),
+                Flexible(child: Text(m.nameAge, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -.5))),
+                if (m.verified) Padding(padding: EdgeInsets.only(left: 6), child: Icon(Icons.verified, color: ZColors.blue, size: 24)),
+                if (m.premium) Padding(padding: EdgeInsets.only(left: 8), child: PremiumBadge()),
               ]),
-              const SizedBox(height: 4),
+              SizedBox(height: 4),
               Row(children: [
-                Text(m.flag, style: const TextStyle(fontSize: 18)),
-                const SizedBox(width: 6),
+                Text(m.flag, style: TextStyle(fontSize: 18)),
+                SizedBox(width: 6),
                 Flexible(
                   child: Text(m.place.isEmpty ? 'Somewhere on Earth' : m.place,
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: ZColors.ink, fontWeight: FontWeight.w600, fontSize: 15)),
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: ZColors.ink, fontWeight: FontWeight.w600, fontSize: 15)),
                 ),
               ]),
-              const SizedBox(height: 6),
+              SizedBox(height: 6),
               Wrap(spacing: 14, runSpacing: 4, children: [
                 if (m.distanceText != null)
                   Row(mainAxisSize: MainAxisSize.min, children: [
-                    const Icon(Icons.near_me_rounded, size: 15, color: ZColors.muted),
-                    const SizedBox(width: 4),
-                    Text('${m.distanceText} away', style: const TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600)),
+                    Icon(Icons.near_me_rounded, size: 15, color: ZColors.muted),
+                    SizedBox(width: 4),
+                    Text('${m.distanceText} away', style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600)),
                   ]),
                 if ((m.lastSeen ?? '').isNotEmpty)
                   Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(Icons.circle, size: 9, color: m.online ? ZColors.ok : const Color(0xFFB8BCC8)),
-                    const SizedBox(width: 5),
+                    Icon(Icons.circle, size: 9, color: m.online ? ZColors.ok : Color(0xFFB8BCC8)),
+                    SizedBox(width: 5),
                     Text(m.lastSeen!, style: TextStyle(color: m.online ? ZColors.ok : ZColors.muted, fontWeight: FontWeight.w600)),
                   ]),
               ]),
-              const SizedBox(height: 12),
+              SizedBox(height: 12),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 if (m.score != null && !isMe) Pill('✨ ${m.score}% match', color: Colors.white, bg: ZColors.brand),
-                if (asBool(kind['badge'])) const Pill('💚 Kind Replier', color: Color(0xFF166534), bg: Color(0xFFE7F8EE)),
+                if (asBool(kind['badge'])) Pill('💚 Kind Replier', color: ZColors.greenText, bg: ZColors.tint(Color(0xFFE7F8EE))),
                 if (asInt(kind['reply_rate']) != null) Pill('Replies to ${asInt(kind['reply_rate'])}% of first messages', icon: Icons.reply_rounded),
-                if (m.vibeLabel != null) Pill(m.vibeLabel!, bg: const Color(0xFFFFF3DC), color: const Color(0xFF92400E)),
+                if (m.vibeLabel != null) Pill(m.vibeLabel!, bg: ZColors.tint(Color(0xFFFFF3DC)), color: ZColors.amberText),
                 if (m.goal != null) Pill('💞 ${m.goal}'),
               ]),
               if (m.headline != null) ...[
-                const SizedBox(height: 16),
-                Text('“${m.headline}”', style: const TextStyle(fontSize: 17, fontStyle: FontStyle.italic, color: Color(0xFF4B4263))),
+                SizedBox(height: 16),
+                Text('“${m.headline}”', style: TextStyle(fontSize: 17, fontStyle: FontStyle.italic, color: Color(0xFF4B4263))),
               ],
-              const SizedBox(height: 18),
+              SizedBox(height: 18),
               if (!isMe) _dnaCard(m, myDna),
               if (gh != null) _goldenCard(gh, m.name),
               if (asStr(u['spark_answer']) != null)
                 ZCard(
                   gradient: zGradient,
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    const Text("TODAY'S SPARK ✨", style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w800, fontSize: 12, letterSpacing: 1)),
-                    const SizedBox(height: 6),
-                    Text(asStr(u['spark_answer'])!, style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)),
+                    Text("TODAY'S SPARK ✨", style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w800, fontSize: 12, letterSpacing: 1)),
+                    SizedBox(height: 6),
+                    Text(asStr(u['spark_answer'])!, style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)),
                   ]),
                 ),
               if (asStr(u['bio']) != null)
                 ZCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   SectionTitle(isMe ? 'About me' : 'About ${m.name}', icon: Icons.person_outline),
-                  Text(asStr(u['bio'])!, style: const TextStyle(fontSize: 15, height: 1.5, color: Color(0xFF3A3150))),
+                  Text(asStr(u['bio'])!, style: TextStyle(fontSize: 15, height: 1.5, color: Color(0xFF3A3150))),
                 ])),
               if (m.interests.isNotEmpty)
                 ZCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const SectionTitle('Interests', icon: Icons.interests_outlined),
+                  SectionTitle('Interests', icon: Icons.interests_outlined),
                   Wrap(spacing: 8, runSpacing: 8, children: m.interests.map((t) => Pill(t)).toList()),
                 ])),
               if (details.isNotEmpty || asStrList(u['languages']).isNotEmpty)
                 ZCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const SectionTitle('Details', icon: Icons.list_alt_rounded),
+                  SectionTitle('Details', icon: Icons.list_alt_rounded),
                   if (asStr(u['gender_label']) != null) _detail(Icons.wc_rounded, 'Gender', asStr(u['gender_label'])!),
                   if (asStr(u['looking_for_label']) != null) _detail(Icons.favorite_border, 'Interested in', asStr(u['looking_for_label'])!),
                   ...details.map((d) => _detail(_icon(asStr(d['icon']) ?? ''), asStr(d['label']) ?? '', asStr(d['value']) ?? '')),
@@ -302,69 +302,69 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final match = m.match;
     if (match == null) {
       return ZCard(
-        onTap: () => push(context, const DnaScreen()).then((_) => _load()),
+        onTap: () => push(context, DnaScreen()).then((_) => _load()),
         child: Row(children: [
-          const Text('🧬', style: TextStyle(fontSize: 30)),
-          const SizedBox(width: 12),
+          Text('🧬', style: TextStyle(fontSize: 30)),
+          SizedBox(width: 12),
           Expanded(
             child: Text(
               myDna == null || !myDna.contains(RegExp('[1-4]')) ? 'Take the 1-minute Values DNA quiz to see how much you share with ${m.name}.' : '${m.name} hasn’t taken the Values DNA quiz yet.',
-              style: const TextStyle(fontWeight: FontWeight.w600),
+              style: TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
-          const Icon(Icons.chevron_right),
+          Icon(Icons.chevron_right),
         ]),
       );
     }
     return ZCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Text('🧬', style: TextStyle(fontSize: 26)),
-          const SizedBox(width: 10),
-          const Expanded(child: Text('Values DNA match', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
-          Text('$match%', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: ZColors.brand)),
+          Text('🧬', style: TextStyle(fontSize: 26)),
+          SizedBox(width: 10),
+          Expanded(child: Text('Values DNA match', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+          Text('$match%', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: ZColors.brand)),
         ]),
-        const SizedBox(height: 10),
+        SizedBox(height: 10),
         ClipRRect(
           borderRadius: BorderRadius.circular(10),
           child: LinearProgressIndicator(value: match / 100, minHeight: 10, backgroundColor: ZColors.line, color: ZColors.brand),
         ),
-        const SizedBox(height: 8),
+        SizedBox(height: 8),
         Text(match >= 80 ? 'You see life in a very similar way.' : match >= 60 ? 'Plenty in common — and enough to talk about.' : 'Opposites attract? Worth a conversation.',
-            style: const TextStyle(color: ZColors.muted)),
+            style: TextStyle(color: ZColors.muted)),
       ]),
     );
   }
 
   Widget _goldenCard(GoldenHours gh, String name) {
     return ZCard(
-      color: const Color(0xFFFFF8EB),
+      color: ZColors.tint(Color(0xFFFFF8EB)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const SectionTitle('Golden Hours', icon: Icons.wb_sunny_rounded),
-        Text("It's ${gh.theirTime} for $name now · ${gh.diffText}", style: const TextStyle(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 6),
+        SectionTitle('Golden Hours', icon: Icons.wb_sunny_rounded),
+        Text("It's ${gh.theirTime} for $name now · ${gh.diffText}", style: TextStyle(fontWeight: FontWeight.w700)),
+        SizedBox(height: 6),
         Text(
           gh.hours > 0 ? 'You are both usually awake ${gh.hours.toStringAsFixed(gh.hours % 1 == 0 ? 0 : 1)} h a day: ${gh.rangesText} (your time). Best time to chat!' : 'Your waking hours barely overlap — leave a message and they’ll see it in the morning.',
-          style: const TextStyle(color: Color(0xFF92400E), height: 1.4),
+          style: TextStyle(color: ZColors.amberText, height: 1.4),
         ),
       ]),
     );
   }
 
   Widget _detail(IconData icon, String label, String value) => Padding(
-        padding: const EdgeInsets.only(bottom: 12),
+        padding: EdgeInsets.only(bottom: 12),
         child: Row(children: [
           Container(
             width: 40,
             height: 40,
-            decoration: BoxDecoration(color: const Color(0xFFF6EFFC), borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(color: ZColors.tint(Color(0xFFF6EFFC)), borderRadius: BorderRadius.circular(12)),
             child: Icon(icon, color: ZColors.violet, size: 20),
           ),
-          const SizedBox(width: 12),
+          SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(label, style: const TextStyle(color: ZColors.muted, fontSize: 12, fontWeight: FontWeight.w600)),
-              Text(value, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+              Text(label, style: TextStyle(color: ZColors.muted, fontSize: 12, fontWeight: FontWeight.w600)),
+              Text(value, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
             ]),
           ),
         ]),
@@ -410,17 +410,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final fav = asBool(u['favorite']);
     return Container(
       padding: EdgeInsets.fromLTRB(16, 12, 16, 12 + MediaQuery.of(context).padding.bottom),
-      decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: ZColors.line))),
+      decoration: BoxDecoration(color: ZColors.card, border: Border(top: BorderSide(color: ZColors.line))),
       child: Row(children: [
         IconButton.outlined(onPressed: _fav, icon: Icon(fav ? Icons.bookmark : Icons.bookmark_border, color: fav ? ZColors.brand : ZColors.ink)),
-        const SizedBox(width: 8),
+        SizedBox(width: 8),
         if (!liked && !matched) ...[
-          IconButton.outlined(onPressed: _acting ? null : () => _like('pass'), icon: const Icon(Icons.close_rounded, color: ZColors.red)),
-          const SizedBox(width: 8),
-          IconButton.outlined(onPressed: _acting ? null : () => _like('super'), icon: const Icon(Icons.star_rounded, color: ZColors.blue)),
-          const SizedBox(width: 8),
-          IconButton.outlined(onPressed: () => _message(u, m), icon: const Icon(Icons.chat_bubble_rounded, color: ZColors.violet)),
-          const SizedBox(width: 8),
+          IconButton.outlined(onPressed: _acting ? null : () => _like('pass'), icon: Icon(Icons.close_rounded, color: ZColors.red)),
+          SizedBox(width: 8),
+          IconButton.outlined(onPressed: _acting ? null : () => _like('super'), icon: Icon(Icons.star_rounded, color: ZColors.blue)),
+          SizedBox(width: 8),
+          IconButton.outlined(onPressed: () => _message(u, m), icon: Icon(Icons.chat_bubble_rounded, color: ZColors.violet)),
+          SizedBox(width: 8),
           Expanded(child: GradientButton(label: 'Like', icon: Icons.favorite_rounded, height: 48, loading: _acting, onPressed: () => _like('like'))),
         ] else
           Expanded(
@@ -444,17 +444,17 @@ Future<void> showReportSheet(BuildContext context, int userId, String name) {
   return showModalBottomSheet(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.white,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+    backgroundColor: ZColors.card,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => Padding(
         padding: EdgeInsets.fromLTRB(20, 20, 20, 16 + MediaQuery.of(ctx).viewInsets.bottom),
         child: SingleChildScrollView(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            Text('Report $name', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
-            const SizedBox(height: 4),
-            Text('Reports are confidential. $name won’t know it was you.', style: const TextStyle(color: ZColors.muted)),
-            const SizedBox(height: 10),
+            Text('Report $name', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+            SizedBox(height: 4),
+            Text('Reports are confidential. $name won’t know it was you.', style: TextStyle(color: ZColors.muted)),
+            SizedBox(height: 10),
             ...reasons.map((r) => RadioListTile<String>(
                   value: r,
                   groupValue: reason,
@@ -463,9 +463,9 @@ Future<void> showReportSheet(BuildContext context, int userId, String name) {
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                 )),
-            TextField(controller: details, maxLines: 3, decoration: const InputDecoration(hintText: 'What happened? (optional)')),
-            CheckboxListTile(value: block, onChanged: (v) => set(() => block = v ?? true), title: const Text('Also block this member'), contentPadding: EdgeInsets.zero),
-            const SizedBox(height: 8),
+            TextField(controller: details, maxLines: 3, decoration: InputDecoration(hintText: 'What happened? (optional)')),
+            CheckboxListTile(value: block, onChanged: (v) => set(() => block = v ?? true), title: Text('Also block this member'), contentPadding: EdgeInsets.zero),
+            SizedBox(height: 8),
             GradientButton(
               label: 'Send report',
               icon: Icons.flag_rounded,

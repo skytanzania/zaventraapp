@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api.dart';
 import '../core/app_state.dart';
+import '../core/push.dart';
 import '../core/config.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
@@ -54,15 +56,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Change password'),
+        title: Text('Change password'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: cur, obscureText: true, decoration: const InputDecoration(labelText: 'Current password')),
-          const SizedBox(height: 12),
-          TextField(controller: nw, obscureText: true, decoration: const InputDecoration(labelText: 'New password (8+)')),
+          TextField(controller: cur, obscureText: true, decoration: InputDecoration(labelText: 'Current password')),
+          SizedBox(height: 12),
+          TextField(controller: nw, obscureText: true, decoration: InputDecoration(labelText: 'New password (8+)')),
         ]),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Change')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text('Change')),
         ],
       ),
     );
@@ -80,15 +82,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Delete account?'),
+        title: Text('Delete account?'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Text('This permanently deletes your profile, photos, matches and messages. It cannot be undone.'),
-          const SizedBox(height: 12),
-          TextField(controller: pw, obscureText: true, decoration: const InputDecoration(labelText: 'Enter your password')),
+          Text('This permanently deletes your profile, photos, matches and messages. It cannot be undone.'),
+          SizedBox(height: 12),
+          TextField(controller: pw, obscureText: true, decoration: InputDecoration(labelText: 'Enter your password')),
         ]),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          FilledButton(style: FilledButton.styleFrom(backgroundColor: ZColors.red), onPressed: () => Navigator.pop(c, true), child: const Text('Delete forever')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text('Cancel')),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: ZColors.red), onPressed: () => Navigator.pop(c, true), child: Text('Delete forever')),
         ],
       ),
     );
@@ -112,16 +114,59 @@ class _SettingsScreenState extends State<SettingsScreen> {
           value: asBool(u[key]),
           onChanged: _saving ? null : (v) => _privacy(key, v),
           title: Row(children: [
-            Flexible(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w700))),
-            if (premium) const Padding(padding: EdgeInsets.only(left: 8), child: PremiumBadge()),
+            Flexible(child: Text(title, style: TextStyle(fontWeight: FontWeight.w700))),
+            if (premium) Padding(padding: EdgeInsets.only(left: 8), child: PremiumBadge()),
           ]),
           subtitle: Text(sub),
         );
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings & privacy')),
-      body: ListView(padding: const EdgeInsets.fromLTRB(12, 4, 12, 30), children: [
+      appBar: AppBar(title: Text('Settings & privacy')),
+      body: ListView(padding: EdgeInsets.fromLTRB(12, 4, 12, 30), children: [
         ZCard(
-          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Appearance', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
+            SizedBox(height: 4),
+            Text('Light, dark, or follow your phone’s setting.', style: TextStyle(color: ZColors.muted, fontSize: 13)),
+            SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<String>(
+                segments: [
+                  ButtonSegment(value: 'system', label: Text('System'), icon: Icon(Icons.brightness_auto_rounded)),
+                  ButtonSegment(value: 'light', label: Text('Light'), icon: Icon(Icons.light_mode_rounded)),
+                  ButtonSegment(value: 'dark', label: Text('Dark'), icon: Icon(Icons.dark_mode_rounded)),
+                ],
+                selected: {s.themeMode},
+                onSelectionChanged: (v) => s.setThemeMode(v.first),
+              ),
+            ),
+          ]),
+        ),
+        ZCard(
+          padding: EdgeInsets.symmetric(vertical: 6),
+          child: SwitchListTile(
+            value: u['push_enabled'] == null ? true : asBool(u['push_enabled']),
+            onChanged: (v) async {
+              if (v && !await Push.isPermitted()) {
+                final ok = await Push.requestPermission();
+                if (!ok) {
+                  if (context.mounted) showSnack(context, 'Allow notifications for ZAVENTRA in your phone settings first.', error: true);
+                  await openAppSettings();
+                  return;
+                }
+              }
+              try {
+                await s.setPushEnabled(v);
+              } on ApiException catch (e) {
+                if (context.mounted) showSnack(context, e.message, error: true);
+              }
+            },
+            title: Text('Push notifications', style: TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: Text('Messages, likes, matches, duels and time capsules — even when the app is closed.'),
+          ),
+        ),
+        ZCard(
+          padding: EdgeInsets.symmetric(vertical: 6),
           child: Column(children: [
             sw('soul_first', '🔒 Soul First mode', 'Your photos stay blurred until you and the other person have each sent 3 messages. Personality first.'),
             sw('hide_age', 'Hide my age', 'Your age is not shown on your profile.'),
@@ -133,14 +178,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         ZCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Who can message me', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
-            const SizedBox(height: 4),
-            const Text('Anyone can start a chat with you, or only people you have matched with.', style: TextStyle(color: ZColors.muted, fontSize: 13)),
-            const SizedBox(height: 12),
+            Text('Who can message me', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
+            SizedBox(height: 4),
+            Text('Anyone can start a chat with you, or only people you have matched with.', style: TextStyle(color: ZColors.muted, fontSize: 13)),
+            SizedBox(height: 12),
             SizedBox(
               width: double.infinity,
               child: SegmentedButton<String>(
-                segments: const [
+                segments: [
                   ButtonSegment(value: 'everyone', label: Text('Everyone'), icon: Icon(Icons.public)),
                   ButtonSegment(value: 'matches', label: Text('Only matches'), icon: Icon(Icons.favorite)),
                 ],
@@ -151,51 +196,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ]),
         ),
         ZCard(
-          padding: const EdgeInsets.symmetric(vertical: 4),
+          padding: EdgeInsets.symmetric(vertical: 4),
           child: Column(children: [
-            ListTile(leading: const Icon(Icons.alternate_email), title: const Text('Email'), subtitle: Text(asStr(u['email']) ?? '')),
-            ListTile(leading: const Icon(Icons.key_outlined), title: const Text('Change password'), trailing: const Icon(Icons.chevron_right), onTap: _changePassword),
-            ListTile(leading: const Icon(Icons.block), title: const Text('Blocked members'), trailing: const Icon(Icons.chevron_right), onTap: () => push(context, const BlockedScreen())),
-            ListTile(leading: const Icon(Icons.workspace_premium_outlined), title: const Text('Premium & payments'), trailing: const Icon(Icons.chevron_right), onTap: () => push(context, const PremiumScreen())),
+            ListTile(leading: Icon(Icons.alternate_email), title: Text('Email'), subtitle: Text(asStr(u['email']) ?? '')),
+            ListTile(leading: Icon(Icons.key_outlined), title: Text('Change password'), trailing: Icon(Icons.chevron_right), onTap: _changePassword),
+            ListTile(leading: Icon(Icons.block), title: Text('Blocked members'), trailing: Icon(Icons.chevron_right), onTap: () => push(context, BlockedScreen())),
+            ListTile(leading: Icon(Icons.workspace_premium_outlined), title: Text('Premium & payments'), trailing: Icon(Icons.chevron_right), onTap: () => push(context, PremiumScreen())),
           ]),
         ),
         ZCard(
-          padding: const EdgeInsets.symmetric(vertical: 4),
+          padding: EdgeInsets.symmetric(vertical: 4),
           child: Column(children: [
-            ListTile(leading: const Icon(Icons.health_and_safety_outlined), title: const Text('Safety tips'), onTap: () => _open('safety')),
+            ListTile(leading: Icon(Icons.health_and_safety_outlined), title: Text('Safety tips'), onTap: () => _open('safety')),
             ListTile(
-              leading: const Icon(Icons.child_care_rounded),
-              title: const Text('Child Safety Standards'),
-              subtitle: const Text('Report child-safety concerns from any profile or chat → Report'),
+              leading: Icon(Icons.child_care_rounded),
+              title: Text('Child Safety Standards'),
+              subtitle: Text('Report child-safety concerns from any profile or chat → Report'),
               onTap: () => _open('child_safety'),
             ),
-            ListTile(leading: const Icon(Icons.description_outlined), title: const Text('Terms of Service'), onTap: () => _open('terms')),
-            ListTile(leading: const Icon(Icons.privacy_tip_outlined), title: const Text('Privacy Policy'), onTap: () => _open('privacy')),
+            ListTile(leading: Icon(Icons.description_outlined), title: Text('Terms of Service'), onTap: () => _open('terms')),
+            ListTile(leading: Icon(Icons.privacy_tip_outlined), title: Text('Privacy Policy'), onTap: () => _open('privacy')),
             if (asStr(s.config['contact_email']) != null)
               ListTile(
-                leading: const Icon(Icons.support_agent),
-                title: const Text('Contact support'),
+                leading: Icon(Icons.support_agent),
+                title: Text('Contact support'),
                 subtitle: Text(asStr(s.config['contact_email'])!),
                 onTap: () => launchUrl(Uri.parse('mailto:${asStr(s.config['contact_email'])}')),
               ),
           ]),
         ),
         ZCard(
-          padding: const EdgeInsets.symmetric(vertical: 4),
+          padding: EdgeInsets.symmetric(vertical: 4),
           child: Column(children: [
             ListTile(
-              leading: const Icon(Icons.logout),
-              title: const Text('Log out', style: TextStyle(fontWeight: FontWeight.w700)),
+              leading: Icon(Icons.logout),
+              title: Text('Log out', style: TextStyle(fontWeight: FontWeight.w700)),
               onTap: () => context.read<AppState>().logout(),
             ),
             ListTile(
-              leading: const Icon(Icons.delete_forever_outlined, color: ZColors.red),
-              title: const Text('Delete account', style: TextStyle(color: ZColors.red, fontWeight: FontWeight.w700)),
+              leading: Icon(Icons.delete_forever_outlined, color: ZColors.red),
+              title: Text('Delete account', style: TextStyle(color: ZColors.red, fontWeight: FontWeight.w700)),
               onTap: _delete,
             ),
           ]),
         ),
-        const Center(child: Text('ZAVENTRA for Android · v1.0', style: TextStyle(color: ZColors.muted, fontSize: 12))),
+        Center(child: Text('ZAVENTRA for Android · v1.0', style: TextStyle(color: ZColors.muted, fontSize: 12))),
       ]),
     );
   }
@@ -229,11 +274,11 @@ class _BlockedScreenState extends State<BlockedScreen> {
   Widget build(BuildContext context) {
     final l = _list;
     return Scaffold(
-      appBar: AppBar(title: const Text('Blocked members')),
+      appBar: AppBar(title: Text('Blocked members')),
       body: l == null
-          ? const Loading()
+          ? Loading()
           : l.isEmpty
-              ? const EmptyState(icon: Icons.block, title: 'No one blocked', text: 'Members you block will appear here.')
+              ? EmptyState(icon: Icons.block, title: 'No one blocked', text: 'Members you block will appear here.')
               : ListView(
                   children: l.map((u) {
                     final m = Member(u);
@@ -245,7 +290,7 @@ class _BlockedScreenState extends State<BlockedScreen> {
                           await Api.post('unblock', {'id': m.id});
                           _load();
                         },
-                        child: const Text('Unblock'),
+                        child: Text('Unblock'),
                       ),
                     );
                   }).toList(),

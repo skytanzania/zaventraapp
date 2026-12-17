@@ -67,8 +67,8 @@ class _ChatsScreenState extends State<ChatsScreen> {
       _new = [];
       _loading = true;
       return Scaffold(
-        appBar: AppBar(title: const Text('Chats')),
-        body: const GuestPrompt(icon: Icons.chat_bubble_outline_rounded, title: 'Chat with anyone', text: 'Create a free account to message any member, see your matches and keep your conversations.'),
+        appBar: AppBar(title: Text('Chats')),
+        body: GuestPrompt(icon: Icons.chat_bubble_outline_rounded, title: 'Chat with anyone', text: 'Create a free account to message any member, see your matches and keep your conversations.'),
       );
     }
     if (_loading && _error == null && _convs.isEmpty && _new.isEmpty && !_requested) {
@@ -81,35 +81,35 @@ class _ChatsScreenState extends State<ChatsScreen> {
       _lastUnread = unread;
     }
     return Scaffold(
-      appBar: AppBar(title: const Text('Chats')),
+      appBar: AppBar(title: Text('Chats')),
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: ZColors.brand,
         foregroundColor: Colors.white,
-        onPressed: () => push(context, const SearchScreen(pickForChat: true)).then((_) => _load()),
-        icon: const Icon(Icons.edit_square),
-        label: const Text('New chat'),
+        onPressed: () => push(context, SearchScreen(pickForChat: true)).then((_) => _load()),
+        icon: Icon(Icons.edit_square),
+        label: Text('New chat'),
       ),
       body: _loading
-          ? const Loading()
+          ? Loading()
           : _error != null
               ? ErrorRetry(message: _error!, onRetry: _load)
               : RefreshIndicator(
                   onRefresh: _load,
                   child: (_convs.isEmpty && _new.isEmpty)
-                      ? ListView(children: const [
+                      ? ListView(children: [
                           SizedBox(height: 80),
                           EmptyState(icon: Icons.chat_bubble_outline_rounded, title: 'No conversations yet', text: 'Tap “New chat” to message anyone — or break the ice with one of your matches.'),
                         ])
-                      : ListView(padding: const EdgeInsets.only(bottom: 20), children: [
+                      : ListView(padding: EdgeInsets.only(bottom: 20), children: [
                           if (_new.isNotEmpty) ...[
-                            const Padding(padding: EdgeInsets.fromLTRB(18, 4, 18, 10), child: Text('New matches', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+                            Padding(padding: EdgeInsets.fromLTRB(18, 4, 18, 10), child: Text('New matches', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
                             SizedBox(
                               height: 108,
                               child: ListView.separated(
                                 scrollDirection: Axis.horizontal,
-                                padding: const EdgeInsets.symmetric(horizontal: 16),
+                                padding: EdgeInsets.symmetric(horizontal: 16),
                                 itemCount: _new.length,
-                                separatorBuilder: (_, __) => const SizedBox(width: 14),
+                                separatorBuilder: (_, __) => SizedBox(width: 14),
                                 itemBuilder: (_, i) {
                                   final m = _new[i];
                                   return GestureDetector(
@@ -118,8 +118,8 @@ class _ChatsScreenState extends State<ChatsScreen> {
                                       width: 72,
                                       child: Column(children: [
                                         ZAvatar(url: m.photo, name: m.name, seed: m.id, size: 64, ring: true),
-                                        const SizedBox(height: 6),
-                                        Text(m.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                                        SizedBox(height: 6),
+                                        Text(m.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                                       ]),
                                     ),
                                   );
@@ -127,7 +127,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
                               ),
                             ),
                           ],
-                          if (_convs.isNotEmpty) const Padding(padding: EdgeInsets.fromLTRB(18, 10, 18, 6), child: Text('Messages', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+                          if (_convs.isNotEmpty) Padding(padding: EdgeInsets.fromLTRB(18, 10, 18, 6), child: Text('Messages', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
                           ..._convs.map((c) {
                             final m = Member.from(c['user']);
                             final last = asMap(c['last']);
@@ -135,22 +135,22 @@ class _ChatsScreenState extends State<ChatsScreen> {
                             final flagged = !asBool(last['mine']) && asStr(last['flag']) != null;
                             return ListTile(
                               onTap: () => _open(m),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+                              contentPadding: EdgeInsets.symmetric(horizontal: 18, vertical: 4),
                               leading: ZAvatar(url: m.photo, name: m.name, seed: m.id, size: 54, online: m.online),
                               title: Row(children: [
                                 Flexible(child: Text(m.name, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: n > 0 ? FontWeight.w900 : FontWeight.w700))),
-                                if (m.verified) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.verified, color: ZColors.blue, size: 16)),
+                                if (m.verified) Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.verified, color: ZColors.blue, size: 16)),
                               ]),
                               subtitle: Row(children: [
-                                if (flagged) const Padding(padding: EdgeInsets.only(right: 4), child: Icon(Icons.shield_rounded, size: 15, color: Color(0xFFB45309))),
+                                if (flagged) Padding(padding: EdgeInsets.only(right: 4), child: Icon(Icons.shield_rounded, size: 15, color: ZColors.amberText)),
                                 Expanded(
                                   child: Text('${asBool(last['mine']) ? 'You: ' : ''}${asStr(last['body']) ?? ''}',
                                       maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: n > 0 ? ZColors.ink : ZColors.muted, fontWeight: n > 0 ? FontWeight.w700 : FontWeight.w500)),
                                 ),
                               ]),
                               trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
-                                Text(timeAgo(last['ts']), style: const TextStyle(color: ZColors.muted, fontSize: 12)),
-                                const SizedBox(height: 4),
+                                Text(timeAgo(last['ts']), style: TextStyle(color: ZColors.muted, fontSize: 12)),
+                                SizedBox(height: 4),
                                 if (n > 0) Badge(label: Text('$n'), backgroundColor: ZColors.brand),
                               ]),
                             );

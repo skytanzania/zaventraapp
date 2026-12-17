@@ -12,7 +12,9 @@
 // Credentials & moderation keys live in config.php (see config.sample.php) — never commit it.
 if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
 foreach (['DB_HOST' => 'localhost', 'DB_NAME' => '', 'DB_USER' => '', 'DB_PASS' => '', 'SITE_URL' => '', 'MODERATION_PROVIDER' => 'none',
-             'SIGHTENGINE_USER' => '', 'SIGHTENGINE_SECRET' => '', 'SAFETY_CONTACT_EMAIL' => '', 'OPENAI_API_KEY' => '', 'MODERATION_STRICT' => true] as $k => $v) {
+             'SIGHTENGINE_USER' => '', 'SIGHTENGINE_SECRET' => '', 'SAFETY_CONTACT_EMAIL' => '', 'OPENAI_API_KEY' => '', 'MODERATION_STRICT' => true,
+             'GOOGLE_SERVICE_ACCOUNT_FILE' => '', 'GP_OAUTH_URL' => 'https://oauth2.googleapis.com/token', 'FIREBASE_PROJECT_ID' => '', 'FIREBASE_SERVICE_ACCOUNT_FILE' => '',
+             'FCM_API_BASE' => 'https://fcm.googleapis.com/v1'] as $k => $v) {
     if (!defined($k)) define($k, $v);
 }
 define('APP_NAME', 'ZAVENTRA');
@@ -20,7 +22,7 @@ define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('UPLOAD_URL', 'uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 8);
-define('SCHEMA_REV', '2.1.0');
+define('SCHEMA_REV', '2.2.0');
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
 
 @ini_set('memory_limit', '256M');
@@ -88,15 +90,17 @@ function schema()
             'dna' => "VARCHAR(20) NULL", 'mod_strikes' => "TINYINT UNSIGNED NOT NULL DEFAULT 0",
             'auto_match' => "TINYINT(1) NOT NULL DEFAULT 0", 'auto_km' => "SMALLINT UNSIGNED NOT NULL DEFAULT 25",
             'msg_privacy' => "VARCHAR(10) NOT NULL DEFAULT 'everyone'", 'public_profile' => "TINYINT(1) NOT NULL DEFAULT 1",
-        ], 'idx' => ['UNIQUE KEY uq_email (email)', 'KEY k_status_active (status, last_active)', 'KEY k_gender (gender, looking_for)', 'KEY k_country (country)', 'KEY k_reset (reset_token)', 'KEY k_geo (lat, lng)', 'KEY k_created (created_at)']],
+            'google_sub' => "VARCHAR(64) NULL", 'push_enabled' => "TINYINT(1) NOT NULL DEFAULT 1",
+        ], 'idx' => ['UNIQUE KEY uq_email (email)', 'KEY k_status_active (status, last_active)', 'KEY k_gender (gender, looking_for)', 'KEY k_country (country)', 'KEY k_reset (reset_token)', 'KEY k_geo (lat, lng)', 'KEY k_created (created_at)', 'UNIQUE KEY uq_google (google_sub)']],
         'photos' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NOT NULL", 'created_at' => $ts,
             'status' => "VARCHAR(12) NOT NULL DEFAULT 'approved'", 'mod_score' => "DECIMAL(5,3) NULL", 'mod_note' => "VARCHAR(160) NULL"],
             'idx' => ['KEY k_user (user_id)', 'KEY k_pstatus (status)']],
         'likes' => ['cols' => ['id' => $id, 'from_id' => $uid, 'to_id' => $uid, 'type' => "VARCHAR(10) NOT NULL DEFAULT 'like'", 'created_at' => $ts, 'note' => "VARCHAR(300) NULL"],
             'idx' => ['UNIQUE KEY uq_pair (from_id, to_id)', 'KEY k_to (to_id, type)', 'KEY k_from_date (from_id, created_at)']],
         'matches' => ['cols' => ['id' => $id, 'user1' => $uid, 'user2' => $uid, 'created_at' => $ts, 'source' => "VARCHAR(10) NOT NULL DEFAULT 'like'"], 'idx' => ['UNIQUE KEY uq_match (user1, user2)', 'KEY k_user2 (user2)']],
-        'messages' => ['cols' => ['id' => $id, 'sender_id' => $uid, 'receiver_id' => $uid, 'body' => "TEXT NOT NULL", 'is_read' => "TINYINT(1) NOT NULL DEFAULT 0", 'created_at' => $ts, 'flag' => "VARCHAR(20) NULL"],
-            'idx' => ['KEY k_conv (sender_id, receiver_id, id)', 'KEY k_recv (receiver_id, is_read)']],
+        'messages' => ['cols' => ['id' => $id, 'sender_id' => $uid, 'receiver_id' => $uid, 'body' => "TEXT NOT NULL", 'is_read' => "TINYINT(1) NOT NULL DEFAULT 0", 'created_at' => $ts, 'flag' => "VARCHAR(20) NULL",
+            'kind' => "VARCHAR(12) NULL", 'ref_id' => "INT UNSIGNED NULL", 'unlock_at' => "DATETIME NULL", 'capsule_notified' => "TINYINT(1) NOT NULL DEFAULT 0"],
+            'idx' => ['KEY k_conv (sender_id, receiver_id, id)', 'KEY k_recv (receiver_id, is_read)', 'KEY k_capsule (capsule_notified, unlock_at)']],
         'notifications' => ['cols' => ['id' => $id, 'user_id' => $uid, 'type' => "VARCHAR(24) NOT NULL", 'from_id' => "INT UNSIGNED NULL", 'data' => "VARCHAR(255) NULL", 'is_read' => "TINYINT(1) NOT NULL DEFAULT 0", 'created_at' => $ts],
             'idx' => ['KEY k_user (user_id, is_read)']],
         'visits' => ['cols' => ['id' => $id, 'visitor_id' => $uid, 'visited_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_visit (visitor_id, visited_id)', 'KEY k_visited (visited_id, created_at)']],
@@ -119,6 +123,10 @@ function schema()
         'google_purchases' => ['cols' => ['id' => $id, 'user_id' => $uid, 'token_hash' => "CHAR(64) NOT NULL", 'purchase_token' => "TEXT NULL", 'product_id' => "VARCHAR(100) NOT NULL",
             'order_id' => "VARCHAR(120) NULL", 'state' => "VARCHAR(40) NULL", 'expiry' => "DATETIME NULL", 'created_at' => $ts, 'updated_at' => "DATETIME NULL"],
             'idx' => ['UNIQUE KEY uq_gp_token (token_hash)', 'KEY k_gp_user (user_id)']],
+        'push_tokens' => ['cols' => ['id' => $id, 'user_id' => $uid, 'token' => "VARCHAR(255) NOT NULL", 'platform' => "VARCHAR(20) NULL", 'created_at' => $ts, 'updated_at' => "DATETIME NULL"],
+            'idx' => ['UNIQUE KEY uq_push_token (token)', 'KEY k_push_user (user_id)']],
+        'duels' => ['cols' => ['id' => $id, 'a_id' => $uid, 'b_id' => $uid, 'qs' => "VARCHAR(60) NOT NULL", 'a_ans' => "VARCHAR(10) NULL", 'b_ans' => "VARCHAR(10) NULL",
+            'created_at' => $ts, 'done_at' => "DATETIME NULL"], 'idx' => ['KEY k_duel_a (a_id, b_id)', 'KEY k_duel_b (b_id)']],
     ];
 }
 
@@ -170,6 +178,9 @@ function migrate(PDO $pdo)
         $p->execute(['3 Months', 90, 24.99, 'USD', $f, 2]);
         $p->execute(['12 Months', 365, 59.99, 'USD', $f, 3]);
     }
+    $pdo->exec("INSERT INTO plans (name, days, price, currency, features, sort, google_product_id) SELECT '1 Week', 7, 3.00, 'USD',
+        COALESCE((SELECT features FROM plans p2 WHERE p2.days=30 ORDER BY p2.id LIMIT 1), 'Unlimited messages'), 0, 'zaventra_premium_1w' FROM DUAL
+        WHERE NOT EXISTS (SELECT 1 FROM plans p3 WHERE p3.google_product_id='zaventra_premium_1w' OR p3.days=7)");
     ensure_upload_dir();
 }
 
@@ -310,7 +321,130 @@ function send_mail($to, $subject, $html)
 function notify($uid, $type, $from = null, $data = '')
 {
     q("INSERT INTO notifications (user_id, type, from_id, data) VALUES (?,?,?,?)", [$uid, $type, $from, mb_substr((string)$data, 0, 255)]);
+    push_for_notify($uid, $type, $from, (string)$data);
 }
+
+/* ---------------- PUSH NOTIFICATIONS (Firebase Cloud Messaging, HTTP v1) ---------------- */
+function fcm_sa_file() { $f = FIREBASE_SERVICE_ACCOUNT_FILE !== '' ? FIREBASE_SERVICE_ACCOUNT_FILE : GOOGLE_SERVICE_ACCOUNT_FILE; return ($f !== '' && is_file($f)) ? $f : ''; }
+function fcm_configured() { return FIREBASE_PROJECT_ID !== '' && fcm_sa_file() !== '' && function_exists('curl_init'); }
+function fcm_http($method, $url, $headers = [], $body = null)
+{
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15, CURLOPT_HTTPHEADER => $headers]);
+    if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+    $res = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+    return [$code, json_decode((string)$res, true)];
+}
+function fcm_b64($d) { return rtrim(strtr(base64_encode($d), '+/', '-_'), '='); }
+function fcm_access_token()
+{
+    $tok = val("SELECT v FROM settings WHERE k='fcm_token'");
+    $exp = (int)val("SELECT v FROM settings WHERE k='fcm_token_exp'");
+    if ($tok && $exp > time() + 120) return $tok;
+    $sa = json_decode((string)file_get_contents(fcm_sa_file()), true);
+    if (!is_array($sa) || empty($sa['private_key']) || empty($sa['client_email'])) throw new Exception('Invalid Firebase service account file');
+    $now = time();
+    $jwt = fcm_b64(json_encode(['alg' => 'RS256', 'typ' => 'JWT'])) . '.' . fcm_b64(json_encode(['iss' => $sa['client_email'],
+        'scope' => 'https://www.googleapis.com/auth/firebase.messaging', 'aud' => GP_OAUTH_URL, 'iat' => $now, 'exp' => $now + 3600]));
+    if (!openssl_sign($jwt, $sig, $sa['private_key'], OPENSSL_ALGO_SHA256)) throw new Exception('Could not sign Firebase JWT');
+    list($code, $r) = fcm_http('POST', GP_OAUTH_URL, ['Content-Type: application/x-www-form-urlencoded'],
+        http_build_query(['grant_type' => 'urn:ietf:params:oauth:grant-type:jwt-bearer', 'assertion' => $jwt . '.' . fcm_b64($sig)]));
+    if ($code !== 200 || empty($r['access_token'])) throw new Exception('Firebase OAuth failed: ' . json_encode($r));
+    q("REPLACE INTO settings (k, v) VALUES ('fcm_token', ?), ('fcm_token_exp', ?)", [$r['access_token'], (string)($now + (int)($r['expires_in'] ?? 3600))]);
+    return $r['access_token'];
+}
+/* Queue a push to every device of a member; sent after the response has gone back to the phone. */
+function push_user($uid, $title, $body, $data = [])
+{
+    global $ZPUSH;
+    if (!fcm_configured()) return;
+    if (!is_array($ZPUSH)) { $ZPUSH = []; register_shutdown_function('push_flush'); }
+    $ZPUSH[] = [(int)$uid, $title, $body, $data];
+}
+function push_flush()
+{
+    global $ZPUSH;
+    if (!$ZPUSH) return;
+    if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
+    elseif (function_exists('litespeed_finish_request')) @litespeed_finish_request();
+    try { $tok = fcm_access_token(); } catch (Throwable $e) { error_log('ZAVENTRA push: ' . $e->getMessage()); return; }
+    foreach ($ZPUSH as $p) {
+        list($uid, $title, $body, $data) = $p;
+        $devices = rows("SELECT t.id, t.token FROM push_tokens t JOIN users u ON u.id=t.user_id WHERE t.user_id=? AND u.push_enabled=1 AND u.status='active' ORDER BY t.id DESC LIMIT 5", [$uid]);
+        foreach ($devices as $d) {
+            $msg = ['message' => ['token' => $d['token'], 'notification' => ['title' => $title, 'body' => $body],
+                'data' => array_map('strval', $data + ['title' => $title, 'body' => $body]),
+                'android' => ['priority' => 'high', 'notification' => ['channel_id' => 'zaventra_main', 'sound' => 'default', 'tag' => (string)($data['type'] ?? 'zaventra') . (string)($data['from'] ?? '')]]]];
+            try {
+                list($code, $r) = fcm_http('POST', FCM_API_BASE . '/projects/' . FIREBASE_PROJECT_ID . '/messages:send', ['Authorization: Bearer ' . $tok, 'Content-Type: application/json'], json_encode($msg));
+                $st = $r['error']['status'] ?? '';
+                if ($code === 404 || $st === 'UNREGISTERED' || ($code === 400 && $st === 'INVALID_ARGUMENT')) q("DELETE FROM push_tokens WHERE id=?", [$d['id']]);
+            } catch (Throwable $e) { error_log('ZAVENTRA push: ' . $e->getMessage()); }
+        }
+    }
+    $ZPUSH = [];
+}
+/* Text of the push sent for each kind of notification (likes stay anonymous: who liked you is a Premium feature). */
+function push_for_notify($uid, $type, $from, $data)
+{
+    if (!fcm_configured()) return;
+    $n = $from ? (string)val("SELECT name FROM users WHERE id=?", [$from]) : '';
+    $t = ['match' => ["It's a match! 💞", "You and $n like each other. Say hi!"],
+        'automatch' => ['📍 New match near you', "You matched with $n" . ($data !== '' ? ", $data away" : '') . '.'],
+        'like' => ['Someone likes you 💗', 'Open ZAVENTRA to see who.'],
+        'superlike' => ['⭐ You got a Super Like!', 'Someone really likes you. Open ZAVENTRA to see who.'],
+        'spark' => ['💬 A note from ' . $n, $data !== '' ? mb_substr($data, 0, 120) : 'They replied to your Daily Spark.'],
+        'premium' => ['👑 Premium is active', 'Enjoy unlimited messages, likes and more.'],
+        'photo_approved' => ['✅ Photo approved', 'Your new photo is now on your profile.'],
+        'photo_rejected' => ['Photo not approved', 'It did not meet our community guidelines.'],
+        'capsule' => ['⏳ A time capsule just opened', "Your message from $n is ready to read."],
+        'duel' => ['⚔️ This or That challenge', "$n challenged you. Play now!"],
+        'duel_done' => ['⚔️ Duel results are in', "See how in sync you are with $n."]][$type] ?? null;
+    if ($t) push_user($uid, $t[0], $t[1], ['type' => $type, 'from' => (string)(int)$from]);
+}
+
+/* ---------------- THIS OR THAT DUEL ---------------- */
+function this_or_that()
+{
+    return [['Beach', 'Mountains'], ['Coffee', 'Tea'], ['Sunrise', 'Sunset'], ['Night in', 'Night out'], ['Dogs', 'Cats'], ['Call', 'Text'],
+        ['Road trip', 'Flight'], ['Sweet', 'Savoury'], ['Movies', 'Series'], ['City', 'Countryside'], ['Plan everything', 'Go with the flow'],
+        ['Cook together', 'Eat out'], ['Early bird', 'Night owl'], ['Books', 'Podcasts'], ['Dance', 'Sing'], ['Summer', 'Winter'],
+        ['Adventure', 'Relaxation'], ['Big party', 'Small dinner'], ['Rain', 'Sunshine'], ['Chocolate', 'Vanilla'], ['Love letters', 'Surprise gifts'],
+        ['Romantic comedy', 'Action movie'], ['Pizza', 'Burger'], ['Museum', 'Theme park'], ['Save', 'Spend'], ['Gym', 'Yoga'],
+        ['Football', 'Basketball'], ['Lake', 'Ocean'], ['Old songs', 'New hits'], ['Hug', 'Kiss on the cheek'], ['Picnic', 'Candlelight dinner'],
+        ['Camping', 'Hotel'], ['Spicy', 'Mild'], ['Morning workout', 'Evening walk'], ['Talk it out', 'Sleep on it'], ['Texting all day', 'One long call'],
+        ['Fireworks', 'Stargazing'], ['Live music', 'Karaoke'], ['Shoes off at home', 'Slippers'], ['Breakfast in bed', 'Brunch out']];
+}
+function duel_json($d, $meId)
+{
+    $all = this_or_that(); $pairs = [];
+    foreach (explode(',', $d['qs']) as $i) if (isset($all[(int)$i])) $pairs[] = $all[(int)$i];
+    $iamA = (int)$d['a_id'] === (int)$meId;
+    $mine = $iamA ? $d['a_ans'] : $d['b_ans']; $theirs = $iamA ? $d['b_ans'] : $d['a_ans'];
+    $done = $d['a_ans'] !== null && $d['b_ans'] !== null;
+    $same = 0;
+    if ($done) for ($i = 0; $i < strlen($d['a_ans']); $i++) if ($d['a_ans'][$i] === ($d['b_ans'][$i] ?? '')) $same++;
+    return ['id' => (int)$d['id'], 'pairs' => $pairs, 'mine' => $mine, 'theirs' => $done ? $theirs : null, 'they_answered' => $theirs !== null,
+        'done' => $done, 'sync' => $done && $pairs ? (int)round($same / count($pairs) * 100) : null, 'other_id' => (int)($iamA ? $d['b_id'] : $d['a_id'])];
+}
+
+/* ---------------- TIME CAPSULE ---------------- */
+// A capsule message stays sealed for the receiver until unlock_at.
+function msg_sealed($m, $meId) { return !empty($m['unlock_at']) && strtotime($m['unlock_at']) > time() && (int)$m['sender_id'] !== (int)$meId; }
+function msg_preview($m, $meId)
+{
+    if (($m['kind'] ?? '') === 'duel') return '⚔️ This or That duel';
+    if (!empty($m['unlock_at']) && strtotime($m['unlock_at']) > time()) return '⏳ Time capsule';
+    return (string)$m['body'];
+}
+// Opens capsules whose time has come and tells the receivers (runs on normal traffic, no cron needed).
+function capsule_tick()
+{
+    foreach (rows("SELECT id, sender_id, receiver_id FROM messages WHERE capsule_notified=0 AND unlock_at IS NOT NULL AND unlock_at <= NOW() LIMIT 30") as $m) {
+        if (q("UPDATE messages SET capsule_notified=1 WHERE id=? AND capsule_notified=0", [$m['id']])->rowCount() === 1) notify($m['receiver_id'], 'capsule', $m['sender_id']);
+    }
+}
+
 
 function dist_km($a, $b)
 {
@@ -592,7 +726,13 @@ if (($u0 = me()) && (empty($u0['last_active']) || strtotime($u0['last_active']) 
 
 /* ---------------- AJAX ---------------- */
 function json_out($d) { header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store'); echo json_encode($d); exit; }
-function msg_json($m, $meId) { return ['id' => (int)$m['id'], 'mine' => (int)$m['sender_id'] === (int)$meId, 'html' => nl2br(e($m['body'])), 'ts' => strtotime($m['created_at']) * 1000, 'flag' => $m['flag'] ?? null]; }
+function msg_json($m, $meId)
+{
+    if (msg_sealed($m, $meId)) $html = '<b>⏳ Time capsule</b><br>Sealed until ' . e(date('M j, Y H:i', strtotime($m['unlock_at']))) . '. No peeking!';
+    elseif (($m['kind'] ?? '') === 'duel') $html = '<b>⚔️ This or That duel</b><br>Play it in the ZAVENTRA app.';
+    else $html = (!empty($m['unlock_at']) ? '<small>⏳ Time capsule' . (strtotime($m['unlock_at']) > time() ? ' · opens ' . e(date('M j', strtotime($m['unlock_at']))) : '') . '</small><br>' : '') . nl2br(e($m['body']));
+    return ['id' => (int)$m['id'], 'mine' => (int)$m['sender_id'] === (int)$meId, 'html' => $html, 'ts' => strtotime($m['created_at']) * 1000, 'flag' => $m['flag'] ?? null];
+}
 
 if (isset($_GET['ajax'])) {
     $u = me();
@@ -667,6 +807,7 @@ if (isset($_GET['ajax'])) {
         if ($flag === 'blocked') json_out(['ok' => false, 'error' => 'Keep it respectful — explicit messages are not allowed on ' . site() . '.']);
         q("INSERT INTO messages (sender_id, receiver_id, body, flag) VALUES (?,?,?,?)", [$u['id'], $to, $body, $flag]);
         $m = row("SELECT * FROM messages WHERE id=?", [db()->lastInsertId()]);
+        push_user($to, $u['name'], $flag ? 'New message' : mb_substr($body, 0, 140), ['type' => 'message', 'from' => (string)$u['id']]);
         if ($firstUnread && $t['email_notify'] && !online($t)) {
             send_mail($t['email'], $u['name'] . ' sent you a message on ' . site(), '<p>Hi ' . e($t['name']) . ',</p><p>You have a new message from <b>' . e($u['name']) . '</b>.</p><p><a href="' . e(base_url()) . '?page=chat&id=' . (int)$u['id'] . '" style="background:#e11d74;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;display:inline-block">Read message</a></p>');
         }
@@ -1894,7 +2035,7 @@ function page_matches()
 function page_messages()
 {
     $me = me(); $id = (int)$me['id'];
-    $convs = rows("SELECT u.id, u.name, u.photo, u.last_active, u.is_verified, m.body, m.created_at AS mtime, m.sender_id, m.is_read,
+    $convs = rows("SELECT u.id, u.name, u.photo, u.last_active, u.is_verified, m.body, m.kind, m.unlock_at, m.created_at AS mtime, m.sender_id, m.is_read,
         (SELECT COUNT(*) FROM messages x WHERE x.sender_id=u.id AND x.receiver_id=? AND x.is_read=0) AS unread
         FROM (SELECT IF(sender_id=?, receiver_id, sender_id) AS other, MAX(id) AS last_id FROM messages WHERE sender_id=? OR receiver_id=? GROUP BY other) c
         JOIN messages m ON m.id=c.last_id JOIN users u ON u.id=c.other
@@ -1918,7 +2059,7 @@ function page_messages()
     <a class="conv<?= $c['unread'] ? ' unread' : '' ?>" href="?page=chat&id=<?= (int)$c['id'] ?>">
       <div class="av-wrap"><img class="av av-lg" src="<?= e(avatar($c)) ?>" alt=""><?= online($c) ? '<span class="dot-on sm"></span>' : '' ?></div>
       <div class="conv-body"><div class="conv-top"><b><?= e($c['name']) ?> <?= $c['is_verified'] ? '<i class="fa-solid fa-circle-check verified"></i>' : '' ?></b><small><?= e(ago($c['mtime'])) ?></small></div>
-        <p><?= (int)$c['sender_id'] === $id ? '<span class="muted">You: </span>' : '' ?><?= e(mb_substr($c['body'], 0, 80)) ?></p></div>
+        <p><?= (int)$c['sender_id'] === $id ? '<span class="muted">You: </span>' : '' ?><?= e(mb_substr(msg_preview($c, $id), 0, 80)) ?></p></div>
       <?php if ($c['unread']): ?><span class="badge"><?= (int)$c['unread'] ?></span><?php endif; ?>
     </a>
     <?php endforeach; ?>
@@ -2049,6 +2190,9 @@ function page_notifications()
             'spark' => ['fa-bolt', 'pink', "$who replied to your Daily Spark: “" . e($n['data']) . "”", $hidden ? '?page=premium' : '?page=likes'],
             'photo_approved' => ['fa-circle-check', 'green', 'Your photo was approved and is now visible.', '?page=edit#photos'],
             'photo_rejected' => ['fa-shield-halved', 'red', 'A photo you uploaded was removed because it broke our photo rules.', '?page=edit#photos'],
+            'capsule' => ['fa-hourglass-half', 'violet', "⏳ A time capsule from $who just opened. Read it now!", '?page=chat&id=' . (int)$n['from_id']],
+            'duel' => ['fa-bolt', 'pink', "⚔️ $who challenged you to This or That. Play it in the ZAVENTRA app!", '?page=chat&id=' . (int)$n['from_id']],
+            'duel_done' => ['fa-bolt', 'pink', "⚔️ Your This or That results with $who are ready in the ZAVENTRA app.", '?page=chat&id=' . (int)$n['from_id']],
         ];
         $m = $map[$n['type']] ?? ['fa-bell', 'violet', e($n['data'] ?: 'Notification'), '#'];
         $showAv = $n['from_id'] && !$hidden && $n['name'];

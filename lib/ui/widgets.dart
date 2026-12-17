@@ -9,6 +9,7 @@ import '../core/models.dart';
 import '../screens/auth_screens.dart';
 import '../screens/chat_screen.dart';
 import '../screens/premium_screen.dart';
+import 'google_button.dart';
 import 'theme.dart';
 
 void showSnack(BuildContext context, String msg, {bool error = false}) {
@@ -16,8 +17,8 @@ void showSnack(BuildContext context, String msg, {bool error = false}) {
   if (m == null) return;
   m.hideCurrentSnackBar();
   m.showSnackBar(SnackBar(
-    content: Text(msg, style: const TextStyle(fontWeight: FontWeight.w600)),
-    backgroundColor: error ? const Color(0xFFB91C1C) : ZColors.ink,
+    content: Text(msg, style: TextStyle(fontWeight: FontWeight.w600)),
+    backgroundColor: error ? Color(0xFFB91C1C) : ZColors.ink,
   ));
 }
 
@@ -49,17 +50,17 @@ class GradientButton extends StatelessWidget {
             decoration: BoxDecoration(
               gradient: gradient,
               borderRadius: BorderRadius.circular(16),
-              boxShadow: [BoxShadow(color: ZColors.brand.withValues(alpha: .28), blurRadius: 18, offset: const Offset(0, 8))],
+              boxShadow: [BoxShadow(color: ZColors.brand.withValues(alpha: .28), blurRadius: 18, offset: Offset(0, 8))],
             ),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 22),
+              padding: EdgeInsets.symmetric(horizontal: 22),
               child: Center(
                 widthFactor: 1,
                 child: loading
-                    ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
+                    ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
                     : Row(mainAxisSize: MainAxisSize.min, children: [
-                        if (icon != null) ...[Icon(icon, color: Colors.white, size: 20), const SizedBox(width: 8)],
-                        Flexible(child: Text(label, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16))),
+                        if (icon != null) ...[Icon(icon, color: Colors.white, size: 20), SizedBox(width: 8)],
+                        Flexible(child: Text(label, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16))),
                       ]),
               ),
             ),
@@ -115,7 +116,7 @@ class NetImg extends StatelessWidget {
       imageUrl: u,
       fit: fit,
       memCacheWidth: cacheWidth,
-      fadeInDuration: const Duration(milliseconds: 150),
+      fadeInDuration: Duration(milliseconds: 150),
       fadeOutDuration: Duration.zero,
       placeholder: (c, _) => Container(color: ZColors.skeleton),
       errorWidget: (c, _, __) => InitialsBox(name: name, seed: seed, fontSize: initialsSize),
@@ -139,9 +140,9 @@ class ZAvatar extends StatelessWidget {
         child: SizedBox(width: size, height: size, child: NetImg(url: url, name: name, seed: seed, initialsSize: size * .42, cacheWidth: (size * dpr).round())));
     if (ring) {
       img = Container(
-        padding: const EdgeInsets.all(2.5),
-        decoration: const BoxDecoration(shape: BoxShape.circle, gradient: zGradient),
-        child: Container(padding: const EdgeInsets.all(2), decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white), child: img),
+        padding: EdgeInsets.all(2.5),
+        decoration: BoxDecoration(shape: BoxShape.circle, gradient: zGradient),
+        child: Container(padding: EdgeInsets.all(2), decoration: BoxDecoration(shape: BoxShape.circle, color: ZColors.card), child: img),
       );
     }
     if (!online) return img;
@@ -153,7 +154,7 @@ class ZAvatar extends StatelessWidget {
         child: Container(
           width: size * .26,
           height: size * .26,
-          decoration: BoxDecoration(color: const Color(0xFF22C55E), shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 2)),
+          decoration: BoxDecoration(color: Color(0xFF22C55E), shape: BoxShape.circle, border: Border.all(color: ZColors.card, width: 2)),
         ),
       ),
     ]);
@@ -163,18 +164,22 @@ class ZAvatar extends StatelessWidget {
 class Pill extends StatelessWidget {
   final String text;
   final IconData? icon;
-  final Color color;
-  final Color bg;
+  final Color? _color;
+  final Color? _bg;
   final double fontSize;
-  const Pill(this.text, {super.key, this.icon, this.color = const Color(0xFF5B2A86), this.bg = ZColors.soft, this.fontSize = 12.5});
+  const Pill(this.text, {super.key, this.icon, Color? color, Color? bg, this.fontSize = 12.5})
+      : _color = color,
+        _bg = bg;
+  Color get color => _color ?? ZColors.pillText;
+  Color get bg => _bg ?? ZColors.soft;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+      padding: EdgeInsets.symmetric(horizontal: 11, vertical: 6),
       decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(30)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        if (icon != null) ...[Icon(icon, size: fontSize + 2, color: color), const SizedBox(width: 5)],
+        if (icon != null) ...[Icon(icon, size: fontSize + 2, color: color), SizedBox(width: 5)],
         Flexible(child: Text(text, overflow: TextOverflow.ellipsis, style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: fontSize))),
       ]),
     );
@@ -185,9 +190,9 @@ class PremiumBadge extends StatelessWidget {
   const PremiumBadge({super.key});
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        padding: EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(gradient: zGoldGradient, borderRadius: BorderRadius.circular(20)),
-        child: const Text('PREMIUM', style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w900, letterSpacing: .5)),
+        child: Text('PREMIUM', style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w900, letterSpacing: .5)),
       );
 }
 
@@ -195,10 +200,10 @@ class ZCard extends StatelessWidget {
   final Widget child;
   final EdgeInsets padding;
   final EdgeInsets margin;
-  final Color color;
+  final Color? color;
   final Gradient? gradient;
   final VoidCallback? onTap;
-  const ZCard({super.key, required this.child, this.padding = const EdgeInsets.all(18), this.margin = const EdgeInsets.only(bottom: 14), this.color = Colors.white, this.gradient, this.onTap});
+  const ZCard({super.key, required this.child, this.padding = const EdgeInsets.all(18), this.margin = const EdgeInsets.only(bottom: 14), this.color, this.gradient, this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -211,7 +216,7 @@ class ZCard extends StatelessWidget {
           onTap: onTap,
           child: Ink(
             decoration: BoxDecoration(
-              color: gradient == null ? color : null,
+              color: gradient == null ? (color ?? ZColors.card) : null,
               gradient: gradient,
               borderRadius: BorderRadius.circular(22),
               border: gradient == null ? Border.all(color: ZColors.line) : null,
@@ -231,10 +236,10 @@ class SectionTitle extends StatelessWidget {
   const SectionTitle(this.text, {super.key, this.icon, this.trailing});
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(bottom: 12),
+        padding: EdgeInsets.only(bottom: 12),
         child: Row(children: [
-          if (icon != null) ...[Icon(icon, color: ZColors.brand, size: 20), const SizedBox(width: 8)],
-          Expanded(child: Text(text, style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: ZColors.ink))),
+          if (icon != null) ...[Icon(icon, color: ZColors.brand, size: 20), SizedBox(width: 8)],
+          Expanded(child: Text(text, style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: ZColors.ink))),
           if (trailing != null) trailing!,
         ]),
       );
@@ -251,19 +256,19 @@ class EmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(32),
+        padding: EdgeInsets.all(32),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Container(
             width: 84,
             height: 84,
-            decoration: BoxDecoration(color: const Color(0xFFFBEAF3), borderRadius: BorderRadius.circular(28)),
+            decoration: BoxDecoration(color: ZColors.tint(Color(0xFFFBEAF3)), borderRadius: BorderRadius.circular(28)),
             child: Icon(icon, color: ZColors.brand, size: 38),
           ),
-          const SizedBox(height: 18),
-          Text(title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: ZColors.ink)),
-          const SizedBox(height: 8),
-          Text(text, textAlign: TextAlign.center, style: const TextStyle(color: ZColors.muted, height: 1.4)),
-          if (action != null) ...[const SizedBox(height: 20), action!],
+          SizedBox(height: 18),
+          Text(title, textAlign: TextAlign.center, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: ZColors.ink)),
+          SizedBox(height: 8),
+          Text(text, textAlign: TextAlign.center, style: TextStyle(color: ZColors.muted, height: 1.4)),
+          if (action != null) ...[SizedBox(height: 20), action!],
         ]),
       ),
     );
@@ -279,14 +284,14 @@ class ErrorRetry extends StatelessWidget {
         icon: Icons.wifi_off_rounded,
         title: 'Something went wrong',
         text: message,
-        action: FilledButton.icon(onPressed: onRetry, icon: const Icon(Icons.refresh), label: const Text('Try again')),
+        action: FilledButton.icon(onPressed: onRetry, icon: Icon(Icons.refresh), label: Text('Try again')),
       );
 }
 
 class Loading extends StatelessWidget {
   const Loading({super.key});
   @override
-  Widget build(BuildContext context) => const Center(child: CircularProgressIndicator(color: ZColors.brand));
+  Widget build(BuildContext context) => Center(child: CircularProgressIndicator(color: ZColors.brand));
 }
 
 /// Grid card for a member: photo, name, age, country flag, distance and Smart Match score,
@@ -308,13 +313,13 @@ class MemberCard extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20), boxShadow: zShadow(.06)),
+        decoration: BoxDecoration(color: ZColors.card, borderRadius: BorderRadius.circular(20), boxShadow: zShadow(.06)),
         clipBehavior: Clip.antiAlias,
         child: Column(children: [
           Expanded(
             child: Stack(fit: StackFit.expand, children: [
               NetImg(url: m.thumb, name: m.name, seed: m.id, cacheWidth: (width * dpr).round().clamp(200, 700)),
-              const Positioned.fill(
+              Positioned.fill(
                 child: IgnorePointer(
                   child: DecoratedBox(
                     decoration: BoxDecoration(
@@ -332,12 +337,12 @@ class MemberCard extends StatelessWidget {
                     tag!
                   else if (m.score != null && !m.gated)
                     ScoreBadge(score: m.score!),
-                  const Spacer(),
+                  Spacer(),
                   if (m.online && !m.gated)
                     Container(
                       width: 12,
                       height: 12,
-                      decoration: BoxDecoration(color: const Color(0xFF22C55E), shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 2)),
+                      decoration: BoxDecoration(color: Color(0xFF22C55E), shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 2)),
                     ),
                 ]),
               ),
@@ -349,25 +354,25 @@ class MemberCard extends StatelessWidget {
                   Row(children: [
                     Flexible(
                       child: Text(m.gated ? 'Someone special' : m.nameAge,
-                          maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16, letterSpacing: -.2)),
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16, letterSpacing: -.2)),
                     ),
-                    if (m.verified && !m.gated) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.verified_rounded, color: Color(0xFF60B8FF), size: 16)),
+                    if (m.verified && !m.gated) Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.verified_rounded, color: Color(0xFF60B8FF), size: 16)),
                   ]),
-                  const SizedBox(height: 3),
+                  SizedBox(height: 3),
                   Text(m.gated ? 'Premium to reveal' : '${m.flag}  ${place.isEmpty ? 'Somewhere on Earth' : place}',
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white.withValues(alpha: .92), fontSize: 12.5, fontWeight: FontWeight.w500)),
                   if (!m.gated && m.distanceText != null) ...[
-                    const SizedBox(height: 6),
+                    SizedBox(height: 6),
                     GlassPill(icon: Icons.near_me_rounded, text: '${m.distanceText} away'),
                   ],
                 ]),
               ),
-              if (m.gated) const Center(child: Icon(Icons.lock_rounded, color: Colors.white, size: 34)),
+              if (m.gated) Center(child: Icon(Icons.lock_rounded, color: Colors.white, size: 34)),
             ]),
           ),
           if (onLike != null || onMessage != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+              padding: EdgeInsets.fromLTRB(8, 8, 8, 8),
               child: Row(children: [
                 if (onLike != null)
                   Expanded(
@@ -379,7 +384,7 @@ class MemberCard extends StatelessWidget {
                       onTap: m.liked ? null : onLike,
                     ),
                   ),
-                if (onLike != null && onMessage != null) const SizedBox(width: 8),
+                if (onLike != null && onMessage != null) SizedBox(width: 8),
                 if (onMessage != null) Expanded(child: _CardAction(icon: Icons.chat_bubble_outline_rounded, label: 'Chat', color: ZColors.violet, onTap: onMessage)),
               ]),
             ),
@@ -410,7 +415,7 @@ class _CardAction extends StatelessWidget {
           height: 38,
           child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             Icon(icon, size: 18, color: filled ? Colors.white : color),
-            const SizedBox(width: 6),
+            SizedBox(width: 6),
             Text(label, style: TextStyle(color: filled ? Colors.white : color, fontWeight: FontWeight.w700, fontSize: 13.5)),
           ]),
         ),
@@ -427,16 +432,16 @@ class ScoreBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final hot = score >= 80;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      padding: EdgeInsets.symmetric(horizontal: 9, vertical: 5),
       decoration: BoxDecoration(
         gradient: hot ? zGradient : null,
         color: hot ? null : Colors.black.withValues(alpha: .45),
         borderRadius: BorderRadius.circular(20),
       ),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 13),
-        const SizedBox(width: 4),
-        Text('$score% match', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 11.5)),
+        Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 13),
+        SizedBox(width: 4),
+        Text('$score% match', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 11.5)),
       ]),
     );
   }
@@ -449,12 +454,12 @@ class GlassPill extends StatelessWidget {
   const GlassPill({super.key, required this.icon, required this.text});
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(color: Colors.white.withValues(alpha: .2), borderRadius: BorderRadius.circular(20)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(icon, color: Colors.white, size: 12),
-          const SizedBox(width: 4),
-          Flexible(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 11.5))),
+          SizedBox(width: 4),
+          Flexible(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 11.5))),
         ]),
       );
 }
@@ -469,7 +474,7 @@ class SliverSkeletonGrid extends StatefulWidget {
 }
 
 class _SliverSkeletonGridState extends State<SliverSkeletonGrid> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat(reverse: true);
+  late final AnimationController _c = AnimationController(vsync: this, duration: Duration(milliseconds: 900))..repeat(reverse: true);
 
   @override
   void dispose() {
@@ -480,7 +485,7 @@ class _SliverSkeletonGridState extends State<SliverSkeletonGrid> with SingleTick
   @override
   Widget build(BuildContext context) {
     return SliverPadding(
-      padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
+      padding: EdgeInsets.fromLTRB(14, 6, 14, 14),
       sliver: SliverGrid(
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 12, crossAxisSpacing: 12, childAspectRatio: widget.aspect),
         delegate: SliverChildBuilderDelegate(
@@ -536,34 +541,34 @@ Future<void> showMatchDialog(BuildContext context, Member other) {
     context: context,
     builder: (ctx) => Dialog(
       backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.all(22),
+      insetPadding: EdgeInsets.all(22),
       child: Container(
-        padding: const EdgeInsets.fromLTRB(22, 30, 22, 18),
+        padding: EdgeInsets.fromLTRB(22, 30, 22, 18),
         decoration: BoxDecoration(gradient: zGradient, borderRadius: BorderRadius.circular(30)),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Text("It's a Match!", style: TextStyle(color: Colors.white, fontSize: 36, fontWeight: FontWeight.w900, fontStyle: FontStyle.italic)),
-          const SizedBox(height: 6),
-          Text('You and ${other.name} like each other.', textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 15)),
-          const SizedBox(height: 24),
+          Text("It's a Match!", style: TextStyle(color: Colors.white, fontSize: 36, fontWeight: FontWeight.w900, fontStyle: FontStyle.italic)),
+          SizedBox(height: 6),
+          Text('You and ${other.name} like each other.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 15)),
+          SizedBox(height: 24),
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             Container(
                 decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 4)),
                 child: ZAvatar(url: me.myPhoto, name: me.myName, seed: me.myId, size: 104)),
             Transform.translate(
-              offset: const Offset(0, 0),
+              offset: Offset(0, 0),
               child: Container(
                 width: 48,
                 height: 48,
-                margin: const EdgeInsets.symmetric(horizontal: 6),
-                decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                child: const Icon(Icons.favorite, color: ZColors.brand),
+                margin: EdgeInsets.symmetric(horizontal: 6),
+                decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                child: Icon(Icons.favorite, color: ZColors.brand),
               ),
             ),
             Container(
                 decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 4)),
                 child: ZAvatar(url: other.photo, name: other.name, seed: other.id, size: 104)),
           ]),
-          const SizedBox(height: 26),
+          SizedBox(height: 26),
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
@@ -572,11 +577,11 @@ Future<void> showMatchDialog(BuildContext context, Member other) {
                 Navigator.pop(ctx);
                 push(context, ChatScreen(userId: other.id, preview: other));
               },
-              icon: const Icon(Icons.chat_bubble_rounded),
-              label: const Text('Send a message'),
+              icon: Icon(Icons.chat_bubble_rounded),
+              label: Text('Send a message'),
             ),
           ),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Keep exploring', style: TextStyle(color: Colors.white))),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Keep exploring', style: TextStyle(color: Colors.white))),
         ]),
       ),
     ),
@@ -587,31 +592,31 @@ Future<void> showMatchDialog(BuildContext context, Member other) {
 Future<void> showPremiumUpsell(BuildContext context, String message) {
   return showModalBottomSheet(
     context: context,
-    backgroundColor: Colors.white,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+    backgroundColor: ZColors.card,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
     builder: (ctx) => SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 26, 24, 16),
+        padding: EdgeInsets.fromLTRB(24, 26, 24, 16),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Container(
               width: 70,
               height: 70,
               decoration: BoxDecoration(gradient: zGoldGradient, borderRadius: BorderRadius.circular(22)),
-              child: const Icon(Icons.workspace_premium_rounded, color: Colors.white, size: 38)),
-          const SizedBox(height: 16),
-          const Text('Go further with Premium', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
-          const SizedBox(height: 8),
-          Text(message, textAlign: TextAlign.center, style: const TextStyle(color: ZColors.muted, height: 1.4)),
-          const SizedBox(height: 20),
+              child: Icon(Icons.workspace_premium_rounded, color: Colors.white, size: 38)),
+          SizedBox(height: 16),
+          Text('Go further with Premium', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+          SizedBox(height: 8),
+          Text(message, textAlign: TextAlign.center, style: TextStyle(color: ZColors.muted, height: 1.4)),
+          SizedBox(height: 20),
           GradientButton(
               label: 'See Premium plans',
               icon: Icons.workspace_premium_rounded,
               gradient: zGoldGradient,
               onPressed: () {
                 Navigator.pop(ctx);
-                push(context, const PremiumScreen());
+                push(context, PremiumScreen());
               }),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Maybe later')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Maybe later')),
         ]),
       ),
     ),
@@ -623,8 +628,8 @@ Future<String?> pickFromList(BuildContext context, String title, List<String> it
   return showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.white,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+    backgroundColor: ZColors.card,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
     builder: (ctx) => _SearchList(title: title, items: items, current: current, clearLabel: clearLabel),
   );
 }
@@ -648,25 +653,25 @@ class _SearchListState extends State<_SearchList> {
       height: MediaQuery.of(context).size.height * .8,
       child: Column(children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-          child: Text(widget.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          padding: EdgeInsets.fromLTRB(20, 20, 20, 8),
+          child: Text(widget.title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          padding: EdgeInsets.symmetric(horizontal: 16, vertical: 6),
           child: TextField(
             autofocus: false,
-            decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search'),
+            decoration: InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search'),
             onChanged: (v) => setState(() => q = v),
           ),
         ),
         if (widget.clearLabel != null)
-          ListTile(leading: const Icon(Icons.public), title: Text(widget.clearLabel!), onTap: () => Navigator.pop(context, '')),
+          ListTile(leading: Icon(Icons.public), title: Text(widget.clearLabel!), onTap: () => Navigator.pop(context, '')),
         Expanded(
           child: ListView.builder(
             itemCount: list.length,
             itemBuilder: (_, i) => ListTile(
               title: Text(list[i]),
-              trailing: list[i] == widget.current ? const Icon(Icons.check_circle, color: ZColors.brand) : null,
+              trailing: list[i] == widget.current ? Icon(Icons.check_circle, color: ZColors.brand) : null,
               onTap: () => Navigator.pop(context, list[i]),
             ),
           ),
@@ -686,40 +691,42 @@ bool requireAuth(BuildContext context, [String reason = 'Create a free account o
 Future<void> showAuthSheet(BuildContext context, String reason) {
   return showModalBottomSheet(
     context: context,
-    backgroundColor: Colors.white,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+    backgroundColor: ZColors.card,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
     builder: (ctx) => SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 26, 24, 14),
+        padding: EdgeInsets.fromLTRB(24, 26, 24, 14),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ClipRRect(borderRadius: BorderRadius.circular(20), child: Image.asset('assets/images/logo.png', width: 68, height: 68)),
-          const SizedBox(height: 14),
-          const Text('Join ZAVENTRA', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w900)),
-          const SizedBox(height: 8),
-          Text(reason, textAlign: TextAlign.center, style: const TextStyle(color: ZColors.muted, height: 1.4)),
-          const SizedBox(height: 22),
+          SizedBox(height: 14),
+          Text('Join ZAVENTRA', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w900)),
+          SizedBox(height: 8),
+          Text(reason, textAlign: TextAlign.center, style: TextStyle(color: ZColors.muted, height: 1.4)),
+          SizedBox(height: 22),
+          GoogleSignInButton(onDone: () => Navigator.of(context).popUntil((r) => r.isFirst)),
+          if (asStr(context.read<AppState>().config['google_client_id']) != null) SizedBox(height: 10),
           GradientButton(
             label: 'Create free account',
             icon: Icons.favorite_rounded,
             onPressed: () {
               Navigator.pop(ctx);
-              push(context, const RegisterScreen());
+              push(context, RegisterScreen());
             },
           ),
-          const SizedBox(height: 10),
+          SizedBox(height: 10),
           SizedBox(
             width: double.infinity,
             height: 52,
             child: OutlinedButton(
               onPressed: () {
                 Navigator.pop(ctx);
-                push(context, const LoginScreen());
+                push(context, LoginScreen());
               },
-              child: const Text('I already have an account'),
+              child: Text('I already have an account'),
             ),
           ),
-          const SizedBox(height: 6),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Keep browsing')),
+          SizedBox(height: 6),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Keep browsing')),
         ]),
       ),
     ),
@@ -740,9 +747,9 @@ class GuestPrompt extends StatelessWidget {
       title: title,
       text: text,
       action: Column(mainAxisSize: MainAxisSize.min, children: [
-        SizedBox(width: 260, child: GradientButton(label: 'Create free account', onPressed: () => push(context, const RegisterScreen()))),
-        const SizedBox(height: 8),
-        TextButton(onPressed: () => push(context, const LoginScreen()), child: const Text('Log in')),
+        SizedBox(width: 260, child: GradientButton(label: 'Create free account', onPressed: () => push(context, RegisterScreen()))),
+        SizedBox(height: 8),
+        TextButton(onPressed: () => push(context, LoginScreen()), child: Text('Log in')),
       ]),
     );
   }

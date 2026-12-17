@@ -27,7 +27,7 @@ class MeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
-    if (!s.loggedIn) return const _GuestMe();
+    if (!s.loggedIn) return _GuestMe();
     final u = s.user ?? {};
     final completeness = asInt(u['completeness']) ?? 0;
     final vibe = u['vibe'] is Map ? asStr((u['vibe'] as Map)['key']) : null;
@@ -39,12 +39,12 @@ class MeScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('My ZAVENTRA'),
-        actions: [IconButton(icon: const Icon(Icons.settings_outlined), onPressed: () => push(context, const SettingsScreen()))],
+        title: Text('My ZAVENTRA'),
+        actions: [IconButton(icon: Icon(Icons.settings_outlined), onPressed: () => push(context, SettingsScreen()))],
       ),
       body: RefreshIndicator(
         onRefresh: () => s.refreshMe(),
-        child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 30), children: [
+        child: ListView(padding: EdgeInsets.fromLTRB(16, 4, 16, 30), children: [
           ZCard(
             child: Column(children: [
               Stack(alignment: Alignment.center, children: [
@@ -55,27 +55,27 @@ class MeScreen extends StatelessWidget {
                 ),
                 ZAvatar(url: s.myPhoto, name: s.myName, seed: s.myId, size: 100),
               ]),
-              const SizedBox(height: 12),
+              SizedBox(height: 12),
               Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                Flexible(child: Text('${s.myName}${u['age'] != null ? ', ${u['age']}' : ''}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900))),
-                if (verified) const Padding(padding: EdgeInsets.only(left: 6), child: Icon(Icons.verified, color: ZColors.blue)),
-                if (s.isPremium) const Padding(padding: EdgeInsets.only(left: 8), child: PremiumBadge()),
+                Flexible(child: Text('${s.myName}${u['age'] != null ? ', ${u['age']}' : ''}', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900))),
+                if (verified) Padding(padding: EdgeInsets.only(left: 6), child: Icon(Icons.verified, color: ZColors.blue)),
+                if (s.isPremium) Padding(padding: EdgeInsets.only(left: 8), child: PremiumBadge()),
               ]),
-              const SizedBox(height: 4),
-              Text('Profile $completeness% complete · ${asInt(u['profile_views']) ?? 0} views', style: const TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 14),
+              SizedBox(height: 4),
+              Text('Profile $completeness% complete · ${asInt(u['profile_views']) ?? 0} views', style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600)),
+              SizedBox(height: 14),
               Row(children: [
-                Expanded(child: OutlinedButton.icon(onPressed: () => push(context, ProfileScreen(userId: s.myId)), icon: const Icon(Icons.visibility_outlined), label: const Text('Preview'))),
-                const SizedBox(width: 10),
-                Expanded(child: FilledButton.icon(onPressed: () => push(context, const EditProfileScreen()), icon: const Icon(Icons.edit_outlined), label: const Text('Edit profile'))),
+                Expanded(child: OutlinedButton.icon(onPressed: () => push(context, ProfileScreen(userId: s.myId)), icon: Icon(Icons.visibility_outlined), label: Text('Preview'))),
+                SizedBox(width: 10),
+                Expanded(child: FilledButton.icon(onPressed: () => push(context, EditProfileScreen()), icon: Icon(Icons.edit_outlined), label: Text('Edit profile'))),
               ]),
             ]),
           ),
           ZCard(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const SectionTitle("Today's vibe", icon: Icons.mood_rounded),
-              const Text('Tell people what you are up for. Lasts 24 hours — others can filter Discover by vibe.', style: TextStyle(color: ZColors.muted, fontSize: 13)),
-              const SizedBox(height: 12),
+              SectionTitle("Today's vibe", icon: Icons.mood_rounded),
+              Text('Tell people what you are up for. Lasts 24 hours — others can filter Discover by vibe.', style: TextStyle(color: ZColors.muted, fontSize: 13)),
+              SizedBox(height: 12),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 ...s.vibes.entries.map((e) => ChoiceChip(
                       label: Text(e.value),
@@ -85,40 +85,40 @@ class MeScreen extends StatelessWidget {
               ]),
             ]),
           ),
-          const _AutoMatchCard(),
+          _AutoMatchCard(),
           if (asBool(kind['badge']) || asInt(kind['reply_rate']) != null)
             ZCard(
-              color: const Color(0xFFE7F8EE),
+              color: ZColors.tint(Color(0xFFE7F8EE)),
               child: Row(children: [
-                const Text('💚', style: TextStyle(fontSize: 28)),
-                const SizedBox(width: 12),
+                Text('💚', style: TextStyle(fontSize: 28)),
+                SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     asBool(kind['badge'])
                         ? 'You have the Kind Replier badge! You reply to ${asInt(kind['reply_rate'])}% of first messages.'
                         : 'You reply to ${asInt(kind['reply_rate'])}% of first messages. Reach 70% to earn the Kind Replier badge.',
-                    style: const TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF166534)),
+                    style: TextStyle(fontWeight: FontWeight.w600, color: ZColors.greenText),
                   ),
                 ),
               ]),
             ),
           _tile(context, Icons.science_rounded, 'Values DNA', dnaDone == 0 ? 'Take the 1-minute quiz to unlock match %' : '$dnaDone of ${s.dnaQuestions.isEmpty ? 12 : s.dnaQuestions.length} answered',
-              () => push(context, const DnaScreen())),
-          _tile(context, Icons.bolt_rounded, 'Daily Spark', 'Answer today’s question and see everyone else’s', () => push(context, const SparkScreen()), color: ZColors.gold),
+              () => push(context, DnaScreen())),
+          _tile(context, Icons.bolt_rounded, 'Daily Spark', 'Answer today’s question and see everyone else’s', () => push(context, SparkScreen()), color: ZColors.gold),
           _tile(context, Icons.workspace_premium_rounded, 'Premium',
               s.isPremium
                   ? 'Active until ${_date(u['premium_until'])}'
                   : s.messagesLeft >= 0
                       ? '${s.messagesLeft} of ${s.freeMessageLimit} free messages left · unlimited chats with Premium'
                       : 'Unlimited messages, see who likes you & more',
-              () => push(context, const PremiumScreen()), color: ZColors.gold),
+              () => push(context, PremiumScreen()), color: ZColors.gold),
           _tile(context, Icons.verified_rounded, 'Get verified', verified ? 'Verified ✓' : verification == 'pending' ? 'Your selfie is being reviewed' : 'Earn the blue badge with a quick selfie',
-              verified ? null : () => push(context, const VerifyScreen()), color: ZColors.blue),
-          _tile(context, Icons.shield_moon_rounded, 'Safe Date', 'Share your date plans with someone you trust', () => push(context, const SafeDatesScreen()), color: ZColors.ok),
+              verified ? null : () => push(context, VerifyScreen()), color: ZColors.blue),
+          _tile(context, Icons.shield_moon_rounded, 'Safe Date', 'Share your date plans with someone you trust', () => push(context, SafeDatesScreen()), color: ZColors.ok),
           _tile(context, Icons.notifications_none_rounded, 'Notifications', s.unreadNotifications > 0 ? '${s.unreadNotifications} new' : 'Likes, matches and visitors',
-              () => push(context, const NotificationsScreen())),
+              () => push(context, NotificationsScreen())),
           _tile(context, Icons.health_and_safety_outlined, 'Safety tips', 'How to date safely online', () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=safety'), mode: LaunchMode.externalApplication)),
-          _tile(context, Icons.settings_outlined, 'Settings & privacy', 'Soul First, incognito, password, blocked members', () => push(context, const SettingsScreen())),
+          _tile(context, Icons.settings_outlined, 'Settings & privacy', 'Soul First, incognito, password, blocked members', () => push(context, SettingsScreen())),
         ]),
       ),
     );
@@ -142,8 +142,8 @@ class MeScreen extends StatelessWidget {
 
   Widget _tile(BuildContext context, IconData icon, String title, String sub, VoidCallback? onTap, {Color color = ZColors.brand}) {
     return ZCard(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      margin: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      margin: EdgeInsets.only(bottom: 10),
       onTap: onTap,
       child: Row(children: [
         Container(
@@ -152,15 +152,15 @@ class MeScreen extends StatelessWidget {
           decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(14)),
           child: Icon(icon, color: color),
         ),
-        const SizedBox(width: 14),
+        SizedBox(width: 14),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
-            const SizedBox(height: 2),
-            Text(sub, style: const TextStyle(color: ZColors.muted, fontSize: 13)),
+            Text(title, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
+            SizedBox(height: 2),
+            Text(sub, style: TextStyle(color: ZColors.muted, fontSize: 13)),
           ]),
         ),
-        if (onTap != null) const Icon(Icons.chevron_right_rounded, color: ZColors.muted),
+        if (onTap != null) Icon(Icons.chevron_right_rounded, color: ZColors.muted),
       ]),
     );
   }
@@ -195,25 +195,25 @@ class _VerifyScreenState extends State<VerifyScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Get verified')),
-      body: ListView(padding: const EdgeInsets.all(22), children: [
+      appBar: AppBar(title: Text('Get verified')),
+      body: ListView(padding: EdgeInsets.all(22), children: [
         Center(
           child: Container(
             width: 120,
             height: 120,
             decoration: BoxDecoration(color: ZColors.blue.withValues(alpha: .12), shape: BoxShape.circle),
-            child: const Center(child: Text('✌️', style: TextStyle(fontSize: 60))),
+            child: Center(child: Text('✌️', style: TextStyle(fontSize: 60))),
           ),
         ),
-        const SizedBox(height: 22),
-        const Text('Show us it’s really you', textAlign: TextAlign.center, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
-        const SizedBox(height: 10),
-        const Text(
+        SizedBox(height: 22),
+        Text('Show us it’s really you', textAlign: TextAlign.center, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
+        SizedBox(height: 10),
+        Text(
           'Take a selfie while showing two fingers (✌️) next to your face. A moderator compares it with your profile photos. The selfie is never shown on your profile and is deleted after review.',
           textAlign: TextAlign.center,
           style: TextStyle(color: ZColors.muted, height: 1.45),
         ),
-        const SizedBox(height: 28),
+        SizedBox(height: 28),
         GradientButton(label: 'Take my selfie', icon: Icons.camera_alt_rounded, loading: _busy, onPressed: _take),
       ]),
     );
@@ -263,17 +263,17 @@ class _AutoMatchCardState extends State<_AutoMatchCard> {
     return ZCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Text('📍', style: TextStyle(fontSize: 24)),
-          const SizedBox(width: 10),
-          const Expanded(child: Text('Auto-match nearby', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5))),
-          if (_busy) const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+          Text('📍', style: TextStyle(fontSize: 24)),
+          SizedBox(width: 10),
+          Expanded(child: Text('Auto-match nearby', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5))),
+          if (_busy) SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
           Switch(value: on, onChanged: _busy ? null : (v) => _save(v, km)),
         ]),
-        const Text('When someone near you also has this on and you fit each other’s age, gender and country preferences, we match you automatically — no swiping needed.',
+        Text('When someone near you also has this on and you fit each other’s age, gender and country preferences, we match you automatically — no swiping needed.',
             style: TextStyle(color: ZColors.muted, fontSize: 13, height: 1.35)),
         if (on) ...[
-          const SizedBox(height: 8),
-          Text('Within ${km.round()} km', style: const TextStyle(fontWeight: FontWeight.w700)),
+          SizedBox(height: 8),
+          Text('Within ${km.round()} km', style: TextStyle(fontWeight: FontWeight.w700)),
           Slider(
             value: km,
             min: 1,
@@ -303,50 +303,50 @@ class _GuestMe extends StatelessWidget {
     ];
     return Scaffold(
       body: Container(
-        decoration: const BoxDecoration(gradient: zNightGradient),
+        decoration: BoxDecoration(gradient: zNightGradient),
         child: SafeArea(
-          child: ListView(padding: const EdgeInsets.fromLTRB(24, 28, 24, 24), children: [
+          child: ListView(padding: EdgeInsets.fromLTRB(24, 28, 24, 24), children: [
             Row(children: [
               ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.asset('assets/images/logo.png', width: 46, height: 46)),
-              const SizedBox(width: 12),
-              const Text('ZAVENTRA', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 3)),
+              SizedBox(width: 12),
+              Text('ZAVENTRA', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 3)),
             ]),
-            const SizedBox(height: 30),
-            const Text('Meet someone\nworth meeting.', style: TextStyle(color: Colors.white, fontSize: 36, height: 1.1, fontWeight: FontWeight.w900)),
-            const SizedBox(height: 12),
+            SizedBox(height: 30),
+            Text('Meet someone\nworth meeting.', style: TextStyle(color: Colors.white, fontSize: 36, height: 1.1, fontWeight: FontWeight.w900)),
+            SizedBox(height: 12),
             Text('Create your free profile to like, match and chat with real people around the world.',
                 style: TextStyle(color: Colors.white.withValues(alpha: .85), fontSize: 15.5, height: 1.45)),
-            const SizedBox(height: 26),
+            SizedBox(height: 26),
             ...features.map((f) => Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
+                  padding: EdgeInsets.only(bottom: 14),
                   child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(f[0], style: const TextStyle(fontSize: 26)),
-                    const SizedBox(width: 14),
+                    Text(f[0], style: TextStyle(fontSize: 26)),
+                    SizedBox(width: 14),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(f[1], style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15.5)),
+                        Text(f[1], style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15.5)),
                         Text(f[2], style: TextStyle(color: Colors.white.withValues(alpha: .75), fontSize: 13.5, height: 1.35)),
                       ]),
                     ),
                   ]),
                 )),
-            const SizedBox(height: 18),
-            GradientButton(label: 'Create free account', icon: Icons.favorite_rounded, onPressed: () => push(context, const RegisterScreen())),
-            const SizedBox(height: 12),
+            SizedBox(height: 18),
+            GradientButton(label: 'Create free account', icon: Icons.favorite_rounded, onPressed: () => push(context, RegisterScreen())),
+            SizedBox(height: 12),
             SizedBox(
               height: 54,
               child: OutlinedButton(
                 style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: BorderSide(color: Colors.white.withValues(alpha: .5), width: 1.5)),
-                onPressed: () => push(context, const LoginScreen()),
-                child: const Text('Log in'),
+                onPressed: () => push(context, LoginScreen()),
+                child: Text('Log in'),
               ),
             ),
-            const SizedBox(height: 16),
+            SizedBox(height: 16),
             Wrap(alignment: WrapAlignment.center, spacing: 6, children: [
-              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=safety'), mode: LaunchMode.externalApplication), child: const Text('Safety tips', style: TextStyle(color: Colors.white70))),
-              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=terms'), mode: LaunchMode.externalApplication), child: const Text('Terms', style: TextStyle(color: Colors.white70))),
-              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=child_safety'), mode: LaunchMode.externalApplication), child: const Text('Child safety', style: TextStyle(color: Colors.white70))),
-              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=privacy'), mode: LaunchMode.externalApplication), child: const Text('Privacy', style: TextStyle(color: Colors.white70))),
+              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=safety'), mode: LaunchMode.externalApplication), child: Text('Safety tips', style: TextStyle(color: Colors.white70))),
+              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=terms'), mode: LaunchMode.externalApplication), child: Text('Terms', style: TextStyle(color: Colors.white70))),
+              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=child_safety'), mode: LaunchMode.externalApplication), child: Text('Child safety', style: TextStyle(color: Colors.white70))),
+              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=privacy'), mode: LaunchMode.externalApplication), child: Text('Privacy', style: TextStyle(color: Colors.white70))),
             ]),
           ]),
         ),

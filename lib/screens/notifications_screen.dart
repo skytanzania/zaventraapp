@@ -68,13 +68,13 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final t = asStr(n['type']) ?? '';
     final uid = asInt(n['user_id']);
     if (asBool(n['gated'])) {
-      push(context, const PremiumScreen());
+      push(context, PremiumScreen());
     } else if (uid != null) {
       push(context, ProfileScreen(userId: uid));
     } else if (t.startsWith('photo') || t == 'verification_rejected') {
-      push(context, const EditProfileScreen());
+      push(context, EditProfileScreen());
     } else if (t == 'premium' || t == 'payment_rejected') {
-      push(context, const PremiumScreen());
+      push(context, PremiumScreen());
     }
   }
 
@@ -82,29 +82,29 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Widget build(BuildContext context) {
     final l = _list;
     return Scaffold(
-      appBar: AppBar(title: const Text('Notifications')),
+      appBar: AppBar(title: Text('Notifications')),
       body: _error != null
           ? ErrorRetry(message: _error!, onRetry: () {
               setState(() => _error = null);
               _load();
             })
           : l == null
-              ? const Loading()
+              ? Loading()
               : l.isEmpty
-                  ? const EmptyState(icon: Icons.notifications_none_rounded, title: "You're all caught up", text: 'Likes, matches and visitors will show up here.')
+                  ? EmptyState(icon: Icons.notifications_none_rounded, title: "You're all caught up", text: 'Likes, matches and visitors will show up here.')
                   : RefreshIndicator(
                       onRefresh: _load,
                       child: ListView.separated(
                         itemCount: l.length,
-                        separatorBuilder: (_, __) => const Divider(height: 1, color: ZColors.line),
+                        separatorBuilder: (_, __) => Divider(height: 1, color: ZColors.line),
                         itemBuilder: (_, i) {
                           final n = l[i];
                           final type = asStr(n['type']) ?? '';
                           final gated = asBool(n['gated']);
                           final photo = asStr(n['photo']);
                           return ListTile(
-                            tileColor: asBool(n['read']) ? null : const Color(0xFFFDF3F8),
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+                            tileColor: asBool(n['read']) ? null : ZColors.tint(Color(0xFFFDF3F8)),
+                            contentPadding: EdgeInsets.symmetric(horizontal: 18, vertical: 6),
                             leading: photo != null && !gated
                                 ? ZAvatar(url: photo, name: asStr(n['name']), seed: asInt(n['user_id']) ?? 0, size: 50)
                                 : CircleAvatar(
@@ -112,8 +112,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                     backgroundColor: ZColors.soft,
                                     child: Icon(gated ? Icons.lock_rounded : _icon(type), color: ZColors.brand),
                                   ),
-                            title: Text(asStr(n['text']) ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5)),
-                            subtitle: Text(timeAgo(n['ts']), style: const TextStyle(color: ZColors.muted, fontSize: 12)),
+                            title: Text(asStr(n['text']) ?? '', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5)),
+                            subtitle: Text(timeAgo(n['ts']), style: TextStyle(color: ZColors.muted, fontSize: 12)),
                             onTap: () => _tap(n),
                           );
                         },

@@ -68,7 +68,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     if (widget.focusPrefs) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final ctx = _prefsKey.currentContext;
-        if (ctx != null) Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 400));
+        if (ctx != null) Scrollable.ensureVisible(ctx, duration: Duration(milliseconds: 400));
       });
     }
   }
@@ -129,10 +129,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         await showDialog(
           context: context,
           builder: (c) => AlertDialog(
-            icon: const Icon(Icons.shield_rounded, color: ZColors.red, size: 40),
-            title: const Text('Photo not accepted'),
+            icon: Icon(Icons.shield_rounded, color: ZColors.red, size: 40),
+            title: Text('Photo not accepted'),
             content: Text(e.message),
-            actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+            actions: [FilledButton(onPressed: () => Navigator.pop(c), child: Text('OK'))],
           ),
         );
       } else {
@@ -148,18 +148,18 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     final primary = asBool(p['primary']);
     final action = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      backgroundColor: ZColors.card,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (c) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           if (!approved)
             ListTile(
-              leading: const Icon(Icons.hourglass_top_rounded, color: ZColors.gold),
-              title: const Text('Under review'),
+              leading: Icon(Icons.hourglass_top_rounded, color: ZColors.gold),
+              title: Text('Under review'),
               subtitle: Text(asStr(p['note']) ?? 'Our moderators check every photo before it goes public.'),
             ),
-          if (approved && !primary) ListTile(leading: const Icon(Icons.star_rounded), title: const Text('Make main photo'), onTap: () => Navigator.pop(c, 'primary')),
-          ListTile(leading: const Icon(Icons.delete_outline, color: ZColors.red), title: const Text('Delete photo'), onTap: () => Navigator.pop(c, 'delete')),
+          if (approved && !primary) ListTile(leading: Icon(Icons.star_rounded), title: Text('Make main photo'), onTap: () => Navigator.pop(c, 'primary')),
+          ListTile(leading: Icon(Icons.delete_outline, color: ZColors.red), title: Text('Delete photo'), onTap: () => Navigator.pop(c, 'delete')),
         ]),
       ),
     );
@@ -179,7 +179,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
       if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) throw ApiException('Location permission was denied.');
-      final pos = await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.low));
+      final pos = await Geolocator.getCurrentPosition(locationSettings: LocationSettings(accuracy: LocationAccuracy.low));
       await Api.post('me/location', {'lat': pos.latitude, 'lng': pos.longitude});
       if (!mounted) return;
       await context.read<AppState>().refreshMe();
@@ -201,17 +201,17 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     final looking = s.assocOption('looking_for');
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Edit profile'),
-        actions: [TextButton(onPressed: _saving ? null : _save, child: const Text('Save', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)))],
+        title: Text('Edit profile'),
+        actions: [TextButton(onPressed: _saving ? null : _save, child: Text('Save', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)))],
       ),
-      body: ListView(controller: _scroll, padding: const EdgeInsets.fromLTRB(16, 4, 16, 40), children: [
+      body: ListView(controller: _scroll, padding: EdgeInsets.fromLTRB(16, 4, 16, 40), children: [
         ZCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             SectionTitle('Photos (${photos.length}/9)', icon: Icons.photo_library_outlined),
             GridView.count(
               crossAxisCount: 3,
               shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
+              physics: NeverScrollableScrollPhysics(),
               mainAxisSpacing: 10,
               crossAxisSpacing: 10,
               childAspectRatio: .8,
@@ -225,9 +225,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       child: Stack(fit: StackFit.expand, children: [
                         NetImg(url: asStr(p['url'])),
                         if (st != 'approved') Container(color: Colors.black.withValues(alpha: .45)),
-                        if (asBool(p['primary'])) const Positioned(top: 6, left: 6, child: Pill('Main', color: Colors.white, bg: ZColors.brand, fontSize: 11)),
+                        if (asBool(p['primary'])) Positioned(top: 6, left: 6, child: Pill('Main', color: Colors.white, bg: ZColors.brand, fontSize: 11)),
                         if (st != 'approved')
-                          const Center(child: Pill('Under review', icon: Icons.hourglass_top_rounded, color: Colors.white, bg: ZColors.gold, fontSize: 11)),
+                          Center(child: Pill('Under review', icon: Icons.hourglass_top_rounded, color: Colors.white, bg: ZColors.gold, fontSize: 11)),
                       ]),
                     ),
                   );
@@ -237,13 +237,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     onTap: _uploading ? null : _addPhoto,
                     child: Container(
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFBF8FD),
+                        color: ZColors.tint(Color(0xFFFBF8FD)),
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: const Color(0xFFDCCBEA), width: 2),
+                        border: Border.all(color: Color(0xFFDCCBEA), width: 2),
                       ),
                       child: _uploading
-                          ? const Center(child: CircularProgressIndicator(color: ZColors.brand))
-                          : const Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                          ? Center(child: CircularProgressIndicator(color: ZColors.brand))
+                          : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                               Icon(Icons.add_a_photo_outlined, color: ZColors.brand, size: 30),
                               SizedBox(height: 6),
                               Text('Add photo', style: TextStyle(color: ZColors.brand, fontWeight: FontWeight.w700)),
@@ -252,16 +252,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                   ),
               ],
             ),
-            const SizedBox(height: 12),
+            SizedBox(height: 12),
             Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(color: const Color(0xFFE7F8EE), borderRadius: BorderRadius.circular(12)),
-              child: const Row(children: [
-                Icon(Icons.shield_rounded, color: Color(0xFF166534), size: 20),
+              padding: EdgeInsets.all(10),
+              decoration: BoxDecoration(color: ZColors.tint(Color(0xFFE7F8EE)), borderRadius: BorderRadius.circular(12)),
+              child: Row(children: [
+                Icon(Icons.shield_rounded, color: ZColors.greenText, size: 20),
                 SizedBox(width: 8),
                 Expanded(
                   child: Text('Every photo is screened before anyone sees it. Nudity, sexual or graphic photos are never allowed.',
-                      style: TextStyle(color: Color(0xFF166534), fontSize: 12.5, fontWeight: FontWeight.w600)),
+                      style: TextStyle(color: ZColors.greenText, fontSize: 12.5, fontWeight: FontWeight.w600)),
                 ),
               ]),
             ),
@@ -269,9 +269,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         ),
         ZCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const SectionTitle('The basics', icon: Icons.badge_outlined),
-            TextField(controller: _t['name'], textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'First name')),
-            const SizedBox(height: 12),
+            SectionTitle('The basics', icon: Icons.badge_outlined),
+            TextField(controller: _t['name'], textCapitalization: TextCapitalization.words, decoration: InputDecoration(labelText: 'First name')),
+            SizedBox(height: 12),
             InkWell(
               borderRadius: BorderRadius.circular(16),
               onTap: () async {
@@ -285,42 +285,42 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 if (d != null) setState(() => _dob = d);
               },
               child: InputDecorator(
-                decoration: const InputDecoration(labelText: 'Date of birth'),
+                decoration: InputDecoration(labelText: 'Date of birth'),
                 child: Text(_dob == null ? 'Choose' : DateFormat('d MMMM yyyy').format(_dob!)),
               ),
             ),
-            const SizedBox(height: 12),
+            SizedBox(height: 12),
             _dropdown('I am a', _sel['gender'], genders, (v) => setState(() => _sel['gender'] = v)),
-            const SizedBox(height: 12),
+            SizedBox(height: 12),
             _dropdown('Interested in', _sel['looking_for'], looking, (v) => setState(() => _sel['looking_for'] = v)),
-            const SizedBox(height: 12),
+            SizedBox(height: 12),
             InkWell(
               borderRadius: BorderRadius.circular(16),
               onTap: () async {
                 final c = await pickFromList(context, 'Country', s.countries, current: _country);
                 if (c != null && c.isNotEmpty) setState(() => _country = c);
               },
-              child: InputDecorator(decoration: const InputDecoration(labelText: 'Country'), child: Text(_country ?? 'Choose')),
+              child: InputDecorator(decoration: InputDecoration(labelText: 'Country'), child: Text(_country ?? 'Choose')),
             ),
-            const SizedBox(height: 12),
-            TextField(controller: _t['city'], textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'City')),
-            const SizedBox(height: 10),
+            SizedBox(height: 12),
+            TextField(controller: _t['city'], textCapitalization: TextCapitalization.words, decoration: InputDecoration(labelText: 'City')),
+            SizedBox(height: 10),
             OutlinedButton.icon(
               onPressed: _locating ? null : _locate,
-              icon: _locating ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.my_location_rounded),
+              icon: _locating ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : Icon(Icons.my_location_rounded),
               label: Text(asBool(s.user?['has_location']) ? 'Update my location' : 'Use my location for distance'),
             ),
           ]),
         ),
         ZCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const SectionTitle('About you', icon: Icons.edit_note_rounded),
-            TextField(controller: _t['headline'], maxLength: 120, decoration: const InputDecoration(labelText: 'Headline', hintText: 'Coffee lover, weekend hiker…')),
-            const SizedBox(height: 6),
-            TextField(controller: _t['bio'], maxLength: 2000, maxLines: 6, minLines: 3, decoration: const InputDecoration(labelText: 'Bio', alignLabelWithHint: true)),
-            const SizedBox(height: 6),
-            const Text('Interests', style: TextStyle(fontWeight: FontWeight.w700, color: ZColors.muted)),
-            const SizedBox(height: 8),
+            SectionTitle('About you', icon: Icons.edit_note_rounded),
+            TextField(controller: _t['headline'], maxLength: 120, decoration: InputDecoration(labelText: 'Headline', hintText: 'Coffee lover, weekend hiker…')),
+            SizedBox(height: 6),
+            TextField(controller: _t['bio'], maxLength: 2000, maxLines: 6, minLines: 3, decoration: InputDecoration(labelText: 'Bio', alignLabelWithHint: true)),
+            SizedBox(height: 6),
+            Text('Interests', style: TextStyle(fontWeight: FontWeight.w700, color: ZColors.muted)),
+            SizedBox(height: 8),
             Wrap(spacing: 8, runSpacing: 8, children: [
               ..._suggest.map((t) {
                 final on = _interests.any((x) => x.toLowerCase() == t.toLowerCase());
@@ -338,36 +338,36 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               }),
               ..._interests.where((i) => !_suggest.any((t) => t.toLowerCase() == i.toLowerCase())).map((i) => InputChip(label: Text(i), onDeleted: () => setState(() => _interests.remove(i)))),
               ActionChip(
-                avatar: const Icon(Icons.add, size: 18),
-                label: const Text('Other'),
+                avatar: Icon(Icons.add, size: 18),
+                label: Text('Other'),
                 onPressed: () async {
                   final c = TextEditingController();
                   final v = await showDialog<String>(
                     context: context,
                     builder: (d) => AlertDialog(
-                      title: const Text('Add interest'),
+                      title: Text('Add interest'),
                       content: TextField(controller: c, autofocus: true, maxLength: 30),
-                      actions: [FilledButton(onPressed: () => Navigator.pop(d, c.text.trim()), child: const Text('Add'))],
+                      actions: [FilledButton(onPressed: () => Navigator.pop(d, c.text.trim()), child: Text('Add'))],
                     ),
                   );
                   if (v != null && v.isNotEmpty && _interests.length < 15) setState(() => _interests.add(v));
                 },
               ),
             ]),
-            const SizedBox(height: 14),
-            TextField(controller: _t['languages'], decoration: const InputDecoration(labelText: 'Languages', hintText: 'English, Swahili, French')),
+            SizedBox(height: 14),
+            TextField(controller: _t['languages'], decoration: InputDecoration(labelText: 'Languages', hintText: 'English, Swahili, French')),
           ]),
         ),
         ZCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const SectionTitle('Details', icon: Icons.list_alt_rounded),
-            TextField(controller: _t['occupation'], decoration: const InputDecoration(labelText: 'Work / occupation')),
-            const SizedBox(height: 12),
-            TextField(controller: _t['height_cm'], keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Height (cm)')),
+            SectionTitle('Details', icon: Icons.list_alt_rounded),
+            TextField(controller: _t['occupation'], decoration: InputDecoration(labelText: 'Work / occupation')),
+            SizedBox(height: 12),
+            TextField(controller: _t['height_cm'], keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'Height (cm)')),
             ..._selectKeys.map((k) {
               final opts = s.listOption(k);
               return Padding(
-                padding: const EdgeInsets.only(top: 12),
+                padding: EdgeInsets.only(top: 12),
                 child: _dropdown(_selectLabels[k]!, _sel[k], {for (final o in opts) o: o}, (v) => setState(() => _sel[k] = v), allowEmpty: true),
               );
             }),
@@ -376,8 +376,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         ZCard(
           key: _prefsKey,
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const SectionTitle('Match preferences', icon: Icons.tune_rounded),
-            Text('Ages ${_ages.start.round()} – ${_ages.end.round()}', style: const TextStyle(fontWeight: FontWeight.w700)),
+            SectionTitle('Match preferences', icon: Icons.tune_rounded),
+            Text('Ages ${_ages.start.round()} – ${_ages.end.round()}', style: TextStyle(fontWeight: FontWeight.w700)),
             RangeSlider(
               values: _ages,
               min: 18,
@@ -392,7 +392,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 final c = await pickFromList(context, 'Show people from', s.countries, current: _prefCountry, clearLabel: 'Worldwide');
                 if (c != null) setState(() => _prefCountry = c.isEmpty ? null : c);
               },
-              child: InputDecorator(decoration: const InputDecoration(labelText: 'Show people from'), child: Text(_prefCountry ?? 'Worldwide 🌍')),
+              child: InputDecorator(decoration: InputDecoration(labelText: 'Show people from'), child: Text(_prefCountry ?? 'Worldwide 🌍')),
             ),
           ]),
         ),
@@ -408,7 +408,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       isExpanded: true,
       decoration: InputDecoration(labelText: label),
       items: [
-        if (allowEmpty) const DropdownMenuItem<String>(value: null, child: Text('—')),
+        if (allowEmpty) DropdownMenuItem<String>(value: null, child: Text('—')),
         ...items.entries.map((e) => DropdownMenuItem<String>(value: e.key, child: Text(e.value))),
       ],
       onChanged: onChanged,

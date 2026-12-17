@@ -16,23 +16,23 @@ class LikesScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!context.watch<AppState>().loggedIn) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Likes & interest')),
-        body: const GuestPrompt(icon: Icons.favorite_border_rounded, title: 'See who likes you', text: 'Create a free account to like people, get liked back and see who visited your profile.'),
+        appBar: AppBar(title: Text('Likes & interest')),
+        body: GuestPrompt(icon: Icons.favorite_border_rounded, title: 'See who likes you', text: 'Create a free account to like people, get liked back and see who visited your profile.'),
       );
     }
     return DefaultTabController(
       length: 4,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Likes & interest'),
-          bottom: const TabBar(
+          title: Text('Likes & interest'),
+          bottom: TabBar(
             isScrollable: true,
             tabAlignment: TabAlignment.start,
             labelStyle: TextStyle(fontWeight: FontWeight.w800),
             tabs: [Tab(text: 'Liked me'), Tab(text: 'Visitors'), Tab(text: 'Favorites'), Tab(text: 'I liked')],
           ),
         ),
-        body: const TabBarView(children: [_LikesTab('likes'), _LikesTab('visitors'), _LikesTab('favorites'), _LikesTab('sent')]),
+        body: TabBarView(children: [_LikesTab('likes'), _LikesTab('visitors'), _LikesTab('favorites'), _LikesTab('sent')]),
       ),
     );
   }
@@ -100,7 +100,7 @@ class _LikesTabState extends State<_LikesTab> with AutomaticKeepAliveClientMixin
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    if (_loading) return const Loading();
+    if (_loading) return Loading();
     if (_error != null) return ErrorRetry(message: _error!, onRetry: _load);
     const empty = {
       'likes': ['No new likes yet', 'Add great photos and take the Values DNA quiz to stand out.'],
@@ -112,38 +112,38 @@ class _LikesTabState extends State<_LikesTab> with AutomaticKeepAliveClientMixin
       onRefresh: _load,
       child: _items.isEmpty
           ? ListView(children: [
-              const SizedBox(height: 60),
+              SizedBox(height: 60),
               EmptyState(icon: Icons.favorite_border_rounded, title: empty[widget.tab]![0], text: empty[widget.tab]![1]),
             ])
           : CustomScrollView(slivers: [
               if (_gated)
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                    padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
                     child: ZCard(
-                      gradient: const LinearGradient(colors: [Color(0xFFF97316), ZColors.brand]),
-                      onTap: () => push(context, const PremiumScreen()).then((_) => _load()),
+                      gradient: LinearGradient(colors: [Color(0xFFF97316), ZColors.brand]),
+                      onTap: () => push(context, PremiumScreen()).then((_) => _load()),
                       child: Row(children: [
-                        const Icon(Icons.workspace_premium_rounded, color: Color(0xFFFDE68A), size: 34),
-                        const SizedBox(width: 12),
+                        Icon(Icons.workspace_premium_rounded, color: Color(0xFFFDE68A), size: 34),
+                        SizedBox(width: 12),
                         Expanded(
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                             Text(
                               widget.tab == 'likes'
                                   ? '${_items.length} ${_items.length == 1 ? 'person likes' : 'people like'} you'
                                   : '${_items.length} ${_items.length == 1 ? 'person' : 'people'} viewed your profile',
-                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16),
+                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16),
                             ),
-                            const Text('See exactly who with Premium — and match instantly.', style: TextStyle(color: Colors.white)),
+                            Text('See exactly who with Premium — and match instantly.', style: TextStyle(color: Colors.white)),
                           ]),
                         ),
-                        const Icon(Icons.chevron_right, color: Colors.white),
+                        Icon(Icons.chevron_right, color: Colors.white),
                       ]),
                     ),
                   ),
                 ),
               SliverPadding(
-                padding: const EdgeInsets.all(16),
+                padding: EdgeInsets.all(16),
                 sliver: SliverGrid(
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: 2,
@@ -159,26 +159,26 @@ class _LikesTabState extends State<_LikesTab> with AutomaticKeepAliveClientMixin
                       final type = asStr(it['type']);
                       return MemberCard(
                         m: m,
-                        tag: type == 'super' && !_gated ? const Pill('⭐ Super Like', color: Colors.white, bg: ZColors.blue) : null,
-                        onTap: () => _gated ? push(context, const PremiumScreen()).then((_) => _load()) : push(context, ProfileScreen(userId: m.id)).then((_) => _load()),
+                        tag: type == 'super' && !_gated ? Pill('⭐ Super Like', color: Colors.white, bg: ZColors.blue) : null,
+                        onTap: () => _gated ? push(context, PremiumScreen()).then((_) => _load()) : push(context, ProfileScreen(userId: m.id)).then((_) => _load()),
                         footer: widget.tab == 'likes' && !_gated
                             ? Padding(
-                                padding: const EdgeInsets.all(8),
+                                padding: EdgeInsets.all(8),
                                 child: Column(children: [
                                   if (note != null)
                                     Padding(
-                                      padding: const EdgeInsets.only(bottom: 6),
-                                      child: Text('✨ “$note”', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                                      padding: EdgeInsets.only(bottom: 6),
+                                      child: Text('✨ “$note”', maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
                                     ),
                                   Row(children: [
-                                    IconButton.outlined(visualDensity: VisualDensity.compact, onPressed: () => _respond(m, 'pass'), icon: const Icon(Icons.close, color: ZColors.red, size: 20)),
-                                    const SizedBox(width: 6),
+                                    IconButton.outlined(visualDensity: VisualDensity.compact, onPressed: () => _respond(m, 'pass'), icon: Icon(Icons.close, color: ZColors.red, size: 20)),
+                                    SizedBox(width: 6),
                                     Expanded(child: GradientButton(label: 'Like back', height: 40, onPressed: () => _respond(m, 'like'))),
                                   ]),
                                 ]),
                               )
                             : widget.tab == 'visitors' && !_gated
-                                ? Padding(padding: const EdgeInsets.all(8), child: Text('Visited ${timeAgo(it['at'])} ago', style: const TextStyle(color: ZColors.muted, fontSize: 12)))
+                                ? Padding(padding: EdgeInsets.all(8), child: Text('Visited ${timeAgo(it['at'])} ago', style: TextStyle(color: ZColors.muted, fontSize: 12)))
                                 : null,
                       );
                     },

@@ -46,3 +46,24 @@ define('GOOGLE_SERVICE_ACCOUNT_FILE', '');   // e.g. '/home/salesma/zaventra-goo
 // Optional: renewals/cancellations in real time. Pub/Sub push URL:
 // https://zaventra.salesmaster.co.tz/api.php?r=google/rtdn&key=YOUR_RANDOM_KEY
 define('GOOGLE_RTDN_KEY', '');
+
+/* ---------------------------------------------------------------------
+ *  SIGN IN WITH GOOGLE (app)
+ *  Google Cloud Console → APIs & Services → Credentials:
+ *   - an "Android" OAuth client (package tz.co.salesmaster.zaventra + your SHA-1 keys), and
+ *   - a "Web application" OAuth client — put ITS client ID below.
+ *  Leave empty to hide the "Continue with Google" button.
+ * --------------------------------------------------------------------- */
+define('GOOGLE_WEB_CLIENT_ID', '');   // e.g. '1234567890-abc.apps.googleusercontent.com'
+
+/* ---------------------------------------------------------------------
+ *  PUSH NOTIFICATIONS (Firebase Cloud Messaging)
+ *  Firebase console → Project settings → General → "Your apps" → Android app.
+ *  The service account must have the "Firebase Cloud Messaging API Admin" role.
+ *  If empty, FIREBASE_SERVICE_ACCOUNT_FILE falls back to GOOGLE_SERVICE_ACCOUNT_FILE.
+ * --------------------------------------------------------------------- */
+define('FIREBASE_PROJECT_ID', '');    // e.g. 'zaventra-518015'
+define('FIREBASE_API_KEY', '');       // "Web API key" / current_key
+define('FIREBASE_APP_ID', '');        // e.g. '1:1234567890:android:abc123'
+define('FIREBASE_SENDER_ID', '');     // project number, e.g. '1234567890'
+define('FIREBASE_SERVICE_ACCOUNT_FILE', '');

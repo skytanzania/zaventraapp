@@ -33,7 +33,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
   double _radius = 50;
   bool? _wasLoggedIn;
   Offset _drag = Offset.zero;
-  late final AnimationController _anim = AnimationController(vsync: this, duration: const Duration(milliseconds: 300));
+  late final AnimationController _anim = AnimationController(vsync: this, duration: Duration(milliseconds: 300));
   Animation<Offset>? _fly;
   bool _busy = false;
 
@@ -118,8 +118,8 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
       }
       final r = await showModalBottomSheet<double>(
         context: context,
-        backgroundColor: Colors.white,
-        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+        backgroundColor: ZColors.card,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
         builder: (ctx) => _RadiusSheet(initial: _radius),
       );
       if (r == null || !mounted) return;
@@ -235,8 +235,8 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
           _actions(),
           if (_likesLeft >= 0)
             Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Text('$_likesLeft free likes left today', style: const TextStyle(color: ZColors.muted, fontSize: 12.5, fontWeight: FontWeight.w600)),
+              padding: EdgeInsets.only(bottom: 6),
+              child: Text('$_likesLeft free likes left today', style: TextStyle(color: ZColors.muted, fontSize: 12.5, fontWeight: FontWeight.w600)),
             ),
         ]),
       ),
@@ -245,24 +245,24 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
 
   Widget _topBar(AppState s) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 10, 8, 4),
+      padding: EdgeInsets.fromLTRB(18, 10, 8, 4),
       child: Row(children: [
         ClipRRect(borderRadius: BorderRadius.circular(11), child: Image.asset('assets/images/logo.png', width: 36, height: 36)),
-        const SizedBox(width: 10),
-        const Text('ZAVENTRA', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: 2.2, color: ZColors.ink)),
-        const Spacer(),
-        IconButton(tooltip: 'Daily Spark', icon: const Icon(Icons.bolt_rounded, size: 28, color: ZColors.gold), onPressed: () => push(context, const SparkScreen())),
-        IconButton(tooltip: 'Search', icon: const Icon(Icons.search_rounded, size: 28), onPressed: () => push(context, const SearchScreen())),
+        SizedBox(width: 10),
+        Text('ZAVENTRA', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: 2.2, color: ZColors.ink)),
+        Spacer(),
+        IconButton(tooltip: 'Daily Spark', icon: Icon(Icons.bolt_rounded, size: 28, color: ZColors.gold), onPressed: () => push(context, SparkScreen())),
+        IconButton(tooltip: 'Search', icon: Icon(Icons.search_rounded, size: 28), onPressed: () => push(context, SearchScreen())),
         if (s.loggedIn)
           IconButton(
             tooltip: 'Notifications',
-            icon: Badge(isLabelVisible: s.unreadNotifications > 0, label: Text('${s.unreadNotifications}'), child: const Icon(Icons.notifications_none_rounded, size: 28)),
-            onPressed: () => push(context, const NotificationsScreen()),
+            icon: Badge(isLabelVisible: s.unreadNotifications > 0, label: Text('${s.unreadNotifications}'), child: Icon(Icons.notifications_none_rounded, size: 28)),
+            onPressed: () => push(context, NotificationsScreen()),
           )
         else
           Padding(
-            padding: const EdgeInsets.only(right: 6),
-            child: FilledButton(onPressed: () => showAuthSheet(context, 'Create a free account to like, match and chat.'), child: const Text('Sign in')),
+            padding: EdgeInsets.only(right: 6),
+            child: FilledButton(onPressed: () => showAuthSheet(context, 'Create a free account to like, match and chat.'), child: Text('Sign in')),
           ),
       ]),
     );
@@ -274,10 +274,10 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
       height: 46,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        padding: EdgeInsets.symmetric(horizontal: 14, vertical: 4),
         children: [
           Padding(
-            padding: const EdgeInsets.only(right: 8),
+            padding: EdgeInsets.only(right: 8),
             child: FilterChip(
               label: Text(_nearby ? '📍 Within ${_radius.round()} km' : '📍 Nearby'),
               selected: _nearby,
@@ -286,7 +286,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
           ),
           if (!s.loggedIn)
             ...s.assocOption('looking_for').entries.map((e) => Padding(
-                  padding: const EdgeInsets.only(right: 8),
+                  padding: EdgeInsets.only(right: 8),
                   child: ChoiceChip(
                     label: Text(e.value),
                     selected: s.guestLookingFor == e.key,
@@ -298,9 +298,9 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
                 )),
           if (s.loggedIn)
           Padding(
-            padding: const EdgeInsets.only(right: 8),
+            padding: EdgeInsets.only(right: 8),
             child: FilterChip(
-              label: const Text('🧬 Values first'),
+              label: Text('🧬 Values first'),
               selected: _dnaSort,
               onSelected: (v) {
                 setState(() => _dnaSort = v);
@@ -309,9 +309,9 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
             ),
           ),
           Padding(
-            padding: const EdgeInsets.only(right: 8),
+            padding: EdgeInsets.only(right: 8),
             child: ChoiceChip(
-              label: const Text('All vibes'),
+              label: Text('All vibes'),
               selected: _vibe == null,
               onSelected: (_) {
                 setState(() => _vibe = null);
@@ -320,7 +320,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
             ),
           ),
           ...vibes.entries.map((e) => Padding(
-                padding: const EdgeInsets.only(right: 8),
+                padding: EdgeInsets.only(right: 8),
                 child: ChoiceChip(
                   label: Text(e.value),
                   selected: _vibe == e.key,
@@ -336,7 +336,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
   }
 
   Widget _deck() {
-    if (_loading) return const Loading();
+    if (_loading) return Loading();
     if (_error != null) return ErrorRetry(message: _error!, onRetry: _load);
     if (_cards.isEmpty) {
       return EmptyState(
@@ -348,9 +348,9 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
                 ? 'No one has this vibe right now. Try all vibes.'
                 : 'Widen your age range or country — new members join every day.',
         action: Wrap(spacing: 10, runSpacing: 10, alignment: WrapAlignment.center, children: [
-          if (_nearby) FilledButton(onPressed: () => _toggleNearby(true), child: const Text('Change distance'))
-          else if (context.read<AppState>().loggedIn) FilledButton(onPressed: () => push(context, const EditProfileScreen(focusPrefs: true)).then((_) => _load()), child: const Text('Adjust preferences')),
-          OutlinedButton(onPressed: _load, child: const Text('Refresh')),
+          if (_nearby) FilledButton(onPressed: () => _toggleNearby(true), child: Text('Change distance'))
+          else if (context.read<AppState>().loggedIn) FilledButton(onPressed: () => push(context, EditProfileScreen(focusPrefs: true)).then((_) => _load()), child: Text('Adjust preferences')),
+          OutlinedButton(onPressed: _load, child: Text('Refresh')),
         ]),
       );
     }
@@ -358,7 +358,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
       final size = Size(c.maxWidth, c.maxHeight);
       final top = _cards.first;
       return Padding(
-        padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
+        padding: EdgeInsets.fromLTRB(14, 6, 14, 4),
         child: Stack(children: [
           if (_cards.length > 1)
             Positioned.fill(
@@ -403,10 +403,10 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
           width: size,
           height: size,
           decoration: BoxDecoration(
-            color: gradient ? null : Colors.white,
+            color: gradient ? null : ZColors.card,
             gradient: gradient ? zGradient : null,
             shape: BoxShape.circle,
-            boxShadow: [BoxShadow(color: const Color(0xFF280A46).withValues(alpha: .16), blurRadius: 18, offset: const Offset(0, 8))],
+            boxShadow: [BoxShadow(color: Color(0xFF280A46).withValues(alpha: .16), blurRadius: 18, offset: Offset(0, 8))],
           ),
           child: Icon(icon, color: gradient ? Colors.white : color, size: size * .44),
         ),
@@ -414,26 +414,26 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(0, 10, 0, 8),
+      padding: EdgeInsets.fromLTRB(0, 10, 0, 8),
       child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
         btn(Icons.close_rounded, ZColors.red, 62, 'pass'),
-        const SizedBox(width: 16),
+        SizedBox(width: 16),
         btn(Icons.star_rounded, ZColors.blue, 50, 'super'),
-        const SizedBox(width: 16),
+        SizedBox(width: 16),
         GestureDetector(
           onTap: _cards.isEmpty ? null : () => _message(_cards.first),
           child: Container(
             width: 50,
             height: 50,
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: ZColors.card,
               shape: BoxShape.circle,
-              boxShadow: [BoxShadow(color: const Color(0xFF280A46).withValues(alpha: .16), blurRadius: 18, offset: const Offset(0, 8))],
+              boxShadow: [BoxShadow(color: Color(0xFF280A46).withValues(alpha: .16), blurRadius: 18, offset: Offset(0, 8))],
             ),
-            child: const Icon(Icons.chat_bubble_rounded, color: ZColors.violet, size: 23),
+            child: Icon(Icons.chat_bubble_rounded, color: ZColors.violet, size: 23),
           ),
         ),
-        const SizedBox(width: 16),
+        SizedBox(width: 16),
         btn(Icons.favorite_rounded, ZColors.brand, 62, 'like', gradient: true),
       ]),
     );
@@ -463,13 +463,13 @@ class _SwipeCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(30),
-        boxShadow: [BoxShadow(color: const Color(0xFF280A46).withValues(alpha: .28), blurRadius: 30, offset: const Offset(0, 16))],
+        boxShadow: [BoxShadow(color: Color(0xFF280A46).withValues(alpha: .28), blurRadius: 30, offset: Offset(0, 16))],
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(30),
         child: Stack(fit: StackFit.expand, children: [
           NetImg(url: m.photo, name: m.name, seed: m.id, initialsSize: 110),
-          const Positioned.fill(
+          Positioned.fill(
             child: IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
@@ -489,8 +489,8 @@ class _SwipeCard extends StatelessWidget {
             top: 16,
             left: 16,
             child: Row(children: [
-              if (m.boosted) Padding(padding: const EdgeInsets.only(right: 6), child: Pill('⚡ Boosted', color: Colors.white, bg: ZColors.gold.withValues(alpha: .9))),
-              if (m.online) Pill('Online', icon: Icons.circle, color: Colors.white, bg: const Color(0xFF16A34A).withValues(alpha: .9), fontSize: 11.5),
+              if (m.boosted) Padding(padding: EdgeInsets.only(right: 6), child: Pill('⚡ Boosted', color: Colors.white, bg: ZColors.gold.withValues(alpha: .9))),
+              if (m.online) Pill('Online', icon: Icons.circle, color: Colors.white, bg: Color(0xFF16A34A).withValues(alpha: .9), fontSize: 11.5),
             ]),
           ),
           Positioned(
@@ -499,10 +499,10 @@ class _SwipeCard extends StatelessWidget {
             child: IconButton.filled(
               style: IconButton.styleFrom(backgroundColor: Colors.black.withValues(alpha: .35)),
               onPressed: onInfo,
-              icon: const Icon(Icons.info_outline_rounded, color: Colors.white),
+              icon: Icon(Icons.info_outline_rounded, color: Colors.white),
             ),
           ),
-          Positioned(top: 54, left: 24, child: _stamp('LIKE', const Color(0xFF22C55E), -0.25, likeO)),
+          Positioned(top: 54, left: 24, child: _stamp('LIKE', Color(0xFF22C55E), -0.25, likeO)),
           Positioned(top: 54, right: 24, child: _stamp('NOPE', ZColors.red, 0.25, nopeO)),
           Positioned(bottom: 200, left: 0, right: 0, child: Center(child: _stamp('SUPER', ZColors.blue, 0, superO))),
           Positioned(
@@ -511,22 +511,22 @@ class _SwipeCard extends StatelessWidget {
             bottom: 20,
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
               Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                Flexible(child: Text(m.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w900))),
-                if (m.age != null) Text('  ${m.age}', style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w400)),
-                if (m.verified) const Padding(padding: EdgeInsets.only(left: 6, bottom: 4), child: Icon(Icons.verified, color: Color(0xFF60B8FF), size: 24)),
+                Flexible(child: Text(m.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w900))),
+                if (m.age != null) Text('  ${m.age}', style: TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w400)),
+                if (m.verified) Padding(padding: EdgeInsets.only(left: 6, bottom: 4), child: Icon(Icons.verified, color: Color(0xFF60B8FF), size: 24)),
               ]),
-              const SizedBox(height: 4),
+              SizedBox(height: 4),
               Row(children: [
-                Text(m.flag, style: const TextStyle(fontSize: 16)),
-                const SizedBox(width: 6),
+                Text(m.flag, style: TextStyle(fontSize: 16)),
+                SizedBox(width: 6),
                 Flexible(
                   child: Text(m.place + (m.distanceText != null ? ' · ${m.distanceText} away' : ''),
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 14.5)),
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white, fontSize: 14.5)),
                 ),
               ]),
-              if (chips.isNotEmpty) ...[const SizedBox(height: 10), Wrap(spacing: 6, runSpacing: 6, children: chips)],
+              if (chips.isNotEmpty) ...[SizedBox(height: 10), Wrap(spacing: 6, runSpacing: 6, children: chips)],
               if (m.headline != null) ...[
-                const SizedBox(height: 10),
+                SizedBox(height: 10),
                 Text(m.headline!, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white.withValues(alpha: .9), fontSize: 14, height: 1.35)),
               ],
             ]),
@@ -537,9 +537,9 @@ class _SwipeCard extends StatelessWidget {
   }
 
   Widget _chip(String t) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        padding: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(color: Colors.white.withValues(alpha: .2), borderRadius: BorderRadius.circular(20)),
-        child: Text(t, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12.5)),
+        child: Text(t, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12.5)),
       );
 
   Widget _stamp(String t, Color c, double angle, double opacity) => Opacity(
@@ -547,7 +547,7 @@ class _SwipeCard extends StatelessWidget {
         child: Transform.rotate(
           angle: angle,
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             decoration: BoxDecoration(border: Border.all(color: c, width: 4), borderRadius: BorderRadius.circular(12)),
             child: Text(t, style: TextStyle(color: c, fontSize: 32, fontWeight: FontWeight.w900, letterSpacing: 2)),
           ),
@@ -568,15 +568,15 @@ class _RadiusSheetState extends State<_RadiusSheet> {
   Widget build(BuildContext context) {
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
+        padding: EdgeInsets.fromLTRB(24, 24, 24, 12),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('📍 People near you', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
-          const SizedBox(height: 6),
-          const Text('Nearest people are always shown first. Choose how far to look:', style: TextStyle(color: ZColors.muted)),
-          const SizedBox(height: 16),
-          Text('Within ${_v.round()} km', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          Text('📍 People near you', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+          SizedBox(height: 6),
+          Text('Nearest people are always shown first. Choose how far to look:', style: TextStyle(color: ZColors.muted)),
+          SizedBox(height: 16),
+          Text('Within ${_v.round()} km', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
           Slider(value: _v, min: 2, max: 300, divisions: 149, label: '${_v.round()} km', onChanged: (x) => setState(() => _v = x)),
-          const SizedBox(height: 8),
+          SizedBox(height: 8),
           GradientButton(label: 'Show people nearby', icon: Icons.near_me_rounded, onPressed: () => Navigator.pop(context, _v)),
         ]),
       ),

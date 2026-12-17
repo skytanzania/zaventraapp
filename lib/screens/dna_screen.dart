@@ -32,10 +32,10 @@ class _DnaScreenState extends State<DnaScreen> {
 
   Future<void> _choose(int q, int a) async {
     setState(() => _answers[q] = a);
-    await Future<void>.delayed(const Duration(milliseconds: 220));
+    await Future<void>.delayed(Duration(milliseconds: 220));
     if (!mounted) return;
     if (q < _answers.length - 1) {
-      _page.nextPage(duration: const Duration(milliseconds: 260), curve: Curves.easeOut);
+      _page.nextPage(duration: Duration(milliseconds: 260), curve: Curves.easeOut);
     } else {
       _save();
     }
@@ -65,19 +65,19 @@ class _DnaScreenState extends State<DnaScreen> {
     if (_answers.length != qs.length) _answers = List<int>.filled(qs.length, 0);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Values DNA 🧬'),
-        actions: [TextButton(onPressed: _saving ? null : _save, child: const Text('Save', style: TextStyle(fontWeight: FontWeight.w800)))],
+        title: Text('Values DNA 🧬'),
+        actions: [TextButton(onPressed: _saving ? null : _save, child: Text('Save', style: TextStyle(fontWeight: FontWeight.w800)))],
       ),
       body: Column(children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+          padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
           child: Column(children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(10),
               child: LinearProgressIndicator(value: (_i + 1) / qs.length, minHeight: 8, backgroundColor: ZColors.line, color: ZColors.brand),
             ),
-            const SizedBox(height: 8),
-            Text('Question ${_i + 1} of ${qs.length} · we match you on values, not just looks', style: const TextStyle(color: ZColors.muted, fontSize: 12.5)),
+            SizedBox(height: 8),
+            Text('Question ${_i + 1} of ${qs.length} · we match you on values, not just looks', style: TextStyle(color: ZColors.muted, fontSize: 12.5)),
           ]),
         ),
         Expanded(
@@ -87,28 +87,28 @@ class _DnaScreenState extends State<DnaScreen> {
             onPageChanged: (i) => setState(() => _i = i),
             itemBuilder: (_, q) {
               final opts = asStrList(qs[q]['a']);
-              return ListView(padding: const EdgeInsets.all(20), children: [
-                Text(asStr(qs[q]['q']) ?? '', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, height: 1.2)),
-                const SizedBox(height: 24),
+              return ListView(padding: EdgeInsets.all(20), children: [
+                Text(asStr(qs[q]['q']) ?? '', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, height: 1.2)),
+                SizedBox(height: 24),
                 ...List.generate(opts.length, (a) {
                   final selected = _answers[q] == a + 1;
                   return Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
+                    padding: EdgeInsets.only(bottom: 12),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(18),
                       onTap: () => _choose(q, a + 1),
                       child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        padding: const EdgeInsets.all(18),
+                        duration: Duration(milliseconds: 180),
+                        padding: EdgeInsets.all(18),
                         decoration: BoxDecoration(
                           gradient: selected ? zGradient : null,
-                          color: selected ? null : Colors.white,
+                          color: selected ? null : ZColors.card,
                           borderRadius: BorderRadius.circular(18),
                           border: Border.all(color: selected ? Colors.transparent : ZColors.line, width: 1.5),
                         ),
                         child: Row(children: [
                           Expanded(child: Text(opts[a], style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: selected ? Colors.white : ZColors.ink))),
-                          if (selected) const Icon(Icons.check_circle, color: Colors.white),
+                          if (selected) Icon(Icons.check_circle, color: Colors.white),
                         ]),
                       ),
                     ),
@@ -116,9 +116,9 @@ class _DnaScreenState extends State<DnaScreen> {
                 }),
                 if (q > 0)
                   TextButton.icon(
-                    onPressed: () => _page.previousPage(duration: const Duration(milliseconds: 260), curve: Curves.easeOut),
-                    icon: const Icon(Icons.arrow_back),
-                    label: const Text('Previous'),
+                    onPressed: () => _page.previousPage(duration: Duration(milliseconds: 260), curve: Curves.easeOut),
+                    icon: Icon(Icons.arrow_back),
+                    label: Text('Previous'),
                   ),
               ]);
             },

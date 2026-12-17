@@ -1,0 +1,35 @@
+name: Analyze (dev branch)
+
+on:
+  push:
+    branches: [dev]
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Get packages
+        run: flutter pub get 2>&1 | tee pub.log
+      - name: Analyze (errors only fail)
+        run: |
+          flutter analyze --no-fatal-infos --no-fatal-warnings > analyze.log 2>&1 || true
+          grep -E "^\s*(error|warning) •" analyze.log > problems.txt || true
+          cat problems.txt
+          echo "ERRORS: $(grep -c '^\s*error' problems.txt || true)"
+          ! grep -q '^\s*error' problems.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: analyze-log
+          path: |
+            analyze.log
+            pub.log

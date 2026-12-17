@@ -5,7 +5,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api.dart';
 import '../core/app_state.dart';
+import '../core/models.dart';
 import '../core/config.dart';
+import '../ui/google_button.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
@@ -22,24 +24,24 @@ class WelcomeScreen extends StatelessWidget {
     ];
     return Scaffold(
       body: Container(
-        decoration: const BoxDecoration(gradient: zNightGradient),
+        decoration: BoxDecoration(gradient: zNightGradient),
         child: SafeArea(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(26, 30, 26, 24),
+            padding: EdgeInsets.fromLTRB(26, 30, 26, 24),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.asset('assets/images/logo.png', width: 46, height: 46)),
-                const SizedBox(width: 12),
-                const Text('ZAVENTRA', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 3)),
+                SizedBox(width: 12),
+                Text('ZAVENTRA', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 3)),
               ]),
-              const SizedBox(height: 44),
-              const Text('Meet someone\nworth meeting.', style: TextStyle(color: Colors.white, fontSize: 40, height: 1.08, fontWeight: FontWeight.w900)),
-              const SizedBox(height: 14),
+              SizedBox(height: 44),
+              Text('Meet someone\nworth meeting.', style: TextStyle(color: Colors.white, fontSize: 40, height: 1.08, fontWeight: FontWeight.w900)),
+              SizedBox(height: 14),
               Text('Real, verified singles from every corner of the world — matched on values, not just looks.',
                   style: TextStyle(color: Colors.white.withValues(alpha: .85), fontSize: 16, height: 1.45)),
-              const SizedBox(height: 32),
+              SizedBox(height: 32),
               ...features.map((f) => Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
+                    padding: EdgeInsets.only(bottom: 16),
                     child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Container(
                         width: 44,
@@ -47,29 +49,29 @@ class WelcomeScreen extends StatelessWidget {
                         decoration: BoxDecoration(color: Colors.white.withValues(alpha: .14), borderRadius: BorderRadius.circular(14)),
                         child: Icon(f[0] as IconData, color: Colors.white),
                       ),
-                      const SizedBox(width: 14),
+                      SizedBox(width: 14),
                       Expanded(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text(f[1] as String, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15.5)),
-                          const SizedBox(height: 2),
+                          Text(f[1] as String, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15.5)),
+                          SizedBox(height: 2),
                           Text(f[2] as String, style: TextStyle(color: Colors.white.withValues(alpha: .75), fontSize: 13.5, height: 1.35)),
                         ]),
                       ),
                     ]),
                   )),
-              const SizedBox(height: 26),
-              GradientButton(label: 'Create free account', icon: Icons.favorite_rounded, onPressed: () => push(context, const RegisterScreen())),
-              const SizedBox(height: 12),
+              SizedBox(height: 26),
+              GradientButton(label: 'Create free account', icon: Icons.favorite_rounded, onPressed: () => push(context, RegisterScreen())),
+              SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
                 height: 54,
                 child: OutlinedButton(
                   style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: BorderSide(color: Colors.white.withValues(alpha: .5), width: 1.5)),
-                  onPressed: () => push(context, const LoginScreen()),
-                  child: const Text('I already have an account'),
+                  onPressed: () => push(context, LoginScreen()),
+                  child: Text('I already have an account'),
                 ),
               ),
-              const SizedBox(height: 18),
+              SizedBox(height: 18),
               Center(
                 child: Text('18+ only · Free to join', style: TextStyle(color: Colors.white.withValues(alpha: .6), fontSize: 12.5)),
               ),
@@ -115,38 +117,48 @@ class _LoginScreenState extends State<LoginScreen> {
     return Scaffold(
       appBar: AppBar(),
       body: SafeArea(
-        child: ListView(padding: const EdgeInsets.fromLTRB(24, 8, 24, 24), children: [
-          const Text('Welcome back 👋', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w900)),
-          const SizedBox(height: 6),
-          const Text('Log in to see your matches and messages.', style: TextStyle(color: ZColors.muted, fontSize: 15)),
-          const SizedBox(height: 30),
+        child: ListView(padding: EdgeInsets.fromLTRB(24, 8, 24, 24), children: [
+          Text('Welcome back 👋', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w900)),
+          SizedBox(height: 6),
+          Text('Log in to see your matches and messages.', style: TextStyle(color: ZColors.muted, fontSize: 15)),
+          SizedBox(height: 30),
           TextField(
               controller: _email,
               keyboardType: TextInputType.emailAddress,
-              autofillHints: const [AutofillHints.email],
-              decoration: const InputDecoration(labelText: 'Email', prefixIcon: Icon(Icons.mail_outline))),
-          const SizedBox(height: 14),
+              autofillHints: [AutofillHints.email],
+              decoration: InputDecoration(labelText: 'Email', prefixIcon: Icon(Icons.mail_outline))),
+          SizedBox(height: 14),
           TextField(
             controller: _pass,
             obscureText: _hide,
-            autofillHints: const [AutofillHints.password],
+            autofillHints: [AutofillHints.password],
             onSubmitted: (_) => _login(),
             decoration: InputDecoration(
               labelText: 'Password',
-              prefixIcon: const Icon(Icons.lock_outline),
+              prefixIcon: Icon(Icons.lock_outline),
               suffixIcon: IconButton(icon: Icon(_hide ? Icons.visibility_outlined : Icons.visibility_off_outlined), onPressed: () => setState(() => _hide = !_hide)),
             ),
           ),
           Align(
             alignment: Alignment.centerRight,
-            child: TextButton(onPressed: () => push(context, const ForgotScreen()), child: const Text('Forgot password?')),
+            child: TextButton(onPressed: () => push(context, ForgotScreen()), child: Text('Forgot password?')),
           ),
-          const SizedBox(height: 8),
+          SizedBox(height: 8),
           GradientButton(label: 'Log in', loading: _busy, onPressed: _login),
-          const SizedBox(height: 18),
+          if (asStr(context.watch<AppState>().config['google_client_id']) != null) ...[
+            SizedBox(height: 16),
+            Row(children: [
+              Expanded(child: Divider(color: ZColors.line)),
+              Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('or', style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600))),
+              Expanded(child: Divider(color: ZColors.line)),
+            ]),
+            SizedBox(height: 16),
+            GoogleSignInButton(onDone: () => Navigator.of(context).popUntil((r) => r.isFirst)),
+          ],
+          SizedBox(height: 18),
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            const Text('New here?', style: TextStyle(color: ZColors.muted)),
-            TextButton(onPressed: () => Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const RegisterScreen())), child: const Text('Create an account')),
+            Text('New here?', style: TextStyle(color: ZColors.muted)),
+            TextButton(onPressed: () => Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => RegisterScreen())), child: Text('Create an account')),
           ]),
         ]),
       ),
@@ -181,12 +193,12 @@ class _ForgotScreenState extends State<ForgotScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Reset password')),
-      body: ListView(padding: const EdgeInsets.all(24), children: [
-        const Text('Enter the email you signed up with and we will send you a secure link to choose a new password.', style: TextStyle(color: ZColors.muted, height: 1.4)),
-        const SizedBox(height: 22),
-        TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email', prefixIcon: Icon(Icons.mail_outline))),
-        const SizedBox(height: 20),
+      appBar: AppBar(title: Text('Reset password')),
+      body: ListView(padding: EdgeInsets.all(24), children: [
+        Text('Enter the email you signed up with and we will send you a secure link to choose a new password.', style: TextStyle(color: ZColors.muted, height: 1.4)),
+        SizedBox(height: 22),
+        TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: InputDecoration(labelText: 'Email', prefixIcon: Icon(Icons.mail_outline))),
+        SizedBox(height: 20),
         GradientButton(label: 'Send reset link', loading: _busy, onPressed: _send),
       ]),
     );
@@ -245,7 +257,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (!_valid()) return;
     if (_step < 3) {
       setState(() => _step++);
-      _page.animateToPage(_step, duration: const Duration(milliseconds: 280), curve: Curves.easeOut);
+      _page.animateToPage(_step, duration: Duration(milliseconds: 280), curve: Curves.easeOut);
       return;
     }
     setState(() => _busy = true);
@@ -275,7 +287,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       return;
     }
     setState(() => _step--);
-    _page.animateToPage(_step, duration: const Duration(milliseconds: 280), curve: Curves.easeOut);
+    _page.animateToPage(_step, duration: Duration(milliseconds: 280), curve: Curves.easeOut);
   }
 
   Future<void> _pickDob() async {
@@ -293,22 +305,22 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   Widget _choice(String label, bool selected, VoidCallback onTap, {IconData? icon}) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.only(bottom: 10),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
         onTap: onTap,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+          duration: Duration(milliseconds: 180),
+          padding: EdgeInsets.symmetric(horizontal: 18, vertical: 16),
           decoration: BoxDecoration(
-            color: selected ? ZColors.soft : Colors.white,
+            color: selected ? ZColors.soft : ZColors.card,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: selected ? ZColors.brand : ZColors.line, width: selected ? 2 : 1.5),
           ),
           child: Row(children: [
-            if (icon != null) ...[Icon(icon, color: selected ? ZColors.brand : ZColors.muted), const SizedBox(width: 12)],
+            if (icon != null) ...[Icon(icon, color: selected ? ZColors.brand : ZColors.muted), SizedBox(width: 12)],
             Expanded(child: Text(label, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16, color: selected ? ZColors.brand : ZColors.ink))),
-            if (selected) const Icon(Icons.check_circle, color: ZColors.brand),
+            if (selected) Icon(Icons.check_circle, color: ZColors.brand),
           ]),
         ),
       ),
@@ -322,7 +334,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     final looking = s.assocOption('looking_for');
     return Scaffold(
       appBar: AppBar(
-        leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: _back),
+        leading: IconButton(icon: Icon(Icons.arrow_back), onPressed: _back),
         title: ClipRRect(
           borderRadius: BorderRadius.circular(10),
           child: LinearProgressIndicator(value: (_step + 1) / 4, minHeight: 8, backgroundColor: ZColors.line, color: ZColors.brand),
@@ -333,29 +345,29 @@ class _RegisterScreenState extends State<RegisterScreen> {
           Expanded(
             child: PageView(
               controller: _page,
-              physics: const NeverScrollableScrollPhysics(),
+              physics: NeverScrollableScrollPhysics(),
               children: [
                 _stepView(0, [
-                  TextField(controller: _name, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'First name')),
-                  const SizedBox(height: 14),
+                  TextField(controller: _name, textCapitalization: TextCapitalization.words, decoration: InputDecoration(labelText: 'First name')),
+                  SizedBox(height: 14),
                   InkWell(
                     onTap: _pickDob,
                     borderRadius: BorderRadius.circular(16),
                     child: InputDecorator(
-                      decoration: const InputDecoration(labelText: 'Date of birth', prefixIcon: Icon(Icons.cake_outlined)),
-                      child: Text(_dob == null ? 'Tap to choose' : DateFormat('d MMMM yyyy').format(_dob!), style: const TextStyle(fontSize: 16)),
+                      decoration: InputDecoration(labelText: 'Date of birth', prefixIcon: Icon(Icons.cake_outlined)),
+                      child: Text(_dob == null ? 'Tap to choose' : DateFormat('d MMMM yyyy').format(_dob!), style: TextStyle(fontSize: 16)),
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  const Text('You must be 18 or older. Your exact birthday is never shown.', style: TextStyle(color: ZColors.muted, fontSize: 13)),
+                  SizedBox(height: 10),
+                  Text('You must be 18 or older. Your exact birthday is never shown.', style: TextStyle(color: ZColors.muted, fontSize: 13)),
                 ]),
                 _stepView(1, [
-                  const Text('I am a', style: TextStyle(fontWeight: FontWeight.w800, color: ZColors.muted)),
-                  const SizedBox(height: 10),
+                  Text('I am a', style: TextStyle(fontWeight: FontWeight.w800, color: ZColors.muted)),
+                  SizedBox(height: 10),
                   ...genders.entries.map((e) => _choice(e.value, _gender == e.key, () => setState(() => _gender = e.key))),
-                  const SizedBox(height: 14),
-                  const Text('Show me', style: TextStyle(fontWeight: FontWeight.w800, color: ZColors.muted)),
-                  const SizedBox(height: 10),
+                  SizedBox(height: 14),
+                  Text('Show me', style: TextStyle(fontWeight: FontWeight.w800, color: ZColors.muted)),
+                  SizedBox(height: 10),
                   ...looking.entries.map((e) => _choice(e.value, _lookingFor == e.key, () => setState(() => _lookingFor = e.key))),
                 ]),
                 _stepView(2, [
@@ -366,43 +378,43 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       if (c != null && c.isNotEmpty) setState(() => _country = c);
                     },
                     child: InputDecorator(
-                      decoration: const InputDecoration(labelText: 'Country', prefixIcon: Icon(Icons.public)),
-                      child: Text(_country ?? 'Tap to choose', style: const TextStyle(fontSize: 16)),
+                      decoration: InputDecoration(labelText: 'Country', prefixIcon: Icon(Icons.public)),
+                      child: Text(_country ?? 'Tap to choose', style: TextStyle(fontSize: 16)),
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  TextField(controller: _city, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'City (optional)', prefixIcon: Icon(Icons.location_city))),
+                  SizedBox(height: 14),
+                  TextField(controller: _city, textCapitalization: TextCapitalization.words, decoration: InputDecoration(labelText: 'City (optional)', prefixIcon: Icon(Icons.location_city))),
                 ]),
                 _stepView(3, [
-                  TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email', prefixIcon: Icon(Icons.mail_outline))),
-                  const SizedBox(height: 14),
+                  TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: InputDecoration(labelText: 'Email', prefixIcon: Icon(Icons.mail_outline))),
+                  SizedBox(height: 14),
                   TextField(
                     controller: _pass,
                     obscureText: _hide,
                     decoration: InputDecoration(
                       labelText: 'Password (8+ characters)',
-                      prefixIcon: const Icon(Icons.lock_outline),
+                      prefixIcon: Icon(Icons.lock_outline),
                       suffixIcon: IconButton(icon: Icon(_hide ? Icons.visibility_outlined : Icons.visibility_off_outlined), onPressed: () => setState(() => _hide = !_hide)),
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  SizedBox(height: 12),
                   CheckboxListTile(
                     value: _agree,
                     onChanged: (v) => setState(() => _agree = v ?? false),
                     contentPadding: EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,
-                    title: const Text('I am 18 or older and I accept the Terms of Service and Privacy Policy.', style: TextStyle(fontSize: 14)),
+                    title: Text('I am 18 or older and I accept the Terms of Service and Privacy Policy.', style: TextStyle(fontSize: 14)),
                   ),
                   Wrap(spacing: 4, children: [
-                    TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=terms'), mode: LaunchMode.externalApplication), child: const Text('Read Terms')),
-                    TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=privacy'), mode: LaunchMode.externalApplication), child: const Text('Read Privacy Policy')),
+                    TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=terms'), mode: LaunchMode.externalApplication), child: Text('Read Terms')),
+                    TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=privacy'), mode: LaunchMode.externalApplication), child: Text('Read Privacy Policy')),
                   ]),
                 ]),
               ],
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
+            padding: EdgeInsets.fromLTRB(24, 8, 24, 16),
             child: GradientButton(label: _step == 3 ? 'Create my account' : 'Continue', loading: _busy, onPressed: _next),
           ),
         ]),
@@ -411,9 +423,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Widget _stepView(int i, List<Widget> children) {
-    return ListView(padding: const EdgeInsets.fromLTRB(24, 16, 24, 16), children: [
-      Text(_titles[i], style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900, height: 1.15)),
-      const SizedBox(height: 24),
+    return ListView(padding: EdgeInsets.fromLTRB(24, 16, 24, 16), children: [
+      Text(_titles[i], style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900, height: 1.15)),
+      SizedBox(height: 24),
       ...children,
     ]);
   }

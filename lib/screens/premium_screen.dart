@@ -95,14 +95,14 @@ class _PremiumScreenState extends State<PremiumScreen> {
     return ListenableBuilder(
       listenable: _billing,
       builder: (context, _) => Scaffold(
-        appBar: AppBar(title: const Text('Premium')),
+        appBar: AppBar(title: Text('Premium')),
         body: _error != null
             ? ErrorRetry(message: _error!, onRetry: () {
                 setState(() => _error = null);
                 _load();
               })
             : _d == null
-                ? const Loading()
+                ? Loading()
                 : RefreshIndicator(
                     onRefresh: () async {
                       await _load();
@@ -130,22 +130,22 @@ class _PremiumScreenState extends State<PremiumScreen> {
       [Icons.visibility_off_rounded, 'Incognito browsing'],
       [Icons.workspace_premium_rounded, 'Premium badge'],
     ];
-    return ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 30), children: [
+    return ListView(padding: EdgeInsets.fromLTRB(16, 4, 16, 30), children: [
       ZCard(
         gradient: zNightGradient,
-        padding: const EdgeInsets.all(24),
+        padding: EdgeInsets.all(24),
         child: Column(children: [
-          const Icon(Icons.workspace_premium_rounded, color: Color(0xFFFBBF24), size: 52),
-          const SizedBox(height: 10),
-          const Text('ZAVENTRA Premium', style: TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w900)),
-          const SizedBox(height: 6),
+          Icon(Icons.workspace_premium_rounded, color: Color(0xFFFBBF24), size: 52),
+          SizedBox(height: 10),
+          Text('ZAVENTRA Premium', style: TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w900)),
+          SizedBox(height: 6),
           Text(
             prem && until != null ? 'Active until ${until.day}/${until.month}/${until.year} 👑' : 'Get noticed, see who likes you and connect without limits.',
             textAlign: TextAlign.center,
             style: TextStyle(color: Colors.white.withValues(alpha: .85)),
           ),
           if (prem) ...[
-            const SizedBox(height: 16),
+            SizedBox(height: 16),
             GradientButton(label: 'Boost me for 30 minutes', icon: Icons.bolt_rounded, gradient: zGoldGradient, loading: _boosting, onPressed: _boost),
           ],
         ]),
@@ -153,27 +153,27 @@ class _PremiumScreenState extends State<PremiumScreen> {
       GridView.count(
         crossAxisCount: 2,
         shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
+        physics: NeverScrollableScrollPhysics(),
         childAspectRatio: 3.2,
         mainAxisSpacing: 10,
         crossAxisSpacing: 10,
         children: perks
             .map((p) => Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: ZColors.line)),
+                  padding: EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(color: ZColors.card, borderRadius: BorderRadius.circular(16), border: Border.all(color: ZColors.line)),
                   child: Row(children: [
                     Icon(p[0] as IconData, color: ZColors.gold, size: 22),
-                    const SizedBox(width: 8),
-                    Expanded(child: Text(p[1] as String, maxLines: 2, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13))),
+                    SizedBox(width: 8),
+                    Expanded(child: Text(p[1] as String, maxLines: 2, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13))),
                   ]),
                 ))
             .toList(),
       ),
-      const SizedBox(height: 18),
+      SizedBox(height: 18),
       if (!s.loggedIn)
         ZCard(
           onTap: () => requireAuth(context, 'Create a free account first — then upgrade to Premium.'),
-          child: const Row(children: [
+          child: Row(children: [
             Icon(Icons.person_add_alt_1_rounded, color: ZColors.brand),
             SizedBox(width: 12),
             Expanded(child: Text('Create a free account or log in to subscribe.', style: TextStyle(fontWeight: FontWeight.w700))),
@@ -182,13 +182,13 @@ class _PremiumScreenState extends State<PremiumScreen> {
         )
       else if (!_billing.available)
         ZCard(
-          color: const Color(0xFFFFF8EB),
-          child: const Text(
+          color: ZColors.tint(Color(0xFFFFF8EB)),
+          child: Text(
             'Google Play Billing is not available on this device. Install ZAVENTRA from the Google Play Store and sign in with your Google account to subscribe.',
-            style: TextStyle(color: Color(0xFF92400E), fontWeight: FontWeight.w600, height: 1.4),
+            style: TextStyle(color: ZColors.amberText, fontWeight: FontWeight.w600, height: 1.4),
           ),
         ),
-      if (s.loggedIn && _billing.loadingProducts) const Padding(padding: EdgeInsets.all(20), child: Loading()),
+      if (s.loggedIn && _billing.loadingProducts) Padding(padding: EdgeInsets.all(20), child: Loading()),
       ...plans.asMap().entries.map((e) {
         final p = e.value;
         final pid = asStr(p['product_id']);
@@ -198,28 +198,28 @@ class _PremiumScreenState extends State<PremiumScreen> {
         final priceText = pd?.price ?? '${asStr(p['currency'])} ${(asDouble(p['price']) ?? 0).toStringAsFixed(2)}';
         final period = days >= 360 ? 'year' : (days >= 85 ? '3 months' : 'month');
         return Container(
-          margin: const EdgeInsets.only(bottom: 14),
-          padding: const EdgeInsets.all(20),
+          margin: EdgeInsets.only(bottom: 14),
+          padding: EdgeInsets.all(20),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: ZColors.card,
             borderRadius: BorderRadius.circular(24),
             border: Border.all(color: popular ? ZColors.brand : ZColors.line, width: popular ? 2 : 1.5),
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              Text(asStr(p['name']) ?? '', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
-              const Spacer(),
-              if (popular) const Pill('Best value', color: Colors.white, bg: ZColors.brand),
+              Text(asStr(p['name']) ?? '', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+              Spacer(),
+              if (popular) Pill('Best value', color: Colors.white, bg: ZColors.brand),
             ]),
-            const SizedBox(height: 6),
-            Text(priceText, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900)),
-            Text('per $period · renews automatically · cancel anytime in Google Play', style: const TextStyle(color: ZColors.muted, fontSize: 12.5)),
+            SizedBox(height: 6),
+            Text(priceText, style: TextStyle(fontSize: 30, fontWeight: FontWeight.w900)),
+            Text('per $period · renews automatically · cancel anytime in Google Play', style: TextStyle(color: ZColors.muted, fontSize: 12.5)),
             if (pd == null && _billing.available && !_billing.loadingProducts)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.only(top: 6),
                 child: Text('Not available on Google Play yet', style: TextStyle(color: ZColors.red, fontSize: 12.5, fontWeight: FontWeight.w600)),
               ),
-            const SizedBox(height: 14),
+            SizedBox(height: 14),
             GradientButton(
               label: prem ? 'Switch to ${asStr(p['name'])}' : 'Subscribe',
               icon: Icons.shop_rounded,
@@ -238,12 +238,12 @@ class _PremiumScreenState extends State<PremiumScreen> {
               _billing.restore();
               showSnack(context, 'Checking Google Play for your subscription…');
             },
-            icon: const Icon(Icons.restore),
-            label: const Text('Restore purchase'),
+            icon: Icon(Icons.restore),
+            label: Text('Restore purchase'),
           ),
-          TextButton.icon(onPressed: _manage, icon: const Icon(Icons.open_in_new), label: const Text('Manage subscription')),
+          TextButton.icon(onPressed: _manage, icon: Icon(Icons.open_in_new), label: Text('Manage subscription')),
         ]),
-      const Padding(
+      Padding(
         padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Text(
           'Payment is charged to your Google Play account. Subscriptions renew automatically unless cancelled at least 24 hours before the end of the period. Manage or cancel anytime in Google Play → Subscriptions.',
@@ -252,19 +252,19 @@ class _PremiumScreenState extends State<PremiumScreen> {
         ),
       ),
       if (pays.isNotEmpty) ...[
-        const SizedBox(height: 12),
-        const SectionTitle('Your payments', icon: Icons.receipt_long_rounded),
+        SizedBox(height: 12),
+        SectionTitle('Your payments', icon: Icons.receipt_long_rounded),
         ...pays.map((p) {
           final st = asStr(p['status']) ?? 'pending';
           final color = st == 'approved' ? ZColors.ok : (st == 'rejected' ? ZColors.red : ZColors.gold);
           return ZCard(
-            padding: const EdgeInsets.all(14),
-            margin: const EdgeInsets.only(bottom: 8),
+            padding: EdgeInsets.all(14),
+            margin: EdgeInsets.only(bottom: 8),
             child: Row(children: [
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(asStr(p['plan']) ?? 'Premium', style: const TextStyle(fontWeight: FontWeight.w800)),
-                  Text('${asStr(p['method']) ?? ''} · ${clockTime(p['ts'])}', style: const TextStyle(color: ZColors.muted, fontSize: 12.5)),
+                  Text(asStr(p['plan']) ?? 'Premium', style: TextStyle(fontWeight: FontWeight.w800)),
+                  Text('${asStr(p['method']) ?? ''} · ${clockTime(p['ts'])}', style: TextStyle(color: ZColors.muted, fontSize: 12.5)),
                 ]),
               ),
               Pill(st[0].toUpperCase() + st.substring(1), color: color, bg: color.withValues(alpha: .12)),

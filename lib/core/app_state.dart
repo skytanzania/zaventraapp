@@ -7,12 +7,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
 import 'billing.dart';
 import 'cache.dart';
+import 'push.dart';
 import 'models.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
 class AppState extends ChangeNotifier {
   static const _kToken = 'zaventra_token';
+  static const _kTheme = 'zaventra_theme';
+  static const _kPerm = 'zaventra_permissions_done';
+
+  /// Appearance: 'system', 'light' or 'dark'.
+  String themeMode = 'system';
+
+  /// False until the first-launch screen asking for location and notifications has been shown.
+  bool permOnboarded = true;
 
   bool ready = false;
   bool offline = false;
@@ -60,6 +69,8 @@ class AppState extends ChangeNotifier {
     };
     final prefs = await SharedPreferences.getInstance();
     Api.token = prefs.getString(_kToken);
+    themeMode = prefs.getString(_kTheme) ?? 'system';
+    permOnboarded = prefs.getBool(_kPerm) ?? false;
     await loadConfig();
     if (Api.token != null) {
       try {
@@ -73,6 +84,38 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     unawaited(billing.init().then((_) => _restoreOnce()));
     unawaited(updateLocation());
+    if (permOnboarded) unawaited(Push.init(this));
+  }
+
+  Future<void> setThemeMode(String mode) async {
+    themeMode = mode;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kTheme, mode);
+  }
+
+  /// Called when the first-launch permissions screen is finished (or skipped).
+  Future<void> finishPermissions() async {
+    permOnboarded = true;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kPerm, true);
+    unawaited(Push.init(this));
+  }
+
+  /// Sign in with a Google ID token. Returns the server reply; when it contains
+  /// `needs_profile`, a few details must be sent again with the same token.
+  Future<Map<String, dynamic>> loginWithGoogle(Map<String, dynamic> body) async {
+    final r = await Api.post('auth/google', {...body, 'tz_offset': myTzOffset(), 'device': 'android'});
+    if (asBool(r['needs_profile'])) return r;
+    await _onAuth(r);
+    return r;
+  }
+
+  Future<void> setPushEnabled(bool on) async {
+    final r = await Api.post('me/push', {'enabled': on});
+    user?['push_enabled'] = asBool(r['push_enabled']);
+    notifyListeners();
   }
 
   Future<void> retryStartup() async {
@@ -107,6 +150,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     unawaited(_restoreOnce());
     if (lat != null) unawaited(_sendLocation());
+    unawaited(Push.init(this));
   }
 
   Future<void> login(String email, String password) async {
@@ -155,7 +199,7 @@ class AppState extends ChangeNotifier {
       if (perm == LocationPermission.denied && prompt) perm = await Geolocator.requestPermission();
       if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) return false;
       final pos = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.low, timeLimit: Duration(seconds: 20)),
+        locationSettings: LocationSettings(accuracy: LocationAccuracy.low, timeLimit: Duration(seconds: 20)),
       );
       lat = pos.latitude;
       lng = pos.longitude;
@@ -193,7 +237,7 @@ class AppState extends ChangeNotifier {
   void _startPolling() {
     _timer?.cancel();
     refreshCounts();
-    _timer = Timer.periodic(const Duration(seconds: 25), (_) => refreshCounts());
+    _timer = Timer.periodic(Duration(seconds: 25), (_) => refreshCounts());
   }
 
   Future<void> refreshCounts() async {
@@ -219,7 +263,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> logout() async {
     try {
-      await Api.post('auth/logout');
+      await Api.post('auth/logout', {if (Push.token != null) 'push_token': Push.token});
     } catch (_) {}
     _clear();
   }
@@ -242,29 +286,29 @@ class AppState extends ChangeNotifier {
   Map<String, String> assocOption(String key) {
     final o = asMap(config['options'])[key];
     if (o is Map) return o.map((k, v) => MapEntry(k.toString(), v.toString()));
-    if (key == 'gender') return const {'male': 'Man', 'female': 'Woman', 'other': 'Non-binary'};
-    if (key == 'looking_for') return const {'female': 'Women', 'male': 'Men', 'everyone': 'Everyone'};
-    return const {};
+    if (key == 'gender') return {'male': 'Man', 'female': 'Woman', 'other': 'Non-binary'};
+    if (key == 'looking_for') return {'female': 'Women', 'male': 'Men', 'everyone': 'Everyone'};
+    return {};
   }
 
   List<String> listOption(String key) {
     final o = asMap(config['options'])[key];
     if (o is List) return o.map((e) => e.toString()).toList();
     if (key == 'report_reason') {
-      return const ['Fake profile or scam', 'Asking for money', 'Inappropriate photos', 'Harassment or abusive messages', 'Appears to be under 18', 'Spam or advertising', 'Other'];
+      return ['Fake profile or scam', 'Asking for money', 'Inappropriate photos', 'Harassment or abusive messages', 'Appears to be under 18', 'Spam or advertising', 'Other'];
     }
-    return const [];
+    return [];
   }
 
   List<String> get countries {
     final c = asStrList(config['countries']);
-    return c.isNotEmpty ? c : const ['Kenya', 'Nigeria', 'South Africa', 'Tanzania', 'Uganda', 'United Kingdom', 'United States'];
+    return c.isNotEmpty ? c : ['Kenya', 'Nigeria', 'South Africa', 'Tanzania', 'Uganda', 'United Kingdom', 'United States'];
   }
 
   Map<String, String> get vibes {
     final v = config['vibes'];
     if (v is Map) return v.map((k, val) => MapEntry(k.toString(), val.toString()));
-    return const {};
+    return {};
   }
 
   List<Map<String, dynamic>> get dnaQuestions => asMapList(config['dna_questions']);
