@@ -18,6 +18,9 @@ Flutter Android app + PHP API + website, built for **SKY TANZANIA TECHNOLOGY**.
 | **Vibe status** | A 24-hour status (☕ up for a chat, 📹 open to a video date…) that others can filter Discover by. |
 | **Kind Replier badge** | Earned by replying to most first messages, with no recent reports. |
 | **Safe Date** | Plan a date, share it with a trusted contact in one tap, check in when you're home. |
+| **Auto-match nearby** | Members who switch it on are matched automatically when they are near each other and fit each other's age, gender and country preferences. Discover always shows the nearest people first, with a "Nearby" radius filter. |
+| **Chat with anyone** | Message any member without waiting for a match (free accounts: 20 new chats a day, Premium unlimited). Members can choose "Only matches" in privacy settings. |
+| **Browse before signing up** | The app opens straight into Discover, Spark and Search. Liking, chatting and Premium ask the visitor to create an account. Members can hide their profile from visitors. |
 
 ## Photo safety (no nudity or adult content)
 
@@ -36,6 +39,15 @@ Verification selfies are never shown publicly and are deleted after review.
 2. Copy `config.sample.php` to `config.php` and fill in the database details and (optionally) the moderation keys. **Never commit `config.php`.**
 3. Open the website and register — the first account becomes the administrator.
 4. Check `https://zaventra.salesmaster.co.tz/api.php?r=ping` returns `{"ok":true,...}`.
+
+## Premium with Google Play Billing
+
+The app sells Premium only through Google Play subscriptions (required by Play policy for digital goods); the website keeps its manual payment option.
+
+1. **Play Console → Monetize with Play → Products → Subscriptions**: create subscriptions with product IDs `zaventra_premium_1m`, `zaventra_premium_3m`, `zaventra_premium_12m`, each with an auto-renewing base plan (1 month / 3 months / 1 year), and activate them. The IDs can be changed per plan in website Admin → Plans.
+2. **Server verification**: in Google Cloud create a service account and a JSON key. In Play Console → Users and permissions, invite the service-account email with *View financial data* and *Manage orders and subscriptions*. Upload the JSON outside `public_html` and set `GOOGLE_SERVICE_ACCOUNT_FILE` in `config.php`. Without it, Google Play payments are stored as *pending* for an admin to approve.
+3. **Optional renewals in real time**: Play Console → Monetization setup → Real-time developer notifications → Pub/Sub topic with a push subscription to `https://zaventra.salesmaster.co.tz/api.php?r=google/rtdn&key=YOUR_KEY` and set `GOOGLE_RTDN_KEY`.
+4. Billing only works in builds installed from Google Play (internal testing is fine); add your Google account as a license tester to buy without being charged.
 
 ## App signing (required for Google Play)
 
