@@ -1,5 +1,7 @@
 import 'package:intl/intl.dart';
 
+import 'flags.dart';
+
 int? asInt(dynamic v) {
   if (v == null) return null;
   if (v is num) return v.toInt();
@@ -70,6 +72,19 @@ class Member {
   int? get age => asInt(j['age']);
   String get city => asStr(j['city']) ?? '';
   String get country => asStr(j['country']) ?? '';
+  String? get cc => asStr(j['cc']);
+  String get flag => flagEmoji(cc);
+  int? get score => asInt(j['score']);
+  bool get liked => asBool(j['liked']);
+  set liked(bool v) => j['liked'] = v;
+  /// Small image for grids and lists (falls back to the full photo).
+  String? get thumb => asStr(j['thumb']) ?? photo;
+  String? get distanceText {
+    final d = distance;
+    if (d == null) return null;
+    return d < 1000 ? '$d km' : '${NumberFormat.decimalPattern().format(d)} km';
+  }
+
   String get place => [city, country].where((s) => s.isNotEmpty).join(', ');
   int? get distance => asInt(j['distance']);
   String? get photo => asStr(j['photo']);

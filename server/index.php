@@ -20,7 +20,7 @@ define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('UPLOAD_URL', 'uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 8);
-define('SCHEMA_REV', '2.0.0');
+define('SCHEMA_REV', '2.1.0');
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
 
 @ini_set('memory_limit', '256M');
@@ -88,7 +88,7 @@ function schema()
             'dna' => "VARCHAR(20) NULL", 'mod_strikes' => "TINYINT UNSIGNED NOT NULL DEFAULT 0",
             'auto_match' => "TINYINT(1) NOT NULL DEFAULT 0", 'auto_km' => "SMALLINT UNSIGNED NOT NULL DEFAULT 25",
             'msg_privacy' => "VARCHAR(10) NOT NULL DEFAULT 'everyone'", 'public_profile' => "TINYINT(1) NOT NULL DEFAULT 1",
-        ], 'idx' => ['UNIQUE KEY uq_email (email)', 'KEY k_status_active (status, last_active)', 'KEY k_gender (gender, looking_for)', 'KEY k_country (country)', 'KEY k_reset (reset_token)', 'KEY k_geo (lat, lng)']],
+        ], 'idx' => ['UNIQUE KEY uq_email (email)', 'KEY k_status_active (status, last_active)', 'KEY k_gender (gender, looking_for)', 'KEY k_country (country)', 'KEY k_reset (reset_token)', 'KEY k_geo (lat, lng)', 'KEY k_created (created_at)']],
         'photos' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NOT NULL", 'created_at' => $ts,
             'status' => "VARCHAR(12) NOT NULL DEFAULT 'approved'", 'mod_score' => "DECIMAL(5,3) NULL", 'mod_note' => "VARCHAR(160) NULL"],
             'idx' => ['KEY k_user (user_id)', 'KEY k_pstatus (status)']],
@@ -241,6 +241,13 @@ function me($refresh = false)
 function require_login() { if (!me()) { flash('Please log in to continue.', 'info'); redirect('?page=login'); } }
 function is_admin() { $u = me(); return $u && $u['role'] === 'admin'; }
 function premium($u) { return $u && !empty($u['premium_until']) && strtotime($u['premium_until']) > time(); }
+// Free members can send a limited number of messages in total (same rule as the app); -1 = unlimited.
+function messages_left($u)
+{
+    if (!$u || premium($u)) return -1;
+    $lim = (int)setting('free_message_limit', 4);
+    return $lim > 0 ? max(0, $lim - (int)val("SELECT COUNT(*) FROM messages WHERE sender_id=?", [$u['id']])) : -1;
+}
 function age($dob) { if (!$dob) return null; try { return (new DateTime($dob))->diff(new DateTime('today'))->y; } catch (Exception $e) { return null; } }
 function online($u) { return !empty($u['last_active']) && strtotime($u['last_active']) > time() - 300; }
 function ago($dt)
@@ -428,7 +435,7 @@ function save_image($tmp, $prefix)
     $file = $name . '.' . $map[$info[2]];
     return move_uploaded_file($tmp, UPLOAD_DIR . $file) ? $file : null;
 }
-function unlink_upload($f) { if ($f && strpos($f, '/') === false && strpos($f, '..') === false) { @unlink(UPLOAD_DIR . $f); $b = 'b_' . preg_replace('/\.\w+$/', '', $f) . '.jpg'; if (is_file(UPLOAD_DIR . $b)) @unlink(UPLOAD_DIR . $b); } }
+function unlink_upload($f) { if ($f && strpos($f, '/') === false && strpos($f, '..') === false) { @unlink(UPLOAD_DIR . $f); foreach (['b_', 't_'] as $pre) { $b = $pre . preg_replace('/\.\w+$/', '', $f) . '.jpg'; if (is_file(UPLOAD_DIR . $b)) @unlink(UPLOAD_DIR . $b); } } }
 
 function moderate_image($path)
 {
@@ -651,6 +658,7 @@ if (isset($_GET['ajax'])) {
         if (mb_strlen($body) > 2000) $body = mb_substr($body, 0, 2000);
         $t = row("SELECT * FROM users WHERE id=? AND status='active'", [$to]);
         if (!$t || !can_message($u, $to)) json_out(['ok' => false, 'error' => ($t && $t['msg_privacy'] === 'matches') ? $t['name'] . ' only accepts messages from matches.' : 'You cannot message this member.']);
+        if (messages_left($u) === 0) { $fl = (int)setting('free_message_limit', 4); json_out(['ok' => false, 'limit' => true, 'error' => "You've used your $fl free message" . ($fl === 1 ? '' : 's') . ". Go Premium for unlimited chats and full matching."]); }
         $hasConv = val("SELECT 1 FROM messages WHERE (sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?) LIMIT 1", [$u['id'], $to, $to, $u['id']]);
         $lim = (int)setting('free_daily_new_chats', 20);
         if (!$hasConv && !premium($u) && !matched($u['id'], $to) && $lim > 0 && new_chats_today($u['id']) >= $lim) json_out(['ok' => false, 'error' => "You've started $lim new chats today. Go Premium for unlimited new chats."]);
@@ -1084,7 +1092,7 @@ function act_admin_plan_save($u)
 function act_admin_plan_delete($u) { q("DELETE FROM plans WHERE id=?", [(int)($_POST['id'] ?? 0)]); flash('Plan deleted.'); back('?page=admin&tab=plans'); }
 function act_admin_settings($u)
 {
-    $keys = ['site_name', 'tagline', 'currency', 'free_daily_likes', 'free_daily_supers', 'premium_daily_supers', 'free_daily_new_chats', 'auto_match_daily_limit', 'contact_email', 'payment_methods', 'payment_instructions'];
+    $keys = ['site_name', 'tagline', 'currency', 'free_daily_likes', 'free_daily_supers', 'premium_daily_supers', 'free_daily_new_chats', 'free_message_limit', 'auto_match_daily_limit', 'contact_email', 'payment_methods', 'payment_instructions'];
     foreach ($keys as $k) if (isset($_POST[$k])) q("REPLACE INTO settings (k, v) VALUES (?,?)", [$k, mb_substr(trim(strip_tags((string)$_POST[$k])), 0, 5000)]);
     q("REPLACE INTO settings (k, v) VALUES ('allow_registration', ?)", [empty($_POST['allow_registration']) ? '0' : '1']);
     flash('Settings saved.');
@@ -1952,7 +1960,10 @@ function page_chat()
       <div class="chat-intro"><img class="av av-lg" src="<?= e(avatar($o)) ?>" alt=""><p><?= $isMatch ? 'You matched with <b>' . e($o['name']) . '</b>. Break the ice!' : 'Start your conversation with <b>' . e($o['name']) . '</b>.' ?></p><p class="muted small"><i class="fa-solid fa-shield-heart"></i> Never send money or share financial details.</p></div>
     </div>
     <script type="application/json" id="chatData"><?= json_encode(array_map(function ($m) use ($me) { return msg_json($m, $me['id']); }, $msgs), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?></script>
-    <?php if ($can): ?>
+    <?php $left = messages_left($me); if ($can && $left === 0): ?>
+    <div class="chat-locked"><i class="fa-solid fa-crown"></i> <span>You've used your free messages. Go Premium for unlimited chats and full matching.</span><a class="btn btn-primary btn-sm" href="?page=premium">Go Premium</a></div>
+    <?php elseif ($can): ?>
+    <?php if ($left > 0): ?><div class="muted small" style="text-align:center;padding:6px 0"><i class="fa-regular fa-envelope"></i> <?= $left ?> free message<?= $left === 1 ? '' : 's' ?> left · <a href="?page=premium">Go Premium</a> for unlimited chats</div><?php endif; ?>
     <?php if (!$msgs): ?><div class="icebreakers"><?php foreach (['Hi ' . $o['name'] . '! How is your day going? 😊', 'What is the best place you have ever travelled to?', 'Your profile made me smile — what are you passionate about?'] as $ib): ?><button type="button" data-ice="<?= e($ib) ?>"><?= e($ib) ?></button><?php endforeach; ?></div><?php endif; ?>
     <form class="chat-form" id="chatForm"><textarea id="chatInput" rows="1" maxlength="2000" placeholder="Type a message…" required></textarea><button class="send-btn" title="Send"><i class="fa-solid fa-paper-plane"></i></button></form>
     <?php else: ?>
@@ -2333,6 +2344,7 @@ function page_admin()
       </div>
       <div class="grid g2">
         <div class="field"><label>Free new chats / day</label><input type="number" min="0" name="free_daily_new_chats" value="<?= e(setting('free_daily_new_chats', '20')) ?>"></div>
+        <div class="field"><label>Free messages before Premium (0 = unlimited)</label><input type="number" min="0" name="free_message_limit" value="<?= e(setting('free_message_limit', '4')) ?>"></div>
         <div class="field"><label>Auto-matches nearby / day</label><input type="number" min="0" name="auto_match_daily_limit" value="<?= e(setting('auto_match_daily_limit', '5')) ?>"></div>
       </div>
       <p class="muted small mb">Set any limit to 0 for unlimited. App Premium is sold through Google Play; the payment details below are for the website only.</p>
@@ -2993,7 +3005,7 @@ if (box){
     form.addEventListener('submit', e => {
       e.preventDefault(); const body = input.value.trim(); if (!body || sending) return;
       sending = true; input.value = ''; grow();
-      zpost('send', {to: other, body: body}).then(r => { sending = false; if (!r.ok){ toast(r.error); input.value = body; return; } add(r.msg); renderSeen(); toBottom(); const ib = $('.icebreakers'); if (ib) ib.remove(); }).catch(() => { sending = false; input.value = body; toast('Message not sent — check your connection'); });
+      zpost('send', {to: other, body: body}).then(r => { sending = false; if (!r.ok){ toast(r.error); input.value = body; if (r.limit) setTimeout(() => location.href = '?page=premium', 2200); return; } add(r.msg); renderSeen(); toBottom(); const ib = $('.icebreakers'); if (ib) ib.remove(); }).catch(() => { sending = false; input.value = body; toast('Message not sent — check your connection'); });
     });
     $$('[data-ice]').forEach(b => b.addEventListener('click', () => { input.value = b.dataset.ice; grow(); input.focus(); }));
   }

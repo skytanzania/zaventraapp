@@ -121,10 +121,10 @@ class _PremiumScreenState extends State<PremiumScreen> {
     final pays = asMapList(d['payments']);
     final until = parseTs(d['premium_until']) ?? parseTs(s.user?['premium_until']);
     const perks = [
+      [Icons.forum_rounded, 'Unlimited messages'],
       [Icons.all_inclusive_rounded, 'Unlimited likes'],
       [Icons.visibility_rounded, 'See who liked you'],
       [Icons.person_search_rounded, 'See your visitors'],
-      [Icons.forum_rounded, 'Unlimited new chats'],
       [Icons.star_rounded, '5 Super Likes a day'],
       [Icons.bolt_rounded, 'Daily Boost'],
       [Icons.visibility_off_rounded, 'Incognito browsing'],

@@ -9,9 +9,9 @@
  *  Route: api.php?r=<route>               e.g. api.php?r=auth/login
  * ===================================================================== */
 
-define('API_VERSION', '1.1.0');
+define('API_VERSION', '1.2.0');
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
-define('SCHEMA_REV', '3.0.0');
+define('SCHEMA_REV', '3.1.0');
 define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 10);
@@ -29,6 +29,7 @@ header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Headers: Authorization, X-Auth-Token, Content-Type');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') { http_response_code(204); exit; }
+if (extension_loaded('zlib') && !ini_get('zlib.output_compression') && stripos($_SERVER['HTTP_ACCEPT_ENCODING'] ?? '', 'gzip') !== false) ob_start('ob_gzhandler');
 
 if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
 foreach (['DB_HOST' => 'localhost', 'DB_NAME' => '', 'DB_USER' => '', 'DB_PASS' => '', 'SITE_URL' => '', 'MODERATION_PROVIDER' => 'none',
@@ -80,7 +81,7 @@ function schema()
             'dna' => "VARCHAR(20) NULL", 'mod_strikes' => "TINYINT UNSIGNED NOT NULL DEFAULT 0",
             'auto_match' => "TINYINT(1) NOT NULL DEFAULT 0", 'auto_km' => "SMALLINT UNSIGNED NOT NULL DEFAULT 25",
             'msg_privacy' => "VARCHAR(10) NOT NULL DEFAULT 'everyone'", 'public_profile' => "TINYINT(1) NOT NULL DEFAULT 1",
-        ], 'idx' => ['UNIQUE KEY uq_email (email)', 'KEY k_status_active (status, last_active)', 'KEY k_gender (gender, looking_for)', 'KEY k_country (country)', 'KEY k_reset (reset_token)', 'KEY k_geo (lat, lng)']],
+        ], 'idx' => ['UNIQUE KEY uq_email (email)', 'KEY k_status_active (status, last_active)', 'KEY k_gender (gender, looking_for)', 'KEY k_country (country)', 'KEY k_reset (reset_token)', 'KEY k_geo (lat, lng)', 'KEY k_created (created_at)']],
         'photos' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NOT NULL", 'created_at' => $ts,
             'status' => "VARCHAR(12) NOT NULL DEFAULT 'approved'", 'mod_score' => "DECIMAL(5,3) NULL", 'mod_note' => "VARCHAR(160) NULL"],
             'idx' => ['KEY k_user (user_id)', 'KEY k_pstatus (status)']],
@@ -141,7 +142,7 @@ function migrate(PDO $pdo)
     }
     $defaults = ['site_name' => 'ZAVENTRA', 'tagline' => 'Meet someone worth meeting — anywhere in the world', 'currency' => 'USD',
         'free_daily_likes' => '25', 'free_daily_supers' => '1', 'premium_daily_supers' => '5', 'allow_registration' => '1', 'contact_email' => '',
-        'free_daily_new_chats' => '20', 'auto_match_daily_limit' => '5',
+        'free_daily_new_chats' => '20', 'auto_match_daily_limit' => '5', 'free_message_limit' => '4',
         'payment_methods' => 'Mobile Money, Bank Transfer, PayPal',
         'payment_instructions' => "Pay the plan amount using one of the methods below, then submit the transaction reference. Premium is activated as soon as our team confirms your payment.\n\nMobile Money: [your number & registered name]\nBank: [bank name, account name, account number]\nPayPal: [your PayPal email]"];
     $st = $pdo->prepare("INSERT IGNORE INTO settings (k, v) VALUES (?, ?)");
@@ -232,6 +233,65 @@ function dist_km($a, $b)
     $h = sin($dla / 2) ** 2 + cos($la1) * cos($la2) * sin($dlo / 2) ** 2;
     $km = 2 * 6371 * asin(min(1, sqrt($h)));
     return $km < 1 ? 1 : (int)round($km);
+}
+function country_code($c)
+{
+    static $m = null;
+    if ($m === null) $m = array_combine(countries(), explode('|', 'AF|AL|DZ|AD|AO|AG|AR|AM|AU|AT|AZ|BS|BH|BD|BB|BY|BE|BZ|BJ|BT|BO|BA|BW|BR|BN|BG|BF|BI|CV|KH|CM|CA|CF|TD|CL|CN|CO|KM|CG|CR|CI|HR|CU|CY|CZ|CD|DK|DJ|DM|DO|EC|EG|SV|GQ|ER|EE|SZ|ET|FJ|FI|FR|GA|GM|GE|DE|GH|GR|GD|GT|GN|GW|GY|HT|HN|HK|HU|IS|IN|ID|IR|IQ|IE|IL|IT|JM|JP|JO|KZ|KE|KI|XK|KW|KG|LA|LV|LB|LS|LR|LY|LI|LT|LU|MG|MW|MY|MV|ML|MT|MH|MR|MU|MX|FM|MD|MC|MN|ME|MA|MZ|MM|NA|NR|NP|NL|NZ|NI|NE|NG|KP|MK|NO|OM|PK|PW|PS|PA|PG|PY|PE|PH|PL|PT|PR|QA|RO|RU|RW|KN|LC|VC|WS|SM|ST|SA|SN|RS|SC|SL|SG|SK|SI|SB|SO|ZA|KR|SS|ES|LK|SD|SR|SE|CH|SY|TW|TJ|TZ|TH|TL|TG|TO|TT|TN|TR|TM|TV|UG|UA|AE|GB|US|UY|UZ|VU|VA|VE|VN|YE|ZM|ZW'));
+    return $c && isset($m[$c]) ? $m[$c] : null;
+}
+// Free members can send a limited number of messages in total; Premium is unlimited. -1 = unlimited.
+function messages_sent($uid) { return (int)val("SELECT COUNT(*) FROM messages WHERE sender_id=?", [$uid]); }
+function messages_left($u)
+{
+    if (!$u || premium($u)) return -1;
+    $lim = (int)setting('free_message_limit', 4);
+    return $lim > 0 ? max(0, $lim - messages_sent($u['id'])) : -1;
+}
+// Small 480px copy of a photo for lists and grids (made once, then served from disk).
+function thumb_file($f)
+{
+    static $made = 0;
+    if (!$f || strpos($f, '/') !== false || strpos($f, '..') !== false) return null;
+    $t = 't_' . preg_replace('/\.\w+$/', '', $f) . '.jpg';
+    if (is_file(UPLOAD_DIR . $t)) return $t;
+    if ($made >= 12 || !function_exists('imagecreatefromstring') || !is_file(UPLOAD_DIR . $f)) return null;
+    $made++;
+    $src = @imagecreatefromstring(file_get_contents(UPLOAD_DIR . $f));
+    if (!$src) return null;
+    $w = imagesx($src); $h = imagesy($src); $sc = min(1, 480 / max(1, $w));
+    $nw = max(1, (int)round($w * $sc)); $nh = max(1, (int)round($h * $sc));
+    $dst = imagecreatetruecolor($nw, $nh);
+    imagecopyresampled($dst, $src, 0, 0, 0, 0, $nw, $nh, $w, $h);
+    $ok = imagejpeg($dst, UPLOAD_DIR . $t, 78);
+    imagedestroy($src); imagedestroy($dst);
+    return $ok ? $t : null;
+}
+// Smart Match score (35–99): mutual preferences, shared interests, goals, Values DNA, distance and activity.
+function compat($me, $u, $km = null)
+{
+    $s = 30.0;
+    if ((int)($me['id'] ?? 0) > 0) {
+        $lf = $me['looking_for'] ?? 'everyone';
+        if ($lf === 'everyone' || $lf === $u['gender']) $s += 8;
+        if ($u['looking_for'] === 'everyone' || $u['looking_for'] === ($me['gender'] ?? '')) $s += 8;
+        $a = age($u['dob']);
+        if ($a !== null && $a >= (int)($me['pref_age_min'] ?? 18) && $a <= (int)($me['pref_age_max'] ?? 99)) $s += 6;
+        $ma = age($me['dob'] ?? null);
+        if ($ma !== null && $ma >= (int)$u['pref_age_min'] && $ma <= (int)$u['pref_age_max']) $s += 6;
+        $mine = array_map('mb_strtolower', split_tags($me['interests'] ?? ''));
+        if ($mine) $s += min(12, 4 * count(array_intersect($mine, array_map('mb_strtolower', split_tags($u['interests'])))));
+        if (!empty($me['relationship_goal']) && $me['relationship_goal'] === $u['relationship_goal']) $s += 6;
+        $dna = dna_match($me, $u);
+        if ($dna !== null) $s += ($dna - 40) / 60 * 10;
+        if (!empty($me['country']) && $me['country'] === $u['country']) $s += 3;
+    }
+    if ($km !== null) $s += $km <= 10 ? 10 : ($km <= 50 ? 8 : ($km <= 200 ? 5 : ($km <= 1000 ? 2 : 0)));
+    $la = !empty($u['last_active']) ? strtotime($u['last_active']) : 0;
+    $s += $la > time() - 300 ? 5 : ($la > time() - 86400 ? 3 : ($la > time() - 604800 ? 1 : 0));
+    if (!empty($u['photo'])) $s += 2;
+    if (!empty($u['is_verified'])) $s += 2;
+    return (int)max(35, min(99, round($s)));
 }
 function send_mail($to, $subject, $html)
 {
@@ -468,7 +528,7 @@ function save_image($tmp, $prefix)
     imagedestroy($src); imagedestroy($dst);
     return $ok ? $name : null;
 }
-function unlink_upload($f) { if ($f && strpos($f, '/') === false && strpos($f, '..') === false) { @unlink(UPLOAD_DIR . $f); $b = 'b_' . preg_replace('/\.\w+$/', '', $f) . '.jpg'; if (is_file(UPLOAD_DIR . $b)) @unlink(UPLOAD_DIR . $b); } }
+function unlink_upload($f) { if ($f && strpos($f, '/') === false && strpos($f, '..') === false) { @unlink(UPLOAD_DIR . $f); foreach (['b_', 't_'] as $pre) { $b = $pre . preg_replace('/\.\w+$/', '', $f) . '.jpg'; if (is_file(UPLOAD_DIR . $b)) @unlink(UPLOAD_DIR . $b); } } }
 function refresh_primary($uid)
 {
     $cur = val("SELECT photo FROM users WHERE id=?", [$uid]);
@@ -482,9 +542,12 @@ function active_vibe($u) { return (!empty($u['vibe']) && !empty($u['vibe_until']
 function card($u, $me, $forceBlur = false)
 {
     list($photo, $blur) = photo_url_for($u, $me, $u['photo'], $forceBlur);
+    $km = dist_km($me, $u);
+    $thumb = $blur ? $photo : (img_url(thumb_file($u['photo'])) ?: $photo);
     return [
         'id' => (int)$u['id'], 'name' => $u['name'], 'age' => $u['hide_age'] ? null : age($u['dob']), 'city' => $u['city'], 'country' => $u['country'],
-        'distance' => dist_km($me, $u), 'photo' => $photo, 'blurred' => $blur, 'verified' => (bool)$u['is_verified'], 'online' => online($u),
+        'cc' => country_code($u['country']), 'score' => ($me && (int)($me['id'] ?? 0) > 0) ? compat($me, $u, $km) : null,
+        'distance' => $km, 'photo' => $photo, 'thumb' => $thumb, 'blurred' => $blur, 'verified' => (bool)$u['is_verified'], 'online' => online($u),
         'premium' => premium($u), 'headline' => $u['headline'], 'msg_privacy' => $u['msg_privacy'] ?? 'everyone', 'goal' => $u['relationship_goal'], 'occupation' => $u['occupation'],
         'vibe' => active_vibe($u), 'match' => $me ? dna_match($me, $u) : null, 'interests' => array_slice(split_tags($u['interests']), 0, 6),
         'tz_offset' => $u['tz_offset'] === null ? null : (int)$u['tz_offset'], 'soul_first' => (bool)$u['soul_first'],
@@ -510,6 +573,7 @@ function me_json($u)
         'hide_age' => (bool)$u['hide_age'], 'show_distance' => (bool)$u['show_distance'], 'email_notify' => (bool)$u['email_notify'], 'incognito' => (bool)$u['incognito'] && $prem,
         'soul_first' => (bool)$u['soul_first'], 'vibe' => active_vibe($u), 'has_location' => $u['lat'] !== null, 'tz_offset' => $u['tz_offset'] === null ? null : (int)$u['tz_offset'],
         'auto_match' => (bool)$u['auto_match'], 'auto_km' => (int)$u['auto_km'], 'msg_privacy' => $u['msg_privacy'], 'public_profile' => (bool)$u['public_profile'],
+        'cc' => country_code($u['country']), 'messages_left' => messages_left($u), 'free_message_limit' => (int)setting('free_message_limit', 4),
         'new_chats_left' => premium($u) ? -1 : ((int)setting('free_daily_new_chats', 20) > 0 ? max(0, (int)setting('free_daily_new_chats', 20) - new_chats_today($u['id'])) : -1),
         'profile_views' => (int)$u['profile_views'], 'completeness' => min(100, $score), 'kindness' => kindness($u['id']),
         'likes_left' => $prem ? -1 : max(0, (int)setting('free_daily_likes', 25) - likes_today($u['id'])),
@@ -769,7 +833,7 @@ case 'config':
     ok(['site_name' => site(), 'tagline' => setting('tagline'), 'site_url' => SITE_URL, 'contact_email' => setting('contact_email'),
         'allow_registration' => setting('allow_registration', '1') === '1', 'options' => opts(), 'countries' => countries(), 'vibes' => vibes(),
         'dna_questions' => dna_questions(), 'spark' => ['date' => $d, 'question' => $qn],
-        'free_daily_likes' => (int)setting('free_daily_likes', 25), 'moderation' => MODERATION_PROVIDER !== 'none' ? 'ai' : 'human']);
+        'free_daily_likes' => (int)setting('free_daily_likes', 25), 'free_message_limit' => (int)setting('free_message_limit', 4), 'moderation' => MODERATION_PROVIDER !== 'none' ? 'ai' : 'human']);
 
 /* ---- auth ---- */
 case 'auth/register':
@@ -995,6 +1059,55 @@ case 'discover':
     if (inp('sort') === 'dna') usort($cards, function ($a, $b) { return ($b['match'] ?? 0) <=> ($a['match'] ?? 0); });
     ok(['users' => $cards, 'auto_matches' => auto_match($me), 'likes_left' => premium($me) ? -1 : max(0, (int)setting('free_daily_likes', 25) - likes_today($id))]);
 
+case 'people':
+    // Everyone available, as a grid: For you (Smart Match), Nearby, Online, New, Verified.
+    $me = auth_user(false);
+    $guest = !$me;
+    if ($guest) $me = ['id' => 0, 'lat' => inp('lat', null) !== null ? (float)inp('lat') : null, 'lng' => inp('lng', null) !== null ? (float)inp('lng') : null,
+        'dna' => null, 'tz_offset' => null, 'looking_for' => 'everyone', 'gender' => null, 'pref_age_min' => 18, 'pref_age_max' => 99, 'show_distance' => 1];
+    $id = (int)$me['id'];
+    $tab = in_array(inp('tab'), ['foryou', 'nearby', 'online', 'new', 'verified'], true) ? inp('tab') : 'foryou';
+    $g = pick('looking_for', inp('gender', $guest ? 'everyone' : $me['looking_for'])) ?: 'everyone';
+    $mn = max(18, min(99, inp_int('min', 18))); $mx = max(18, min(99, inp_int('max', 99)));
+    if ($mn > $mx) { $t = $mn; $mn = $mx; $mx = $t; }
+    $w = "u.dob IS NOT NULL" . ($guest ? " AND u.status='active' AND u.public_profile=1 AND (u.incognito=0 OR u.premium_until IS NULL OR u.premium_until<NOW())" : excl_sql($id) . incog_sql($id))
+        . " AND TIMESTAMPDIFF(YEAR, u.dob, CURDATE()) BETWEEN $mn AND $mx"; $p = [];
+    if ($g !== 'everyone') { $w .= " AND u.gender=?"; $p[] = $g; }
+    if (in_array(inp('country'), countries(), true)) { $w .= " AND u.country=?"; $p[] = inp('country'); }
+    if (($kw = clean(inp('q', ''), 60)) !== '') { $w .= " AND (u.name LIKE ? OR u.city LIKE ? OR u.interests LIKE ? OR u.occupation LIKE ?)"; $l = "%$kw%"; array_push($p, $l, $l, $l, $l); }
+    if ($tab === 'online') $w .= " AND u.last_active > NOW() - INTERVAL 5 MINUTE";
+    if ($tab === 'verified') $w .= " AND u.is_verified=1";
+    if ($tab === 'new') $w .= " AND u.created_at > NOW() - INTERVAL 30 DAY";
+    $hasLoc = $me['lat'] !== null && $me['lng'] !== null;
+    $d = $hasLoc ? dist_sql($me['lat'], $me['lng']) : null;
+    if ($tab === 'nearby') {
+        if (!$hasLoc) fail('Turn on your location to see people near you.', 400, ['code' => 'location']);
+        $w .= " AND u.lat IS NOT NULL AND $d <= " . max(1, min(20000, inp_int('radius', 100)));
+    }
+    $per = max(10, min(40, inp_int('limit', 30))); $off = max(0, inp_int('offset', 0));
+    if ($tab === 'foryou') {
+        // Rank a pool of active members by Smart Match score, then page through it.
+        $pool = rows("SELECT u.* FROM users u WHERE $w ORDER BY u.last_active DESC LIMIT 600", $p);
+        foreach ($pool as $k => $r) {
+            $km = dist_km($me, $r);
+            $pool[$k]['_rank'] = compat($me, $r, $km) + (!empty($r['boost_until']) && strtotime($r['boost_until']) > time() ? 25 : 0) + ($r['photo'] ? 0 : -15);
+        }
+        usort($pool, function ($a, $b) { return $b['_rank'] <=> $a['_rank'] ?: strcmp((string)$b['last_active'], (string)$a['last_active']); });
+        $total = count($pool);
+        $list = array_slice($pool, $off, $per);
+    } else {
+        $total = (int)val("SELECT COUNT(*) FROM users u WHERE $w", $p);
+        $order = $tab === 'nearby' ? "$d ASC" : ($tab === 'new' ? "u.created_at DESC" : "(u.boost_until > NOW()) DESC, (u.photo IS NOT NULL) DESC, u.last_active DESC");
+        $list = rows("SELECT u.* FROM users u WHERE $w ORDER BY $order LIMIT $per OFFSET $off", $p);
+    }
+    $liked = [];
+    if (!$guest && $list) {
+        $ids = implode(',', array_map(function ($r) { return (int)$r['id']; }, $list));
+        foreach (rows("SELECT to_id FROM likes WHERE from_id=? AND type<>'pass' AND to_id IN ($ids)", [$id]) as $r) $liked[(int)$r['to_id']] = true;
+    }
+    ok(['tab' => $tab, 'total' => $total, 'offset' => $off, 'has_more' => $off + count($list) < $total, 'has_location' => $hasLoc,
+        'users' => array_map(function ($u) use ($me, $liked) { return card($u, $me) + ['liked' => isset($liked[(int)$u['id']])]; }, $list)]);
+
 case 'search':
     $me = auth_user(false);
     $guest = !$me;
@@ -1141,7 +1254,7 @@ case 'messages':
     $res = ['messages' => array_map(function ($m) use ($me) { return msg_json($m, $me['id']); }, $ms),
         'seen' => (int)val("SELECT COALESCE(MAX(id),0) FROM messages WHERE sender_id=? AND receiver_id=? AND is_read=1", [$me['id'], $w]),
         'status' => last_seen($o), 'online' => online($o)];
-    if ($after <= 0) $res += ['user' => card($o, $me), 'golden_hours' => golden_hours($me, $o), 'can_message' => can_message($me, $w), 'matched' => matched($me['id'], $w), 'revealed' => !$o['soul_first'] || revealed($me['id'], $w), 'msg_privacy' => $o['msg_privacy']];
+    if ($after <= 0) $res += ['user' => card($o, $me), 'golden_hours' => golden_hours($me, $o), 'can_message' => can_message($me, $w), 'matched' => matched($me['id'], $w), 'revealed' => !$o['soul_first'] || revealed($me['id'], $w), 'msg_privacy' => $o['msg_privacy'], 'messages_left' => messages_left($me)];
     ok($res);
 
 case 'send':
@@ -1150,6 +1263,9 @@ case 'send':
     $body = mb_substr($body, 0, 2000);
     $t = row("SELECT * FROM users WHERE id=? AND status='active'", [$to]);
     if (!$t || !can_message($me, $to)) fail($t && $t['msg_privacy'] === 'matches' ? $t['name'] . ' only accepts messages from matches. Like them — if they like you back, you can chat.' : 'You cannot message this member.', 403, ['code' => 'locked']);
+    $left = messages_left($me);
+    if ($left === 0) { $fl = (int)setting('free_message_limit', 4);
+        fail("You've used your $fl free message" . ($fl === 1 ? '' : 's') . ". Subscribe to Premium for unlimited chats and full matching.", 402, ['code' => 'limit', 'messages_left' => 0]); }
     $hasConv = val("SELECT 1 FROM messages WHERE (sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?) LIMIT 1", [$me['id'], $to, $to, $me['id']]);
     $lim = (int)setting('free_daily_new_chats', 20);
     if (!$hasConv && !premium($me) && !matched($me['id'], $to) && $lim > 0 && new_chats_today($me['id']) >= $lim)
@@ -1160,7 +1276,7 @@ case 'send':
     q("INSERT INTO messages (sender_id, receiver_id, body, flag) VALUES (?,?,?,?)", [$me['id'], $to, $body, $flag]);
     $m = row("SELECT * FROM messages WHERE id=?", [db()->lastInsertId()]);
     if ($firstUnread && $t['email_notify'] && !online($t)) send_mail($t['email'], $me['name'] . ' sent you a message on ' . site(), '<p>Hi ' . htmlspecialchars($t['name']) . ',</p><p>You have a new message from <b>' . htmlspecialchars($me['name']) . '</b>. Open the app to reply.</p>');
-    ok(['message' => msg_json($m, $me['id'])]);
+    ok(['message' => msg_json($m, $me['id']), 'messages_left' => $left < 0 ? -1 : max(0, $left - 1)]);
 
 /* ---- likes, visitors, favorites ---- */
 case 'likes':

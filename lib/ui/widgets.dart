@@ -1,7 +1,9 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../core/api.dart';
 import '../core/app_state.dart';
 import '../core/models.dart';
 import '../screens/auth_screens.dart';
@@ -101,7 +103,9 @@ class NetImg extends StatelessWidget {
   final int seed;
   final BoxFit fit;
   final double initialsSize;
-  const NetImg({super.key, this.url, this.name, this.seed = 0, this.fit = BoxFit.cover, this.initialsSize = 56});
+  /// Decode width in physical pixels; keeps grids light and fast.
+  final int? cacheWidth;
+  const NetImg({super.key, this.url, this.name, this.seed = 0, this.fit = BoxFit.cover, this.initialsSize = 56, this.cacheWidth});
 
   @override
   Widget build(BuildContext context) {
@@ -110,8 +114,10 @@ class NetImg extends StatelessWidget {
     return CachedNetworkImage(
       imageUrl: u,
       fit: fit,
-      fadeInDuration: const Duration(milliseconds: 180),
-      placeholder: (c, _) => Container(color: ZColors.line),
+      memCacheWidth: cacheWidth,
+      fadeInDuration: const Duration(milliseconds: 150),
+      fadeOutDuration: Duration.zero,
+      placeholder: (c, _) => Container(color: ZColors.skeleton),
       errorWidget: (c, _, __) => InitialsBox(name: name, seed: seed, fontSize: initialsSize),
     );
   }
@@ -128,7 +134,9 @@ class ZAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget img = ClipOval(child: SizedBox(width: size, height: size, child: NetImg(url: url, name: name, seed: seed, initialsSize: size * .42)));
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.5;
+    Widget img = ClipOval(
+        child: SizedBox(width: size, height: size, child: NetImg(url: url, name: name, seed: seed, initialsSize: size * .42, cacheWidth: (size * dpr).round())));
     if (ring) {
       img = Container(
         padding: const EdgeInsets.all(2.5),
@@ -281,68 +289,244 @@ class Loading extends StatelessWidget {
   Widget build(BuildContext context) => const Center(child: CircularProgressIndicator(color: ZColors.brand));
 }
 
-/// Grid card for a member (search, likes, matches).
+/// Grid card for a member: photo, name, age, country flag, distance and Smart Match score,
+/// with optional one-tap Like and Chat buttons.
 class MemberCard extends StatelessWidget {
   final Member m;
   final VoidCallback? onTap;
   final Widget? footer;
   final Widget? tag;
-  const MemberCard({super.key, required this.m, this.onTap, this.footer, this.tag});
+  final VoidCallback? onLike;
+  final VoidCallback? onMessage;
+  const MemberCard({super.key, required this.m, this.onTap, this.footer, this.tag, this.onLike, this.onMessage});
 
   @override
   Widget build(BuildContext context) {
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.5;
+    final width = MediaQuery.sizeOf(context).width / 2;
+    final place = m.city.isNotEmpty ? m.city : m.country;
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20), border: Border.all(color: ZColors.line)),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20), boxShadow: zShadow(.06)),
         clipBehavior: Clip.antiAlias,
         child: Column(children: [
           Expanded(
             child: Stack(fit: StackFit.expand, children: [
-              NetImg(url: m.photo, name: m.name, seed: m.id),
+              NetImg(url: m.thumb, name: m.name, seed: m.id, cacheWidth: (width * dpr).round().clamp(200, 700)),
               const Positioned.fill(
                 child: IgnorePointer(
                   child: DecoratedBox(
                     decoration: BoxDecoration(
-                      gradient: LinearGradient(begin: Alignment.center, end: Alignment.bottomCenter, colors: [Colors.transparent, Color(0xD9120620)]),
+                      gradient: LinearGradient(begin: Alignment(0, .05), end: Alignment.bottomCenter, colors: [Colors.transparent, Color(0xD90B0614)]),
                     ),
                   ),
                 ),
               ),
-              if (m.online && !m.gated)
-                Positioned(
-                  top: 10,
-                  right: 10,
-                  child: Container(
+              Positioned(
+                top: 8,
+                left: 8,
+                right: 8,
+                child: Row(children: [
+                  if (tag != null)
+                    tag!
+                  else if (m.score != null && !m.gated)
+                    ScoreBadge(score: m.score!),
+                  const Spacer(),
+                  if (m.online && !m.gated)
+                    Container(
                       width: 12,
                       height: 12,
-                      decoration: BoxDecoration(color: const Color(0xFF22C55E), shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 2))),
-                ),
-              if (tag != null) Positioned(top: 8, left: 8, child: tag!),
+                      decoration: BoxDecoration(color: const Color(0xFF22C55E), shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 2)),
+                    ),
+                ]),
+              ),
               Positioned(
-                left: 12,
-                right: 12,
+                left: 11,
+                right: 11,
                 bottom: 10,
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                   Row(children: [
                     Flexible(
-                        child: Text(m.gated ? 'Someone special' : m.nameAge,
-                            maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15.5))),
-                    if (m.verified) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.verified, color: Color(0xFF60B8FF), size: 16)),
+                      child: Text(m.gated ? 'Someone special' : m.nameAge,
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16, letterSpacing: -.2)),
+                    ),
+                    if (m.verified && !m.gated) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.verified_rounded, color: Color(0xFF60B8FF), size: 16)),
                   ]),
-                  const SizedBox(height: 2),
-                  Text(m.gated ? 'Premium to reveal' : m.place + (m.distance != null ? ' · ${m.distance} km' : ''),
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white.withValues(alpha: .9), fontSize: 12)),
+                  const SizedBox(height: 3),
+                  Text(m.gated ? 'Premium to reveal' : '${m.flag}  ${place.isEmpty ? 'Somewhere on Earth' : place}',
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white.withValues(alpha: .92), fontSize: 12.5, fontWeight: FontWeight.w500)),
+                  if (!m.gated && m.distanceText != null) ...[
+                    const SizedBox(height: 6),
+                    GlassPill(icon: Icons.near_me_rounded, text: '${m.distanceText} away'),
+                  ],
                 ]),
               ),
               if (m.gated) const Center(child: Icon(Icons.lock_rounded, color: Colors.white, size: 34)),
             ]),
           ),
+          if (onLike != null || onMessage != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+              child: Row(children: [
+                if (onLike != null)
+                  Expanded(
+                    child: _CardAction(
+                      icon: m.liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                      label: m.liked ? 'Liked' : 'Like',
+                      color: ZColors.brand,
+                      filled: m.liked,
+                      onTap: m.liked ? null : onLike,
+                    ),
+                  ),
+                if (onLike != null && onMessage != null) const SizedBox(width: 8),
+                if (onMessage != null) Expanded(child: _CardAction(icon: Icons.chat_bubble_outline_rounded, label: 'Chat', color: ZColors.violet, onTap: onMessage)),
+              ]),
+            ),
           if (footer != null) footer!,
         ]),
       ),
     );
   }
+}
+
+class _CardAction extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final bool filled;
+  final VoidCallback? onTap;
+  const _CardAction({required this.icon, required this.label, required this.color, this.filled = false, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: filled ? color : color.withValues(alpha: .08),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: SizedBox(
+          height: 38,
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, size: 18, color: filled ? Colors.white : color),
+            const SizedBox(width: 6),
+            Text(label, style: TextStyle(color: filled ? Colors.white : color, fontWeight: FontWeight.w700, fontSize: 13.5)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// "92% match" badge (Smart Match score).
+class ScoreBadge extends StatelessWidget {
+  final int score;
+  const ScoreBadge({super.key, required this.score});
+  @override
+  Widget build(BuildContext context) {
+    final hot = score >= 80;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        gradient: hot ? zGradient : null,
+        color: hot ? null : Colors.black.withValues(alpha: .45),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 13),
+        const SizedBox(width: 4),
+        Text('$score% match', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 11.5)),
+      ]),
+    );
+  }
+}
+
+/// Small translucent pill for text over photos.
+class GlassPill extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  const GlassPill({super.key, required this.icon, required this.text});
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(color: Colors.white.withValues(alpha: .2), borderRadius: BorderRadius.circular(20)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, color: Colors.white, size: 12),
+          const SizedBox(width: 4),
+          Flexible(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 11.5))),
+        ]),
+      );
+}
+
+/// Placeholder grid shown while members load (feels faster than a spinner).
+class SliverSkeletonGrid extends StatefulWidget {
+  final int count;
+  final double aspect;
+  const SliverSkeletonGrid({super.key, this.count = 6, this.aspect = .62});
+  @override
+  State<SliverSkeletonGrid> createState() => _SliverSkeletonGridState();
+}
+
+class _SliverSkeletonGridState extends State<SliverSkeletonGrid> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SliverPadding(
+      padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
+      sliver: SliverGrid(
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 12, crossAxisSpacing: 12, childAspectRatio: widget.aspect),
+        delegate: SliverChildBuilderDelegate(
+          (_, i) => FadeTransition(
+            opacity: Tween<double>(begin: .45, end: 1).animate(_c),
+            child: Container(decoration: BoxDecoration(color: ZColors.skeleton, borderRadius: BorderRadius.circular(20))),
+          ),
+          childCount: widget.count,
+        ),
+      ),
+    );
+  }
+}
+
+/// One-tap Like from a grid card. [refresh] redraws the card.
+Future<void> likeMember(BuildContext context, Member m, VoidCallback refresh) async {
+  if (!requireAuth(context, 'Create a free account to like ${m.name} — if they like you back, it’s a match!')) return;
+  if (m.liked) return;
+  m.liked = true;
+  refresh();
+  HapticFeedback.lightImpact();
+  try {
+    final r = await Api.post('like', {'to': m.id, 'type': 'like'});
+    if (!context.mounted) return;
+    if (r['match'] == true) {
+      HapticFeedback.mediumImpact();
+      showMatchDialog(context, Member.from(r['user']));
+    } else {
+      showSnack(context, 'You liked ${m.name} 💗');
+    }
+  } on ApiException catch (e) {
+    m.liked = false;
+    refresh();
+    if (!context.mounted) return;
+    if (e.code == 'limit') {
+      showPremiumUpsell(context, e.message);
+    } else {
+      showSnack(context, e.message, error: true);
+    }
+  }
+}
+
+/// Opens a chat with [m] (asks guests to sign up first).
+void openChat(BuildContext context, Member m) {
+  if (!requireAuth(context, 'Create a free account to chat with ${m.name}.')) return;
+  push(context, ChatScreen(userId: m.id, preview: m));
 }
 
 /// "It's a Match!" celebration.

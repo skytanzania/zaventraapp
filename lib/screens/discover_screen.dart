@@ -12,6 +12,7 @@ import 'edit_profile_screen.dart';
 import 'notifications_screen.dart';
 import 'profile_screen.dart';
 import 'search_screen.dart';
+import 'spark_screen.dart';
 
 class DiscoverScreen extends StatefulWidget {
   const DiscoverScreen({super.key});
@@ -248,8 +249,9 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
       child: Row(children: [
         ClipRRect(borderRadius: BorderRadius.circular(11), child: Image.asset('assets/images/logo.png', width: 36, height: 36)),
         const SizedBox(width: 10),
-        const Text('ZAVENTRA', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, letterSpacing: 2.5, color: ZColors.ink)),
+        const Text('ZAVENTRA', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: 2.2, color: ZColors.ink)),
         const Spacer(),
+        IconButton(tooltip: 'Daily Spark', icon: const Icon(Icons.bolt_rounded, size: 28, color: ZColors.gold), onPressed: () => push(context, const SparkScreen())),
         IconButton(tooltip: 'Search', icon: const Icon(Icons.search_rounded, size: 28), onPressed: () => push(context, const SearchScreen())),
         if (s.loggedIn)
           IconButton(
@@ -451,6 +453,7 @@ class _SwipeCard extends StatelessWidget {
     final superO = offset.dx.abs() < 80 ? (-offset.dy / 140).clamp(0.0, 1.0).toDouble() : 0.0;
     final gh = goldenHours(myTzOffset(), m.tz);
     final chips = <Widget>[
+      if (m.score != null) _chip('✨ ${m.score}% match'),
       if (m.match != null) _chip('🧬 ${m.match}% values match'),
       if (m.vibeLabel != null) _chip(m.vibeLabel!),
       if (m.goal != null) _chip('💞 ${m.goal}'),
@@ -514,10 +517,10 @@ class _SwipeCard extends StatelessWidget {
               ]),
               const SizedBox(height: 4),
               Row(children: [
-                const Icon(Icons.location_on_rounded, color: Colors.white70, size: 16),
-                const SizedBox(width: 4),
+                Text(m.flag, style: const TextStyle(fontSize: 16)),
+                const SizedBox(width: 6),
                 Flexible(
-                  child: Text(m.place + (m.distance != null ? ' · ${m.distance} km away' : ''),
+                  child: Text(m.place + (m.distanceText != null ? ' · ${m.distanceText} away' : ''),
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 14.5)),
                 ),
               ]),

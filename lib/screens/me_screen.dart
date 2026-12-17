@@ -17,6 +17,7 @@ import 'notifications_screen.dart';
 import 'premium_screen.dart';
 import 'profile_screen.dart';
 import 'safe_date_screen.dart';
+import 'spark_screen.dart';
 import 'auth_screens.dart';
 import 'settings_screen.dart';
 
@@ -103,7 +104,13 @@ class MeScreen extends StatelessWidget {
             ),
           _tile(context, Icons.science_rounded, 'Values DNA', dnaDone == 0 ? 'Take the 1-minute quiz to unlock match %' : '$dnaDone of ${s.dnaQuestions.isEmpty ? 12 : s.dnaQuestions.length} answered',
               () => push(context, const DnaScreen())),
-          _tile(context, Icons.workspace_premium_rounded, 'Premium', s.isPremium ? 'Active until ${_date(u['premium_until'])}' : 'Unlimited likes, see who likes you & more',
+          _tile(context, Icons.bolt_rounded, 'Daily Spark', 'Answer today’s question and see everyone else’s', () => push(context, const SparkScreen()), color: ZColors.gold),
+          _tile(context, Icons.workspace_premium_rounded, 'Premium',
+              s.isPremium
+                  ? 'Active until ${_date(u['premium_until'])}'
+                  : s.messagesLeft >= 0
+                      ? '${s.messagesLeft} of ${s.freeMessageLimit} free messages left · unlimited chats with Premium'
+                      : 'Unlimited messages, see who likes you & more',
               () => push(context, const PremiumScreen()), color: ZColors.gold),
           _tile(context, Icons.verified_rounded, 'Get verified', verified ? 'Verified ✓' : verification == 'pending' ? 'Your selfie is being reviewed' : 'Earn the blue badge with a quick selfie',
               verified ? null : () => push(context, const VerifyScreen()), color: ZColors.blue),

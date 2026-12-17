@@ -6,6 +6,14 @@ Flutter Android app + PHP API + website, built for **SKY TANZANIA TECHNOLOGY**.
 - **Server** (`server/`): `api.php` (mobile JSON API) and `index.php` (website + admin panel). They share one MySQL database and one `uploads/` folder. All tables and columns are created automatically.
 - **Builds**: every push to `main` builds a release **APK** and **AAB** on GitHub Actions and publishes them under **Releases**.
 
+## What's new in 1.2
+
+- **People tab**: everyone on ZAVENTRA in a fast grid, with country flags, distance ("6 km away"), online dots and one-tap **Like** and **Chat**. Tabs: For you, Nearby, Online now, New and Verified, plus filters for gender, age and country.
+- **Smart Match score**: every member gets a match % from mutual preferences, shared interests, relationship goal, Values DNA, distance and activity. "For you" shows the best matches first.
+- **4 free messages**: free members can send 4 messages in total; after that, chatting needs Premium. Change the number in the website's Admin → Settings ("Free messages before Premium"; 0 = unlimited). The same rule applies on the website.
+- **Faster loading**: small 480px thumbnails for grids (made once on the server), gzip-compressed API responses, a reused HTTPS connection, on-device caching so lists appear instantly, and image pre-loading.
+- **Cleaner design**: refreshed colours, lighter type, softer cards and a new bottom menu (Discover, People, Likes, Chats, Me). Daily Spark moved to the ⚡ button on Discover and to the Me tab.
+
 ## Signature features
 
 | Feature | What it does |

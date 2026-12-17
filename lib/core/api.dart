@@ -20,6 +20,9 @@ class Api {
   static String? token;
   static void Function()? onUnauthorized;
 
+  /// One shared client keeps the HTTPS connection open between requests (much faster than a new connection each time).
+  static final http.Client _client = http.Client();
+
   static Map<String, String> _headers({bool json = true}) {
     final h = <String, String>{'Accept': 'application/json'};
     if (json) h['Content-Type'] = 'application/json';
@@ -40,11 +43,11 @@ class Api {
   }
 
   static Future<Map<String, dynamic>> get(String route, [Map<String, dynamic>? query]) {
-    return _handle(() => http.get(_uri(route, query), headers: _headers(json: false)));
+    return _handle(() => _client.get(_uri(route, query), headers: _headers(json: false)));
   }
 
   static Future<Map<String, dynamic>> post(String route, [Map<String, dynamic>? body]) {
-    return _handle(() => http.post(_uri(route), headers: _headers(), body: jsonEncode(body ?? <String, dynamic>{})));
+    return _handle(() => _client.post(_uri(route), headers: _headers(), body: jsonEncode(body ?? <String, dynamic>{})));
   }
 
   static Future<Map<String, dynamic>> upload(String route, String field, File file) {
@@ -52,7 +55,7 @@ class Api {
       final req = http.MultipartRequest('POST', _uri(route));
       req.headers.addAll(_headers(json: false));
       req.files.add(await http.MultipartFile.fromPath(field, file.path));
-      final streamed = await req.send();
+      final streamed = await _client.send(req);
       return http.Response.fromStream(streamed);
     }, timeout: 90);
   }

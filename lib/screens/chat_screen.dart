@@ -8,6 +8,7 @@ import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'premium_screen.dart';
 import 'profile_screen.dart';
 import 'safe_date_screen.dart';
 
@@ -35,6 +36,8 @@ class _ChatScreenState extends State<ChatScreen> {
   int _seen = 0;
   String _status = '';
   bool _online = false;
+  /// Free messages left (-1 = unlimited / Premium).
+  int _left = -1;
   Timer? _poll;
 
   @override
@@ -68,8 +71,10 @@ class _ChatScreenState extends State<ChatScreen> {
         _seen = asInt(r['seen']) ?? 0;
         _status = asStr(r['status']) ?? '';
         _online = asBool(r['online']);
+        _left = asInt(r['messages_left']) ?? -1;
         _loading = false;
       });
+      context.read<AppState>().setMessagesLeft(_left);
       context.read<AppState>().refreshCounts();
       _poll?.cancel();
       _poll = Timer.periodic(const Duration(seconds: 3), (_) => _refresh());
@@ -124,12 +129,21 @@ class _ChatScreenState extends State<ChatScreen> {
       setState(() {
         _msgs.add(m);
         _last = asInt(m['id']) ?? _last;
+        _left = asInt(r['messages_left']) ?? _left;
       });
+      context.read<AppState>().setMessagesLeft(_left);
+      if (_left == 0) {
+        showSnack(context, 'That was your last free message. Go Premium to keep chatting.');
+      }
       if (!_revealed) _maybeReveal();
     } on ApiException catch (e) {
       if (!mounted) return;
       _input.text = body;
       if (e.code == 'limit') {
+        if (e.status == 402) {
+          setState(() => _left = 0);
+          context.read<AppState>().setMessagesLeft(0);
+        }
         showPremiumUpsell(context, e.message);
       } else {
         showSnack(context, e.message, error: true);
@@ -215,8 +229,13 @@ class _ChatScreenState extends State<ChatScreen> {
                   if (_golden != null && _showGolden && _golden!.diffHours != 0) _goldenBanner(_golden!, o!),
                   if (!_revealed) _soulBanner(o!),
                   Expanded(child: _list(o!)),
-                  if (_canMessage && _msgs.isEmpty) _iceBar(o),
-                  _canMessage ? _composer() : _locked(o),
+                  if (_canMessage && _msgs.isEmpty && _left != 0) _iceBar(o),
+                  if (_canMessage && _left > 0) _freeLeftBar(),
+                  !_canMessage
+                      ? _locked(o)
+                      : _left == 0
+                          ? _upgradeBar(o)
+                          : _composer(),
                 ]),
     );
   }
@@ -393,6 +412,59 @@ class _ChatScreenState extends State<ChatScreen> {
                     ? const Padding(padding: EdgeInsets.all(14), child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white))
                     : const Icon(Icons.send_rounded, color: Colors.white),
               ),
+            ),
+          ]),
+        ),
+      );
+
+  Widget _freeLeftBar() => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(16, 7, 8, 7),
+        color: ZColors.soft,
+        child: Row(children: [
+          const Icon(Icons.mark_email_unread_outlined, size: 18, color: ZColors.brand),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text('$_left free message${_left == 1 ? '' : 's'} left', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: ZColors.ink)),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+            onPressed: () => push(context, const PremiumScreen()).then((_) => _load()),
+            child: const Text('Go unlimited'),
+          ),
+        ]),
+      );
+
+  Widget _upgradeBar(Member o) => SafeArea(
+        top: false,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: ZColors.line))),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(gradient: zGoldGradient, borderRadius: BorderRadius.circular(12)),
+                child: const Icon(Icons.workspace_premium_rounded, color: Colors.white),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('Keep the conversation going', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
+                  const SizedBox(height: 2),
+                  Text('You’ve used your free messages. Subscribe for unlimited chats with ${o.name} and everyone else.',
+                      style: const TextStyle(color: ZColors.muted, fontSize: 13, height: 1.3)),
+                ]),
+              ),
+            ]),
+            const SizedBox(height: 12),
+            GradientButton(
+              label: 'Unlock unlimited chats',
+              icon: Icons.lock_open_rounded,
+              gradient: zGoldGradient,
+              height: 50,
+              onPressed: () => push(context, const PremiumScreen()).then((_) => _load()),
             ),
           ]),
         ),

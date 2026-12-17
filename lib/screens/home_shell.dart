@@ -8,7 +8,7 @@ import 'chats_screen.dart';
 import 'discover_screen.dart';
 import 'likes_screen.dart';
 import 'me_screen.dart';
-import 'spark_screen.dart';
+import 'people_screen.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
@@ -20,7 +20,7 @@ class _HomeShellState extends State<HomeShell> {
   int _index = 0;
   bool _celebrating = false;
 
-  static const _pages = <Widget>[DiscoverScreen(), SparkScreen(), LikesScreen(), ChatsScreen(), MeScreen()];
+  static const _pages = <Widget>[DiscoverScreen(), PeopleScreen(), LikesScreen(), ChatsScreen(), MeScreen()];
 
   Future<void> _celebrate(AppState s) async {
     if (_celebrating) return;
@@ -50,7 +50,9 @@ class _HomeShellState extends State<HomeShell> {
           ),
         Expanded(child: IndexedStack(index: _index, children: _pages)),
       ]),
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: DecoratedBox(
+        decoration: const BoxDecoration(border: Border(top: BorderSide(color: ZColors.line))),
+        child: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) {
           setState(() => _index = i);
@@ -58,7 +60,7 @@ class _HomeShellState extends State<HomeShell> {
         },
         destinations: [
           const NavigationDestination(icon: Icon(Icons.local_fire_department_outlined), selectedIcon: Icon(Icons.local_fire_department), label: 'Discover'),
-          const NavigationDestination(icon: Icon(Icons.bolt_outlined), selectedIcon: Icon(Icons.bolt), label: 'Spark'),
+          const NavigationDestination(icon: Icon(Icons.people_alt_outlined), selectedIcon: Icon(Icons.people_alt_rounded), label: 'People'),
           NavigationDestination(icon: badged(Icons.favorite_border, s.newLikes), selectedIcon: badged(Icons.favorite, s.newLikes), label: 'Likes'),
           NavigationDestination(icon: badged(Icons.chat_bubble_outline, s.unreadMessages), selectedIcon: badged(Icons.chat_bubble, s.unreadMessages), label: 'Chats'),
           NavigationDestination(
@@ -73,6 +75,7 @@ class _HomeShellState extends State<HomeShell> {
             label: s.loggedIn ? 'Me' : 'Sign in',
           ),
         ],
+      ),
       ),
     );
   }

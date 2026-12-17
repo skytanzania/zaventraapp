@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'billing.dart';
+import 'cache.dart';
 import 'models.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -38,6 +39,16 @@ class AppState extends ChangeNotifier {
   int get myId => asInt(user?['id']) ?? 0;
   String? get myPhoto => asStr(user?['photo']);
   String get myName => asStr(user?['name']) ?? '';
+
+  /// Free messages left before Premium is needed (-1 = unlimited).
+  int get messagesLeft => isPremium ? -1 : (asInt(user?['messages_left']) ?? -1);
+  int get freeMessageLimit => asInt(user?['free_message_limit']) ?? asInt(config['free_message_limit']) ?? 4;
+
+  void setMessagesLeft(int? n) {
+    if (n == null || user == null) return;
+    user!['messages_left'] = n;
+    notifyListeners();
+  }
 
   Future<void> init() async {
     Api.onUnauthorized = _clear;
@@ -222,6 +233,7 @@ class AppState extends ChangeNotifier {
     newLikes = 0;
     pendingAutoMatches.clear();
     SharedPreferences.getInstance().then((p) => p.remove(_kToken));
+    JsonCache.clear();
     navigatorKey.currentState?.popUntil((r) => r.isFirst);
     notifyListeners();
   }

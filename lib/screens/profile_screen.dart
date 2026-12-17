@@ -220,15 +220,37 @@ class _ProfileScreenState extends State<ProfileScreen> {
             padding: const EdgeInsets.fromLTRB(18, 18, 18, 120),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
-                Flexible(child: Text(m.nameAge, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900))),
+                Flexible(child: Text(m.nameAge, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -.5))),
                 if (m.verified) const Padding(padding: EdgeInsets.only(left: 6), child: Icon(Icons.verified, color: ZColors.blue, size: 24)),
                 if (m.premium) const Padding(padding: EdgeInsets.only(left: 8), child: PremiumBadge()),
               ]),
               const SizedBox(height: 4),
-              Text([m.place, if (m.distance != null) '${m.distance} km away', m.lastSeen ?? ''].where((e) => e.isNotEmpty).join(' · '),
-                  style: TextStyle(color: m.online ? ZColors.ok : ZColors.muted, fontWeight: FontWeight.w600)),
+              Row(children: [
+                Text(m.flag, style: const TextStyle(fontSize: 18)),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(m.place.isEmpty ? 'Somewhere on Earth' : m.place,
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: ZColors.ink, fontWeight: FontWeight.w600, fontSize: 15)),
+                ),
+              ]),
+              const SizedBox(height: 6),
+              Wrap(spacing: 14, runSpacing: 4, children: [
+                if (m.distanceText != null)
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.near_me_rounded, size: 15, color: ZColors.muted),
+                    const SizedBox(width: 4),
+                    Text('${m.distanceText} away', style: const TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600)),
+                  ]),
+                if ((m.lastSeen ?? '').isNotEmpty)
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.circle, size: 9, color: m.online ? ZColors.ok : const Color(0xFFB8BCC8)),
+                    const SizedBox(width: 5),
+                    Text(m.lastSeen!, style: TextStyle(color: m.online ? ZColors.ok : ZColors.muted, fontWeight: FontWeight.w600)),
+                  ]),
+              ]),
               const SizedBox(height: 12),
               Wrap(spacing: 8, runSpacing: 8, children: [
+                if (m.score != null && !isMe) Pill('✨ ${m.score}% match', color: Colors.white, bg: ZColors.brand),
                 if (asBool(kind['badge'])) const Pill('💚 Kind Replier', color: Color(0xFF166534), bg: Color(0xFFE7F8EE)),
                 if (asInt(kind['reply_rate']) != null) Pill('Replies to ${asInt(kind['reply_rate'])}% of first messages', icon: Icons.reply_rounded),
                 if (m.vibeLabel != null) Pill(m.vibeLabel!, bg: const Color(0xFFFFF3DC), color: const Color(0xFF92400E)),
