@@ -109,7 +109,11 @@ def patch_gradle():
             write(k, s)
         s = read(k)
         if 'minSdk = flutter.minSdkVersion' in s:
-            write(k, s.replace('minSdk = flutter.minSdkVersion', 'minSdk = maxOf(flutter.minSdkVersion, 23)'))
+            s = s.replace('minSdk = flutter.minSdkVersion', 'minSdk = maxOf(flutter.minSdkVersion, 23)')
+        # permission_handler needs compileSdk 37+ (compile-time only; phones supported are set by minSdk)
+        if 'compileSdk = flutter.compileSdkVersion' in s:
+            s = s.replace('compileSdk = flutter.compileSdkVersion', 'compileSdk = maxOf(flutter.compileSdkVersion, 37)')
+        write(k, s)
         print('build.gradle.kts patched')
     elif os.path.exists(g):
         s = read(g)
