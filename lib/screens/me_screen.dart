@@ -21,6 +21,7 @@ import 'safe_date_screen.dart';
 import 'spark_screen.dart';
 import 'auth_screens.dart';
 import 'settings_screen.dart';
+import 'shop_screen.dart';
 
 class MeScreen extends StatelessWidget {
   const MeScreen({super.key});
@@ -105,6 +106,7 @@ class MeScreen extends StatelessWidget {
             ),
           _tile(context, Icons.science_rounded, 'Values DNA', dnaDone == 0 ? 'Take the 1-minute quiz to unlock match %' : '$dnaDone of ${s.dnaQuestions.isEmpty ? 12 : s.dnaQuestions.length} answered',
               () => push(context, DnaScreen())),
+          _tile(context, Icons.shopping_bag_rounded, 'Extras', 'Verified badge, Boosts, Super Likes and message packs', () => push(context, ShopScreen()), color: ZColors.violet),
           _tile(context, Icons.bolt_rounded, 'Daily Spark', 'Answer today’s question and see everyone else’s', () => push(context, SparkScreen()), color: ZColors.gold),
           _tile(context, Icons.workspace_premium_rounded, 'Premium',
               s.isPremium
@@ -187,7 +189,9 @@ class _VerifyScreenState extends State<VerifyScreen> {
       showSnack(context, r['message']?.toString() ?? 'Sent!');
       Navigator.pop(context);
     } on ApiException catch (e) {
-      if (mounted) showSnack(context, e.message, error: true);
+      if (!mounted) return;
+      showSnack(context, e.message, error: true);
+      if (e.code == 'verify_payment') push(context, ShopScreen());
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -215,7 +219,17 @@ class _VerifyScreenState extends State<VerifyScreen> {
           style: TextStyle(color: ZColors.muted, height: 1.45),
         ),
         SizedBox(height: 28),
-        GradientButton(label: 'Take my selfie', icon: Icons.camera_alt_rounded, loading: _busy, onPressed: _take),
+        if (context.watch<AppState>().user?['verify_allowed'] == false) ...[
+          Container(
+            padding: EdgeInsets.all(14),
+            decoration: BoxDecoration(color: ZColors.blue.withValues(alpha: .08), borderRadius: BorderRadius.circular(16)),
+            child: Text('Verification is part of the Verified badge — a one-time payment, or free with Premium. Get it first, then take your selfie.',
+                textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w600, height: 1.4)),
+          ),
+          SizedBox(height: 14),
+          GradientButton(label: 'Get the Verified badge', icon: Icons.verified_rounded, onPressed: () => push(context, ShopScreen())),
+        ] else
+          GradientButton(label: 'Take my selfie', icon: Icons.camera_alt_rounded, loading: _busy, onPressed: _take),
       ]),
     );
   }

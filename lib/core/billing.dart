@@ -6,9 +6,10 @@ import 'package:in_app_purchase/in_app_purchase.dart';
 import 'api.dart';
 import 'models.dart';
 
-/// Google Play Billing for ZAVENTRA Premium subscriptions.
-/// Every purchase is verified on our server (api.php?r=premium/google) before Premium is granted,
-/// and only then completed (acknowledged) with Google Play.
+/// Google Play Billing for ZAVENTRA Premium subscriptions and one-time Extras
+/// (Verified badge, Boosts, Super Likes, message packs).
+/// Every purchase is verified on our server before anything is granted; Extras are consumed by
+/// the server after they are credited, so they can be bought again.
 class Billing extends ChangeNotifier {
   Billing._();
   static final Billing instance = Billing._();
@@ -47,12 +48,12 @@ class Billing extends ChangeNotifier {
     notifyListeners();
     try {
       final r = await _iap.queryProductDetails(ids);
-      final map = <String, ProductDetails>{};
+      final map = <String, ProductDetails>{...products};
       for (final p in r.productDetails) {
-        map.putIfAbsent(p.id, () => p);
+        map[p.id] = p;
       }
       products = map;
-      notFound = r.notFoundIDs;
+      notFound = {...notFound, ...r.notFoundIDs}.where((id) => !map.containsKey(id)).toList();
     } catch (_) {}
     loadingProducts = false;
     notifyListeners();
@@ -78,6 +79,32 @@ class Billing extends ChangeNotifier {
       _emit('Could not open Google Play checkout. Please try again.', false);
     }
   }
+
+  /// Buy a one-time Extra. Consumables stay unconsumed until our server has credited them.
+  Future<void> buyItem(String productId, {required bool consumable}) async {
+    final pd = products[productId];
+    if (pd == null) {
+      _emit('This extra is not available on Google Play yet. Please try again later.', false);
+      return;
+    }
+    busy = true;
+    notifyListeners();
+    try {
+      final param = PurchaseParam(productDetails: pd);
+      final started = consumable ? await _iap.buyConsumable(purchaseParam: param, autoConsume: false) : await _iap.buyNonConsumable(purchaseParam: param);
+      if (!started) {
+        busy = false;
+        notifyListeners();
+      }
+    } catch (e) {
+      busy = false;
+      notifyListeners();
+      _emit('Could not open Google Play checkout. Please try again.', false);
+    }
+  }
+
+  /// Subscriptions are the zaventra_premium_* products; everything else is an Extra.
+  static bool isSubscription(String productId) => productId.startsWith('zaventra_premium_');
 
   /// Re-sync active subscriptions (renewals, reinstalls, new phone).
   Future<void> restore() async {
@@ -114,14 +141,17 @@ class Billing extends ChangeNotifier {
       return; // restored again after the member logs in
     }
     try {
-      final r = await Api.post('premium/google', {
+      final sub = isSubscription(p.productID);
+      final r = await Api.post(sub ? 'premium/google' : 'shop/google', {
         'product_id': p.productID,
         'purchase_token': p.verificationData.serverVerificationData,
         'order_id': p.purchaseID ?? '',
       });
-      if (p.pendingCompletePurchase) await _iap.completePurchase(p);
+      try {
+        if (p.pendingCompletePurchase) await _iap.completePurchase(p);
+      } catch (_) {}
       busy = false;
-      if (!restored) _emit(asStr(r['message']) ?? 'Premium activated! 👑', true);
+      if (!restored) _emit(asStr(r['message']) ?? (sub ? 'Premium activated! 👑' : 'Added to your account! ✅'), true);
       final cb = onPremiumChanged;
       if (cb != null) await cb();
     } on ApiException catch (e) {

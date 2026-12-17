@@ -9,6 +9,7 @@ import '../core/models.dart';
 import '../screens/auth_screens.dart';
 import '../screens/chat_screen.dart';
 import '../screens/premium_screen.dart';
+import '../screens/shop_screen.dart';
 import 'google_button.dart';
 import 'theme.dart';
 
@@ -616,6 +617,14 @@ Future<void> showPremiumUpsell(BuildContext context, String message) {
                 Navigator.pop(ctx);
                 push(context, PremiumScreen());
               }),
+          SizedBox(height: 4),
+          TextButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                push(context, ShopScreen());
+              },
+              icon: Icon(Icons.shopping_bag_rounded),
+              label: Text('Or buy just what you need in Extras')),
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Maybe later')),
         ]),
       ),

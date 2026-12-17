@@ -9,9 +9,9 @@
  *  Route: api.php?r=<route>               e.g. api.php?r=auth/login
  * ===================================================================== */
 
-define('API_VERSION', '1.3.0');
+define('API_VERSION', '1.5.0');
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
-define('SCHEMA_REV', '3.2.0');
+define('SCHEMA_REV', '3.3.0');
 define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 10);
@@ -85,6 +85,7 @@ function schema()
             'auto_match' => "TINYINT(1) NOT NULL DEFAULT 0", 'auto_km' => "SMALLINT UNSIGNED NOT NULL DEFAULT 25",
             'msg_privacy' => "VARCHAR(10) NOT NULL DEFAULT 'everyone'", 'public_profile' => "TINYINT(1) NOT NULL DEFAULT 1",
             'google_sub' => "VARCHAR(64) NULL", 'push_enabled' => "TINYINT(1) NOT NULL DEFAULT 1",
+            'credit_boosts' => "INT NOT NULL DEFAULT 0", 'credit_supers' => "INT NOT NULL DEFAULT 0", 'credit_messages' => "INT NOT NULL DEFAULT 0", 'verify_paid' => "TINYINT(1) NOT NULL DEFAULT 0",
         ], 'idx' => ['UNIQUE KEY uq_email (email)', 'KEY k_status_active (status, last_active)', 'KEY k_gender (gender, looking_for)', 'KEY k_country (country)', 'KEY k_reset (reset_token)', 'KEY k_geo (lat, lng)', 'KEY k_created (created_at)', 'UNIQUE KEY uq_google (google_sub)']],
         'photos' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NOT NULL", 'created_at' => $ts,
             'status' => "VARCHAR(12) NOT NULL DEFAULT 'approved'", 'mod_score' => "DECIMAL(5,3) NULL", 'mod_note' => "VARCHAR(160) NULL"],
@@ -102,7 +103,7 @@ function schema()
         'blocks' => ['cols' => ['id' => $id, 'blocker_id' => $uid, 'blocked_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_block (blocker_id, blocked_id)', 'KEY k_blocked (blocked_id)']],
         'reports' => ['cols' => ['id' => $id, 'reporter_id' => $uid, 'reported_id' => $uid, 'reason' => "VARCHAR(60) NOT NULL", 'details' => "TEXT NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'open'", 'created_at' => $ts], 'idx' => ['KEY k_status (status)']],
         'plans' => ['cols' => ['id' => $id, 'name' => "VARCHAR(60) NOT NULL", 'days' => "INT UNSIGNED NOT NULL DEFAULT 30", 'price' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'features' => "TEXT NULL", 'active' => "TINYINT(1) NOT NULL DEFAULT 1", 'sort' => "INT NOT NULL DEFAULT 0", 'google_product_id' => "VARCHAR(100) NULL"], 'idx' => []],
-        'payments' => ['cols' => ['id' => $id, 'user_id' => $uid, 'plan_id' => $uid, 'amount' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'method' => "VARCHAR(60) NULL", 'reference' => "VARCHAR(120) NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'pending'", 'created_at' => $ts, 'reviewed_at' => "DATETIME NULL"],
+        'payments' => ['cols' => ['id' => $id, 'user_id' => $uid, 'plan_id' => $uid, 'amount' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'method' => "VARCHAR(60) NULL", 'reference' => "VARCHAR(120) NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'pending'", 'created_at' => $ts, 'reviewed_at' => "DATETIME NULL", 'item' => "VARCHAR(30) NULL"],
             'idx' => ['KEY k_status (status)', 'KEY k_user (user_id)']],
         'verifications' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'pending'", 'created_at' => $ts], 'idx' => ['KEY k_status (status)']],
         'login_attempts' => ['cols' => ['ip' => "VARCHAR(45) NOT NULL PRIMARY KEY", 'attempts' => "INT UNSIGNED NOT NULL DEFAULT 0", 'last_at' => $ts], 'idx' => []],
@@ -258,7 +259,7 @@ function messages_left($u)
 {
     if (!$u || premium($u)) return -1;
     $lim = (int)setting('free_message_limit', 4);
-    return $lim > 0 ? max(0, $lim - messages_sent($u['id'])) : -1;
+    return $lim > 0 ? max(0, $lim + (int)($u['credit_messages'] ?? 0) - messages_sent($u['id'])) : -1;
 }
 // Small 480px copy of a photo for lists and grids (made once, then served from disk).
 function thumb_file($f)
@@ -381,8 +382,52 @@ function push_for_notify($uid, $type, $from, $data)
         'photo_rejected' => ['Photo not approved', 'It did not meet our community guidelines.'],
         'capsule' => ['⏳ A time capsule just opened', "Your message from $n is ready to read."],
         'duel' => ['⚔️ This or That challenge', "$n challenged you. Play now!"],
-        'duel_done' => ['⚔️ Duel results are in', "See how in sync you are with $n."]][$type] ?? null;
+        'duel_done' => ['⚔️ Duel results are in', "See how in sync you are with $n."],
+        'purchase' => ['✅ Your purchase is ready', ($data !== '' ? $data : 'Your extra') . ' has been added to your account.']][$type] ?? null;
     if ($t) push_user($uid, $t[0], $t[1], ['type' => $type, 'from' => (string)(int)$from]);
+}
+
+/* ---------------- EXTRAS SHOP (one-time purchases) ----------------
+ * In the app these are Google Play in-app products; on the website they use the same manual payment as Premium.
+ * Prices here are shown on the website and as a fallback in the app; Google Play prices are set in Play Console. */
+function shop_items()
+{
+    $list = [
+        'verified' => ['zaventra_verified', 'Verified badge', 4.99, false, 'verified',
+            'Get the blue ✔ Verified badge after a quick selfie check, reviewed within 24 hours. Verified profiles show members you are real. One-time payment — included free with Premium.'],
+        'boost' => ['zaventra_boost_1', 'Profile Boost', 1.99, true, 'bolt', 'Be shown first in People, Discover and Nearby for 30 minutes, so more people see you.'],
+        'boost5' => ['zaventra_boost_5', '5 Profile Boosts', 6.99, true, 'bolt', 'Five 30-minute Boosts to use whenever you like. Never expire.'],
+        'supers' => ['zaventra_superlikes_5', '5 Super Likes', 2.99, true, 'star', 'Super Likes are shown first and marked with a star, so you stand out. Used after your daily free ones. Never expire.'],
+        'messages' => ['zaventra_messages_20', '20 extra messages', 1.99, true, 'chat', 'Keep chatting without a subscription. Added on top of your free messages. Never expire.'],
+    ];
+    $out = [];
+    foreach ($list as $k => $v) $out[$k] = ['key' => $k, 'product_id' => $v[0], 'name' => $v[1], 'price' => (float)setting('shop_price_' . $k, (string)$v[2]),
+        'currency' => setting('shop_currency', 'USD'), 'consumable' => $v[3], 'icon' => $v[4], 'desc' => $v[5]];
+    return $out;
+}
+function shop_item_by_product($pid) { foreach (shop_items() as $it) if ($it['product_id'] === $pid) return $it; return null; }
+function shop_grant($uid, $key)
+{
+    $add = ['boost' => ['credit_boosts', 1], 'boost5' => ['credit_boosts', 5], 'supers' => ['credit_supers', 5], 'messages' => ['credit_messages', 20]];
+    if ($key === 'verified') q("UPDATE users SET verify_paid=1 WHERE id=?", [$uid]);
+    elseif (isset($add[$key])) q("UPDATE users SET {$add[$key][0]}={$add[$key][0]}+{$add[$key][1]} WHERE id=?", [$uid]);
+    else return false;
+    $items = shop_items();
+    notify($uid, 'purchase', null, $items[$key]['name']);
+    return true;
+}
+// Verification needs the Verified badge purchase (or Premium) unless the admin turns that off.
+function verify_allowed($u) { return setting('verify_requires_payment', '1') !== '1' || premium($u) || !empty($u['verify_paid']); }
+function verify_price_text() { $it = shop_items()['verified']; return $it['currency'] . ' ' . number_format($it['price'], 2); }
+// Daily Boost for Premium; otherwise a Boost credit. Returns [ok, message].
+function use_boost($u)
+{
+    $daily = premium($u) && !($u['boost_until'] && strtotime($u['boost_until']) > time() - 86400 + 1800);
+    if (!$daily && (int)$u['credit_boosts'] < 1)
+        return [false, premium($u) ? 'You have used today’s free Boost. Get extra Boosts in Extras.' : 'Get a Profile Boost in Extras, or go Premium for a free Boost every day.'];
+    if ($u['boost_until'] && strtotime($u['boost_until']) > time()) return [false, 'Your Boost is already running.'];
+    q("UPDATE users SET boost_until=DATE_ADD(NOW(), INTERVAL 30 MINUTE)" . ($daily ? '' : ', credit_boosts=credit_boosts-1') . " WHERE id=?", [$u['id']]);
+    return [true, 'Boost activated! You are shown first for 30 minutes ⚡'];
 }
 
 /* ---------------- THIS OR THAT DUEL ---------------- */
@@ -711,6 +756,8 @@ function me_json($u)
         'profile_views' => (int)$u['profile_views'], 'completeness' => min(100, $score), 'kindness' => kindness($u['id']),
         'likes_left' => $prem ? -1 : max(0, (int)setting('free_daily_likes', 25) - likes_today($u['id'])),
         'supers_left' => max(0, (int)setting($prem ? 'premium_daily_supers' : 'free_daily_supers', $prem ? 5 : 1) - likes_today($u['id'], true)),
+        'credits' => ['boosts' => (int)$u['credit_boosts'], 'supers' => (int)$u['credit_supers'], 'messages' => (int)$u['credit_messages']],
+        'verify_paid' => (bool)$u['verify_paid'], 'verify_allowed' => verify_allowed($u),
     ];
 }
 
@@ -759,15 +806,20 @@ function do_like($me, $to, $type, $note = null)
     $t = row("SELECT * FROM users WHERE id=? AND status='active'", [$to]);
     if (!$t || $to === (int)$me['id'] || blocked($me['id'], $to)) fail('This member is no longer available.');
     $prem = premium($me);
+    $useCredit = false;
     if ($type === 'super') {
         $lim = (int)setting($prem ? 'premium_daily_supers' : 'free_daily_supers', $prem ? 5 : 1);
-        if (likes_today($me['id'], true) >= $lim) fail($prem ? 'You have used all your Super Likes for today.' : 'You have used your free Super Like for today. Premium gives you 5 every day.', 429, ['code' => 'limit']);
+        if (likes_today($me['id'], true) >= $lim) {
+            if ((int)$me['credit_supers'] > 0) $useCredit = true;
+            else fail($prem ? 'You have used all your Super Likes for today. Get more in Extras.' : 'You have used your free Super Like for today. Get a 5-pack in Extras, or Premium for 5 every day.', 429, ['code' => 'limit']);
+        }
     }
     if ($type !== 'pass' && !$prem) {
         $lim = (int)setting('free_daily_likes', 25);
         if ($lim > 0 && likes_today($me['id']) >= $lim) fail("You've reached today's free like limit. Go Premium for unlimited likes.", 429, ['code' => 'limit']);
     }
     q("INSERT INTO likes (from_id, to_id, type, note) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE type=VALUES(type), note=VALUES(note), created_at=NOW()", [$me['id'], $to, $type, $note]);
+    if ($useCredit) q("UPDATE users SET credit_supers=GREATEST(0, credit_supers-1) WHERE id=?", [$me['id']]);
     $isMatch = false;
     if ($type !== 'pass') {
         if (val("SELECT 1 FROM likes WHERE from_id=? AND to_id=? AND type<>'pass'", [$to, $me['id']])) {
@@ -1135,6 +1187,7 @@ case 'me/photos/delete':
 case 'me/verify':
     $u = auth_user();
     if ($u['is_verified']) ok(['message' => 'You are already verified.']);
+    if (!verify_allowed($u)) fail('Get the Verified badge (' . verify_price_text() . ', one-time — free with Premium) in Extras, then send your selfie.', 402, ['code' => 'verify_payment']);
     if (empty($_FILES['selfie']['tmp_name']) || $_FILES['selfie']['error'] !== UPLOAD_ERR_OK) fail('Please take a selfie.');
     $fn = save_image($_FILES['selfie']['tmp_name'], 'v' . $u['id']);
     if (!$fn) fail('That image could not be used.');
@@ -1546,7 +1599,7 @@ case 'notifications':
             'verification_rejected' => 'Your verification selfie was not approved. Please try again.', 'photo_approved' => 'Your photo was approved and is now visible.',
             'photo_rejected' => 'A photo you uploaded was removed because it broke our photo rules.', 'system' => (string)$n['data'], 'admin_payment' => "New payment from $who: " . $n['data'],
             'capsule' => "⏳ A time capsule from $who just opened. Read it now!", 'duel' => "⚔️ $who challenged you to This or That. Play now!",
-            'duel_done' => "⚔️ Your This or That results with $who are ready!"];
+            'duel_done' => "⚔️ Your This or That results with $who are ready!", 'purchase' => '✅ Your purchase is ready: ' . $n['data'] . '.'];
         $out[] = ['id' => (int)$n['id'], 'type' => $n['type'], 'text' => $texts[$n['type']] ?? (string)$n['data'], 'read' => (bool)$n['is_read'], 'ts' => iso($n['created_at']),
             'gated' => $hidden, 'user_id' => (!$hidden && $n['uid'] && $n['ustatus'] === 'active') ? (int)$n['uid'] : null,
             'photo' => (!$hidden && $n['photo'] && !$n['soul_first']) ? img_url($n['photo']) : null, 'name' => $hidden ? null : $n['name']];
@@ -1616,15 +1669,17 @@ case 'dates/delete':
 
 /* ---- Premium ---- */
 case 'premium':
-    $me = auth_user();
+    // Plans are visible to everyone (guests too), so people know exactly what they pay for.
+    $me = auth_user(false) ?: ['id' => 0, 'premium_until' => null, 'boost_until' => null];
     ok(['premium' => premium($me), 'premium_until' => iso($me['premium_until']), 'boost_until' => iso($me['boost_until']),
         'billing' => 'google_play', 'package' => GOOGLE_PLAY_PACKAGE,
         'plans' => array_map(function ($p) { return ['id' => (int)$p['id'], 'name' => $p['name'], 'days' => (int)$p['days'], 'price' => (float)$p['price'], 'currency' => $p['currency'], 'product_id' => $p['google_product_id'], 'features' => array_values(array_filter(array_map('trim', explode("\n", (string)$p['features']))))]; },
             rows("SELECT * FROM plans WHERE active=1 ORDER BY sort, price")),
         'methods' => array_values(array_filter(array_map('trim', explode(',', setting('payment_methods', 'Mobile Money'))))),
         'instructions' => setting('payment_instructions'),
-        'payments' => array_map(function ($p) { return ['id' => (int)$p['id'], 'plan' => $p['plan_name'], 'amount' => (float)$p['amount'], 'currency' => $p['currency'], 'method' => $p['method'], 'reference' => $p['reference'], 'status' => $p['status'], 'ts' => iso($p['created_at'])]; },
-            rows("SELECT p.*, pl.name AS plan_name FROM payments p LEFT JOIN plans pl ON pl.id=p.plan_id WHERE p.user_id=? ORDER BY p.id DESC LIMIT 20", [$me['id']]))]);
+        'shop' => array_values(shop_items()),
+        'payments' => array_map(function ($p) { $it = $p['item'] ? (shop_items()[$p['item']]['name'] ?? $p['item']) : null; return ['id' => (int)$p['id'], 'plan' => $it ?: $p['plan_name'], 'amount' => (float)$p['amount'], 'currency' => $p['currency'], 'method' => $p['method'], 'reference' => $p['reference'], 'status' => $p['status'], 'ts' => iso($p['created_at'])]; },
+            $me['id'] ? rows("SELECT p.*, pl.name AS plan_name FROM payments p LEFT JOIN plans pl ON pl.id=p.plan_id WHERE p.user_id=? ORDER BY p.id DESC LIMIT 20", [$me['id']]) : [])]);
 
 case 'premium/pay':
     $me = auth_user();
@@ -1644,6 +1699,52 @@ case 'premium/google':
     if ($st === 'invalid') fail($msg, 422, ['code' => 'invalid_purchase']);
     ok(['status' => $st, 'message' => $msg, 'user' => me_json(row("SELECT * FROM users WHERE id=?", [$me['id']]))]);
 
+case 'shop':
+    // Extras: Verified badge, Boosts, Super Likes, message packs.
+    $me = auth_user(false);
+    ok(['items' => array_values(shop_items()), 'credits' => $me ? ['boosts' => (int)$me['credit_boosts'], 'supers' => (int)$me['credit_supers'], 'messages' => (int)$me['credit_messages']] : null,
+        'verified' => $me ? (bool)$me['is_verified'] : false, 'verify_paid' => $me ? (bool)$me['verify_paid'] : false, 'verify_allowed' => $me ? verify_allowed($me) : false,
+        'premium' => $me ? premium($me) : false, 'boost_until' => $me ? iso($me['boost_until']) : null]);
+
+case 'shop/google':
+    // A one-time Google Play purchase: verify with Google, add the extra once, then consume it so it can be bought again.
+    $me = auth_user();
+    $pid = clean(inp('product_id', ''), 100); $tok = trim((string)inp('purchase_token', '')); $order = clean(inp('order_id', ''), 120);
+    $it = shop_item_by_product($pid);
+    if (!$it || strlen($tok) < 10 || strlen($tok) > 4000) fail('Unknown purchase.', 422, ['code' => 'invalid_purchase']);
+    $th = hash('sha256', $tok);
+    $gp = row("SELECT * FROM google_purchases WHERE token_hash=?", [$th]);
+    if ($gp && (int)$gp['user_id'] !== (int)$me['id']) fail('This Google Play purchase is linked to another account.', 422, ['code' => 'invalid_purchase']);
+    if ($gp && $gp['state'] === 'granted') ok(['status' => 'granted', 'message' => $it['name'] . ' is already on your account.', 'user' => me_json(row("SELECT * FROM users WHERE id=?", [$me['id']]))]);
+    if (!gp_configured()) {
+        if (!$gp) {
+            q("INSERT INTO google_purchases (user_id, token_hash, purchase_token, product_id, order_id, state, updated_at) VALUES (?,?,?,?,?,'unverified',NOW())", [$me['id'], $th, $tok, $pid, $order ?: null]);
+            q("INSERT INTO payments (user_id, plan_id, amount, currency, method, reference, item) VALUES (?,0,?,?,'Google Play',?,?)", [$me['id'], $it['price'], $it['currency'], $order ?: substr($tok, 0, 40), $it['key']]);
+            foreach (rows("SELECT id FROM users WHERE role='admin'") as $ad) notify($ad['id'], 'admin_payment', $me['id'], 'Google Play: ' . $it['name']);
+        }
+        ok(['status' => 'pending', 'message' => 'Thank you! ' . $it['name'] . ' will be added as soon as we confirm the payment.', 'user' => me_json($me)]);
+    }
+    $base = GP_API_BASE . '/applications/' . rawurlencode(GOOGLE_PLAY_PACKAGE) . '/purchases/products/' . rawurlencode($pid) . '/tokens/' . rawurlencode($tok);
+    try { list($code, $r) = http_req('GET', $base, ['Authorization: Bearer ' . gp_access_token()]); } catch (Throwable $e) { fail('Could not reach Google Play. Please try again.', 502); }
+    if ($code !== 200 || !is_array($r)) { error_log('ZAVENTRA GP product ' . $code . ' ' . json_encode($r)); fail('Google Play could not confirm this purchase. Please try again.', 422, ['code' => 'invalid_purchase']); }
+    $ps = (int)($r['purchaseState'] ?? -1);
+    if ($ps === 2) ok(['status' => 'pending', 'message' => 'Payment pending — ' . $it['name'] . ' will be added when Google Play confirms it.', 'user' => me_json($me)]);
+    if ($ps !== 0) fail('This Google Play purchase was cancelled or refunded.', 422, ['code' => 'invalid_purchase']);
+    $order = (string)($r['orderId'] ?? $order);
+    // Credit exactly once per purchase token, even if the app reports it twice.
+    $st = $gp ? q("UPDATE google_purchases SET state='granted', order_id=?, updated_at=NOW() WHERE id=? AND state<>'granted'", [$order ?: null, $gp['id']])
+              : q("INSERT IGNORE INTO google_purchases (user_id, token_hash, purchase_token, product_id, order_id, state, updated_at) VALUES (?,?,?,?,?,'granted',NOW())", [$me['id'], $th, $tok, $pid, $order ?: null]);
+    if ($st->rowCount() === 1) {
+        shop_grant($me['id'], $it['key']);
+        $ref = $order ?: substr($tok, 0, 40);
+        if (!q("UPDATE payments SET status='approved', reviewed_at=NOW() WHERE user_id=? AND item=? AND method='Google Play' AND status='pending' AND reference=?", [$me['id'], $it['key'], $ref])->rowCount())
+            q("INSERT INTO payments (user_id, plan_id, amount, currency, method, reference, status, reviewed_at, item) VALUES (?,0,?,?,'Google Play',?,'approved',NOW(),?)", [$me['id'], $it['price'], $it['currency'], $ref, $it['key']]);
+    }
+    try {
+        http_req('POST', $base . ($it['consumable'] ? ':consume' : ':acknowledge'), ['Authorization: Bearer ' . gp_access_token(), 'Content-Type: application/json'], '{}');
+    } catch (Throwable $e) { error_log('ZAVENTRA GP consume: ' . $e->getMessage()); }
+    ok(['status' => 'granted', 'message' => $it['name'] . ' added to your account! ✅', 'user' => me_json(row("SELECT * FROM users WHERE id=?", [$me['id']]))]);
+
 case 'google/rtdn':
     // Google Play Real-time developer notifications (Pub/Sub push). URL: api.php?r=google/rtdn&key=GOOGLE_RTDN_KEY
     if (GOOGLE_RTDN_KEY === '' || !hash_equals(GOOGLE_RTDN_KEY, (string)($_GET['key'] ?? ''))) fail('Forbidden', 403);
@@ -1658,10 +1759,9 @@ case 'google/rtdn':
 
 case 'boost':
     $me = auth_user();
-    if (!premium($me)) fail('Boost is a Premium feature.', 402, ['code' => 'premium']);
-    if ($me['boost_until'] && strtotime($me['boost_until']) > time() - 86400 + 1800) fail('You can boost once every 24 hours.');
-    q("UPDATE users SET boost_until=DATE_ADD(NOW(), INTERVAL 30 MINUTE) WHERE id=?", [$me['id']]);
-    ok(['message' => 'Boost activated! You are shown first for 30 minutes ⚡', 'user' => me_json(row("SELECT * FROM users WHERE id=?", [$me['id']]))]);
+    list($bok, $bmsg) = use_boost($me);
+    if (!$bok) fail($bmsg, 402, ['code' => 'boost']);
+    ok(['message' => $bmsg, 'user' => me_json(row("SELECT * FROM users WHERE id=?", [$me['id']]))]);
 
 default:
     fail('Unknown endpoint.', 404);

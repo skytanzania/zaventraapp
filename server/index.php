@@ -22,7 +22,7 @@ define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('UPLOAD_URL', 'uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 8);
-define('SCHEMA_REV', '2.2.0');
+define('SCHEMA_REV', '2.3.0');
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
 
 @ini_set('memory_limit', '256M');
@@ -91,6 +91,7 @@ function schema()
             'auto_match' => "TINYINT(1) NOT NULL DEFAULT 0", 'auto_km' => "SMALLINT UNSIGNED NOT NULL DEFAULT 25",
             'msg_privacy' => "VARCHAR(10) NOT NULL DEFAULT 'everyone'", 'public_profile' => "TINYINT(1) NOT NULL DEFAULT 1",
             'google_sub' => "VARCHAR(64) NULL", 'push_enabled' => "TINYINT(1) NOT NULL DEFAULT 1",
+            'credit_boosts' => "INT NOT NULL DEFAULT 0", 'credit_supers' => "INT NOT NULL DEFAULT 0", 'credit_messages' => "INT NOT NULL DEFAULT 0", 'verify_paid' => "TINYINT(1) NOT NULL DEFAULT 0",
         ], 'idx' => ['UNIQUE KEY uq_email (email)', 'KEY k_status_active (status, last_active)', 'KEY k_gender (gender, looking_for)', 'KEY k_country (country)', 'KEY k_reset (reset_token)', 'KEY k_geo (lat, lng)', 'KEY k_created (created_at)', 'UNIQUE KEY uq_google (google_sub)']],
         'photos' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NOT NULL", 'created_at' => $ts,
             'status' => "VARCHAR(12) NOT NULL DEFAULT 'approved'", 'mod_score' => "DECIMAL(5,3) NULL", 'mod_note' => "VARCHAR(160) NULL"],
@@ -108,7 +109,7 @@ function schema()
         'blocks' => ['cols' => ['id' => $id, 'blocker_id' => $uid, 'blocked_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_block (blocker_id, blocked_id)', 'KEY k_blocked (blocked_id)']],
         'reports' => ['cols' => ['id' => $id, 'reporter_id' => $uid, 'reported_id' => $uid, 'reason' => "VARCHAR(60) NOT NULL", 'details' => "TEXT NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'open'", 'created_at' => $ts], 'idx' => ['KEY k_status (status)']],
         'plans' => ['cols' => ['id' => $id, 'name' => "VARCHAR(60) NOT NULL", 'days' => "INT UNSIGNED NOT NULL DEFAULT 30", 'price' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'features' => "TEXT NULL", 'active' => "TINYINT(1) NOT NULL DEFAULT 1", 'sort' => "INT NOT NULL DEFAULT 0", 'google_product_id' => "VARCHAR(100) NULL"], 'idx' => []],
-        'payments' => ['cols' => ['id' => $id, 'user_id' => $uid, 'plan_id' => $uid, 'amount' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'method' => "VARCHAR(60) NULL", 'reference' => "VARCHAR(120) NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'pending'", 'created_at' => $ts, 'reviewed_at' => "DATETIME NULL"],
+        'payments' => ['cols' => ['id' => $id, 'user_id' => $uid, 'plan_id' => $uid, 'amount' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'method' => "VARCHAR(60) NULL", 'reference' => "VARCHAR(120) NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'pending'", 'created_at' => $ts, 'reviewed_at' => "DATETIME NULL", 'item' => "VARCHAR(30) NULL"],
             'idx' => ['KEY k_status (status)', 'KEY k_user (user_id)']],
         'verifications' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'pending'", 'created_at' => $ts], 'idx' => ['KEY k_status (status)']],
         'login_attempts' => ['cols' => ['ip' => "VARCHAR(45) NOT NULL PRIMARY KEY", 'attempts' => "INT UNSIGNED NOT NULL DEFAULT 0", 'last_at' => $ts], 'idx' => []],
@@ -257,7 +258,7 @@ function messages_left($u)
 {
     if (!$u || premium($u)) return -1;
     $lim = (int)setting('free_message_limit', 4);
-    return $lim > 0 ? max(0, $lim - (int)val("SELECT COUNT(*) FROM messages WHERE sender_id=?", [$u['id']])) : -1;
+    return $lim > 0 ? max(0, $lim + (int)($u['credit_messages'] ?? 0) - (int)val("SELECT COUNT(*) FROM messages WHERE sender_id=?", [$u['id']])) : -1;
 }
 function age($dob) { if (!$dob) return null; try { return (new DateTime($dob))->diff(new DateTime('today'))->y; } catch (Exception $e) { return null; } }
 function online($u) { return !empty($u['last_active']) && strtotime($u['last_active']) > time() - 300; }
@@ -399,8 +400,52 @@ function push_for_notify($uid, $type, $from, $data)
         'photo_rejected' => ['Photo not approved', 'It did not meet our community guidelines.'],
         'capsule' => ['⏳ A time capsule just opened', "Your message from $n is ready to read."],
         'duel' => ['⚔️ This or That challenge', "$n challenged you. Play now!"],
-        'duel_done' => ['⚔️ Duel results are in', "See how in sync you are with $n."]][$type] ?? null;
+        'duel_done' => ['⚔️ Duel results are in', "See how in sync you are with $n."],
+        'purchase' => ['✅ Your purchase is ready', ($data !== '' ? $data : 'Your extra') . ' has been added to your account.']][$type] ?? null;
     if ($t) push_user($uid, $t[0], $t[1], ['type' => $type, 'from' => (string)(int)$from]);
+}
+
+/* ---------------- EXTRAS SHOP (one-time purchases) ----------------
+ * In the app these are Google Play in-app products; on the website they use the same manual payment as Premium.
+ * Prices here are shown on the website and as a fallback in the app; Google Play prices are set in Play Console. */
+function shop_items()
+{
+    $list = [
+        'verified' => ['zaventra_verified', 'Verified badge', 4.99, false, 'verified',
+            'Get the blue ✔ Verified badge after a quick selfie check, reviewed within 24 hours. Verified profiles show members you are real. One-time payment — included free with Premium.'],
+        'boost' => ['zaventra_boost_1', 'Profile Boost', 1.99, true, 'bolt', 'Be shown first in People, Discover and Nearby for 30 minutes, so more people see you.'],
+        'boost5' => ['zaventra_boost_5', '5 Profile Boosts', 6.99, true, 'bolt', 'Five 30-minute Boosts to use whenever you like. Never expire.'],
+        'supers' => ['zaventra_superlikes_5', '5 Super Likes', 2.99, true, 'star', 'Super Likes are shown first and marked with a star, so you stand out. Used after your daily free ones. Never expire.'],
+        'messages' => ['zaventra_messages_20', '20 extra messages', 1.99, true, 'chat', 'Keep chatting without a subscription. Added on top of your free messages. Never expire.'],
+    ];
+    $out = [];
+    foreach ($list as $k => $v) $out[$k] = ['key' => $k, 'product_id' => $v[0], 'name' => $v[1], 'price' => (float)setting('shop_price_' . $k, (string)$v[2]),
+        'currency' => setting('shop_currency', 'USD'), 'consumable' => $v[3], 'icon' => $v[4], 'desc' => $v[5]];
+    return $out;
+}
+function shop_item_by_product($pid) { foreach (shop_items() as $it) if ($it['product_id'] === $pid) return $it; return null; }
+function shop_grant($uid, $key)
+{
+    $add = ['boost' => ['credit_boosts', 1], 'boost5' => ['credit_boosts', 5], 'supers' => ['credit_supers', 5], 'messages' => ['credit_messages', 20]];
+    if ($key === 'verified') q("UPDATE users SET verify_paid=1 WHERE id=?", [$uid]);
+    elseif (isset($add[$key])) q("UPDATE users SET {$add[$key][0]}={$add[$key][0]}+{$add[$key][1]} WHERE id=?", [$uid]);
+    else return false;
+    $items = shop_items();
+    notify($uid, 'purchase', null, $items[$key]['name']);
+    return true;
+}
+// Verification needs the Verified badge purchase (or Premium) unless the admin turns that off.
+function verify_allowed($u) { return setting('verify_requires_payment', '1') !== '1' || premium($u) || !empty($u['verify_paid']); }
+function verify_price_text() { $it = shop_items()['verified']; return $it['currency'] . ' ' . number_format($it['price'], 2); }
+// Daily Boost for Premium; otherwise a Boost credit. Returns [ok, message].
+function use_boost($u)
+{
+    $daily = premium($u) && !($u['boost_until'] && strtotime($u['boost_until']) > time() - 86400 + 1800);
+    if (!$daily && (int)$u['credit_boosts'] < 1)
+        return [false, premium($u) ? 'You have used today’s free Boost. Get extra Boosts in Extras.' : 'Get a Profile Boost in Extras, or go Premium for a free Boost every day.'];
+    if ($u['boost_until'] && strtotime($u['boost_until']) > time()) return [false, 'Your Boost is already running.'];
+    q("UPDATE users SET boost_until=DATE_ADD(NOW(), INTERVAL 30 MINUTE)" . ($daily ? '' : ', credit_boosts=credit_boosts-1') . " WHERE id=?", [$u['id']]);
+    return [true, 'Boost activated! You are shown first for 30 minutes ⚡'];
 }
 
 /* ---------------- THIS OR THAT DUEL ---------------- */
@@ -757,15 +802,20 @@ if (isset($_GET['ajax'])) {
         $t = row("SELECT * FROM users WHERE id=? AND status='active'", [$to]);
         if (!$t || $to === (int)$u['id'] || blocked($u['id'], $to)) json_out(['ok' => false, 'error' => 'This member is no longer available.']);
         $prem = premium($u);
+        $useCredit = false;
         if ($type === 'super') {
             $lim = (int)setting($prem ? 'premium_daily_supers' : 'free_daily_supers', $prem ? 5 : 1);
-            if (likes_today($u['id'], true) >= $lim) json_out(['ok' => false, 'limit' => true, 'error' => $prem ? 'You have used all your Super Likes for today.' : 'You have used your free Super Like for today. Go Premium for 5 every day.']);
+            if (likes_today($u['id'], true) >= $lim) {
+                if ((int)$u['credit_supers'] > 0) $useCredit = true;
+                else json_out(['ok' => false, 'limit' => true, 'error' => $prem ? 'You have used all your Super Likes for today. Get more in Extras.' : 'You have used your free Super Like for today. Get a 5-pack in Extras, or Premium for 5 every day.']);
+            }
         }
         if ($type !== 'pass' && !$prem) {
             $lim = (int)setting('free_daily_likes', 25);
             if ($lim > 0 && likes_today($u['id']) >= $lim) json_out(['ok' => false, 'limit' => true, 'error' => "You've reached today's free like limit. Upgrade to Premium for unlimited likes."]);
         }
         q("INSERT INTO likes (from_id, to_id, type) VALUES (?,?,?) ON DUPLICATE KEY UPDATE type=VALUES(type), created_at=NOW()", [$u['id'], $to, $type]);
+        if ($useCredit) q("UPDATE users SET credit_supers=GREATEST(0, credit_supers-1) WHERE id=?", [$u['id']]);
         $isMatch = false;
         if ($type !== 'pass') {
             $back = val("SELECT 1 FROM likes WHERE from_id=? AND to_id=? AND type<>'pass'", [$to, $u['id']]);
@@ -1115,6 +1165,7 @@ function act_delete_photo($u)
 function act_request_verification($u)
 {
     if ($u['is_verified']) redirect('?page=edit');
+    if (!verify_allowed($u)) { flash('Get the Verified badge (' . verify_price_text() . ', one-time — free with Premium), then send your selfie.', 'info'); redirect('?page=premium#extras'); }
     if (empty($_FILES['selfie']['tmp_name']) || $_FILES['selfie']['error'] !== UPLOAD_ERR_OK) { flash('Please take or choose a selfie.', 'error'); redirect('?page=edit#verify'); }
     $fn = save_image($_FILES['selfie']['tmp_name'], 'v' . $u['id']);
     if (!$fn) { flash('That image could not be used. Try a clear JPG or PNG selfie.', 'error'); redirect('?page=edit#verify'); }
@@ -1214,12 +1265,24 @@ function act_buy_plan($u)
     redirect('?page=premium');
 }
 
+function act_buy_item($u)
+{
+    $items = shop_items(); $it = $items[(string)($_POST['item'] ?? '')] ?? null;
+    $method = mb_substr(trim(strip_tags((string)($_POST['method'] ?? ''))), 0, 60);
+    $ref = mb_substr(trim(strip_tags((string)($_POST['reference'] ?? ''))), 0, 120);
+    if (!$it || $method === '' || mb_strlen($ref) < 4) { flash('Choose an extra, a payment method and enter your transaction reference.', 'error'); redirect('?page=premium#extras'); }
+    if (val("SELECT 1 FROM payments WHERE reference=? AND status<>'rejected'", [$ref])) { flash('This transaction reference has already been submitted.', 'error'); redirect('?page=premium#extras'); }
+    q("INSERT INTO payments (user_id, plan_id, amount, currency, method, reference, item) VALUES (?,0,?,?,?,?,?)", [$u['id'], $it['price'], $it['currency'], $method, $ref, $it['key']]);
+    foreach (rows("SELECT id FROM users WHERE role='admin'") as $ad) notify($ad['id'], 'admin_payment', $u['id'], $it['name'] . ' — ' . $it['currency'] . ' ' . number_format($it['price'], 2));
+    flash('Payment submitted! ' . $it['name'] . ' will be added as soon as it is confirmed.');
+    redirect('?page=premium#extras');
+}
+
 function act_boost($u)
 {
-    if (!premium($u)) { flash('Boost is a Premium feature.', 'info'); redirect('?page=premium'); }
-    if ($u['boost_until'] && strtotime($u['boost_until']) > time() - 86400 + 1800) { flash('You can boost once every 24 hours. Your next boost is available ' . date('M j, H:i', strtotime($u['boost_until']) + 86400 - 1800) . ' UTC.', 'info'); back(); }
-    q("UPDATE users SET boost_until=DATE_ADD(NOW(), INTERVAL 30 MINUTE) WHERE id=?", [$u['id']]);
-    flash('Boost activated! Your profile is shown first to people for the next 30 minutes.');
+    list($bok, $bmsg) = use_boost($u);
+    if (!$bok) { flash($bmsg, 'info'); redirect('?page=premium#extras'); }
+    flash($bmsg);
     back();
 }
 
@@ -1263,7 +1326,11 @@ function act_admin_payment($u)
 {
     $p = row("SELECT p.*, pl.days, pl.name AS plan_name FROM payments p LEFT JOIN plans pl ON pl.id=p.plan_id WHERE p.id=? AND p.status='pending'", [(int)($_POST['id'] ?? 0)]);
     if (!$p) back();
-    if (($_POST['op'] ?? '') === 'approve') {
+    if (($_POST['op'] ?? '') === 'approve' && !empty($p['item'])) {
+        q("UPDATE payments SET status='approved', reviewed_at=NOW() WHERE id=?", [$p['id']]);
+        shop_grant($p['user_id'], $p['item']);
+        flash('Payment approved and the extra added.');
+    } elseif (($_POST['op'] ?? '') === 'approve') {
         $days = max(1, (int)($p['days'] ?: 30));
         q("UPDATE users SET premium_until=DATE_ADD(GREATEST(COALESCE(premium_until, NOW()), NOW()), INTERVAL $days DAY) WHERE id=?", [$p['user_id']]);
         q("UPDATE payments SET status='approved', reviewed_at=NOW() WHERE id=?", [$p['id']]);
@@ -1331,7 +1398,8 @@ function act_admin_plan_save($u)
 function act_admin_plan_delete($u) { q("DELETE FROM plans WHERE id=?", [(int)($_POST['id'] ?? 0)]); flash('Plan deleted.'); back('?page=admin&tab=plans'); }
 function act_admin_settings($u)
 {
-    $keys = ['site_name', 'tagline', 'currency', 'free_daily_likes', 'free_daily_supers', 'premium_daily_supers', 'free_daily_new_chats', 'free_message_limit', 'auto_match_daily_limit', 'contact_email', 'payment_methods', 'payment_instructions'];
+    $keys = ['site_name', 'tagline', 'currency', 'free_daily_likes', 'free_daily_supers', 'premium_daily_supers', 'free_daily_new_chats', 'free_message_limit', 'auto_match_daily_limit', 'contact_email', 'payment_methods', 'payment_instructions',
+        'verify_requires_payment', 'shop_price_verified', 'shop_price_boost', 'shop_price_boost5', 'shop_price_supers', 'shop_price_messages'];
     foreach ($keys as $k) if (isset($_POST[$k])) q("REPLACE INTO settings (k, v) VALUES (?,?)", [$k, mb_substr(trim(strip_tags((string)$_POST[$k])), 0, 5000)]);
     q("REPLACE INTO settings (k, v) VALUES ('allow_registration', ?)", [empty($_POST['allow_registration']) ? '0' : '1']);
     flash('Settings saved.');
@@ -1384,7 +1452,7 @@ function layout_top($title, $active = '')
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
-<script>(function(){try{var t=localStorage.getItem('zv-theme')||'system';var d=t==='dark'||(t==='system'&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');}catch(e){}})();</script>
+<script>(function(){try{var t=localStorage.getItem('zv-theme')||'light';var d=t==='dark'||(t==='system'&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');}catch(e){}})();</script>
 <style><?php css(); ?></style>
 </head>
 <body class="<?= $u ? 'app' : 'public' ?>">
@@ -2556,6 +2624,7 @@ function page_notifications()
             'capsule' => ['fa-hourglass-half', 'violet', "⏳ A time capsule from $who just opened. Read it now!", '?page=chat&id=' . (int)$n['from_id']],
             'duel' => ['fa-bolt', 'pink', "⚔️ $who challenged you to This or That. Play it in the ZAVENTRA app!", '?page=chat&id=' . (int)$n['from_id']],
             'duel_done' => ['fa-bolt', 'pink', "⚔️ Your This or That results with $who are ready in the ZAVENTRA app.", '?page=chat&id=' . (int)$n['from_id']],
+            'purchase' => ['fa-bag-shopping', 'gold', '✅ Your purchase is ready: ' . e($n['data']) . '.', '?page=premium#extras'],
         ];
         $m = $map[$n['type']] ?? ['fa-bell', 'violet', e($n['data'] ?: 'Notification'), '#'];
         $showAv = $n['from_id'] && !$hidden && $n['name'];
@@ -2576,7 +2645,8 @@ function page_premium()
 {
     $me = me(); $prem = premium($me);
     $plans = rows("SELECT * FROM plans WHERE active=1 ORDER BY sort, price");
-    $pays = rows("SELECT p.*, pl.name AS plan_name FROM payments p LEFT JOIN plans pl ON pl.id=p.plan_id WHERE p.user_id=? ORDER BY p.id DESC LIMIT 20", [$me['id']]);
+    $pays = rows("SELECT p.*, COALESCE(pl.name, CONCAT('Extra: ', p.item)) AS plan_name FROM payments p LEFT JOIN plans pl ON pl.id=p.plan_id WHERE p.user_id=? ORDER BY p.id DESC LIMIT 20", [$me['id']]);
+    $shop = shop_items();
     $methods = array_filter(array_map('trim', explode(',', setting('payment_methods', 'Mobile Money'))));
     layout_top('Premium');
     ?>
@@ -2602,6 +2672,28 @@ function page_premium()
     </div>
     <?php endforeach; ?>
   </div>
+  <h2 class="mt" id="extras">Extras</h2>
+  <p class="muted">One-time purchases — no subscription needed.
+    You have <b><?= (int)$me['credit_boosts'] ?></b> Boost<?= (int)$me['credit_boosts'] === 1 ? '' : 's' ?>, <b><?= (int)$me['credit_supers'] ?></b> extra Super Like<?= (int)$me['credit_supers'] === 1 ? '' : 's' ?> and <b><?= (int)$me['credit_messages'] ?></b> extra messages.</p>
+  <div class="shop-grid">
+    <?php $icons = ['verified' => 'fa-circle-check', 'bolt' => 'fa-bolt', 'star' => 'fa-star', 'chat' => 'fa-comment-dots'];
+    foreach ($shop as $it): $own = $it['key'] === 'verified' && ($me['is_verified'] || $me['verify_paid'] || $prem); ?>
+    <div class="shop-item">
+      <div class="shop-ico"><i class="fa-solid <?= $icons[$it['icon']] ?? 'fa-gift' ?>"></i></div>
+      <h3><?= e($it['name']) ?></h3>
+      <div class="price"><small><?= e($it['currency']) ?></small> <?= number_format($it['price'], 2) ?></div>
+      <p class="muted small"><?= e($it['desc']) ?></p>
+      <?php if ($own): ?>
+        <?= $me['is_verified'] ? '<span class="status s-approved">You are verified</span>' : '<a class="btn btn-primary btn-block" href="?page=edit#verify"><i class="fa-solid fa-camera"></i> Send your selfie</a>' ?>
+      <?php else: ?>
+        <button class="btn btn-ghost btn-block" data-open="itemModal" data-item="<?= e($it['key']) ?>" data-item-label="<?= e($it['name'] . ' — ' . $it['currency'] . ' ' . number_format($it['price'], 2)) ?>">Buy</button>
+      <?php endif; ?>
+      <?php if (in_array($it['key'], ['boost', 'boost5'], true) && $it['key'] === 'boost' && ((int)$me['credit_boosts'] > 0 || $prem)): ?>
+        <form method="post" class="mt-sm"><?= csrf_field() ?><input type="hidden" name="action" value="boost"><button class="btn btn-primary btn-block btn-sm"><i class="fa-solid fa-bolt"></i> Use a Boost now</button></form>
+      <?php endif; ?>
+    </div>
+    <?php endforeach; ?>
+  </div>
   <?php if ($pays): ?>
   <div class="card mt"><h3><i class="fa-solid fa-receipt"></i> Your payments</h3>
     <div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Plan</th><th>Amount</th><th>Method</th><th>Reference</th><th>Status</th></tr></thead><tbody>
@@ -2619,6 +2711,17 @@ function page_premium()
     <div class="row-gap"><button class="btn btn-primary"><i class="fa-solid fa-paper-plane"></i> Submit payment</button><button type="button" class="btn btn-ghost" data-close>Cancel</button></div>
   </form>
 </div></div>
+<div class="modal" id="itemModal"><div class="modal-box">
+  <h2><i class="fa-solid fa-bag-shopping gold"></i> Buy an extra</h2>
+  <p class="muted" id="itemLabel"></p>
+  <div class="pay-instr"><?= nl2br(e(setting('payment_instructions'))) ?></div>
+  <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="buy_item"><input type="hidden" name="item" id="itemKey">
+    <div class="field"><label>Payment method</label><select name="method" required><?php foreach ($methods as $m): ?><option><?= e($m) ?></option><?php endforeach; ?></select></div>
+    <div class="field"><label>Transaction reference / ID</label><input type="text" name="reference" required minlength="4" maxlength="120" placeholder="e.g. QK72HD91XZ"></div>
+    <div class="row-gap"><button class="btn btn-primary"><i class="fa-solid fa-paper-plane"></i> Submit payment</button><button type="button" class="btn btn-ghost" data-close>Cancel</button></div>
+  </form>
+</div></div>
+<script>document.querySelectorAll('[data-item]').forEach(function(b){b.addEventListener('click',function(){document.getElementById('itemKey').value=b.dataset.item;document.getElementById('itemLabel').textContent=b.dataset.itemLabel;});});</script>
     <?php
     layout_bottom();
 }
@@ -2784,18 +2887,18 @@ function page_admin()
   <?php endforeach; ?></tbody></table></div></div>
   <?php }
     } elseif ($tab === 'verifications') {
-        $list = rows("SELECT v.*, u.name, u.photo, u.id AS uid FROM verifications v JOIN users u ON u.id=v.user_id WHERE v.status='pending' ORDER BY v.id ASC");
+        $list = rows("SELECT v.*, u.name, u.photo, u.id AS uid, u.verify_paid FROM verifications v JOIN users u ON u.id=v.user_id WHERE v.status='pending' ORDER BY u.verify_paid DESC, v.id ASC");
         if (!$list) { empty_state('fa-circle-check', 'No pending verifications', 'New selfie submissions will appear here.'); }
         else { ?>
   <div class="verif-grid"><?php foreach ($list as $v): $ph = rows("SELECT filename FROM photos WHERE user_id=? LIMIT 4", [$v['uid']]); ?>
-    <div class="card"><h3><a href="?page=profile&id=<?= (int)$v['uid'] ?>"><?= e($v['name']) ?></a> <small class="muted"><?= e(ago($v['created_at'])) ?></small></h3>
+    <div class="card"><h3><a href="?page=profile&id=<?= (int)$v['uid'] ?>"><?= e($v['name']) ?></a> <?= $v['verify_paid'] ? '<span class="premium-badge">PAID · FAST TRACK</span>' : '' ?> <small class="muted"><?= e(ago($v['created_at'])) ?></small></h3>
       <div class="verif-imgs"><div><small>Selfie</small><img src="<?= e(UPLOAD_URL . rawurlencode((string)$v['filename'])) ?>" alt="selfie"></div><div><small>Profile photos</small><div class="mini-ph"><?php if (!$ph) echo '<span class="muted small">No photos</span>'; foreach ($ph as $p): ?><img src="<?= e(UPLOAD_URL . rawurlencode($p['filename'])) ?>" alt=""><?php endforeach; ?></div></div></div>
       <div class="row-gap mt-sm"><?= $btn('admin_verification', $v['id'], 'approve', '<i class="fa-solid fa-check"></i> Approve', 'btn-ok') ?><?= $btn('admin_verification', $v['id'], 'reject', 'Reject', 'btn-danger') ?></div></div>
   <?php endforeach; ?></div>
   <?php }
     } elseif ($tab === 'payments') {
         $st = ($_GET['s'] ?? 'pending') === 'all' ? '' : "WHERE p.status='pending'";
-        $list = rows("SELECT p.*, u.name, u.email, pl.name AS plan_name, pl.days FROM payments p LEFT JOIN users u ON u.id=p.user_id LEFT JOIN plans pl ON pl.id=p.plan_id $st ORDER BY p.id DESC LIMIT 300");
+        $list = rows("SELECT p.*, u.name, u.email, COALESCE(pl.name, CONCAT('Extra: ', p.item)) AS plan_name, pl.days FROM payments p LEFT JOIN users u ON u.id=p.user_id LEFT JOIN plans pl ON pl.id=p.plan_id $st ORDER BY p.id DESC LIMIT 300");
         ?>
   <p class="mb"><a href="?page=admin&tab=payments">Pending</a> · <a href="?page=admin&tab=payments&s=all">All payments</a></p>
   <?php if (!$list) { empty_state('fa-money-bill-wave', 'No pending payments', 'Payment submissions from members appear here for confirmation.'); } else { ?>
@@ -2854,6 +2957,8 @@ function page_admin()
       <div class="grid g2">
         <div class="field"><label>Free new chats / day</label><input type="number" min="0" name="free_daily_new_chats" value="<?= e(setting('free_daily_new_chats', '20')) ?>"></div>
         <div class="field"><label>Free messages before Premium (0 = unlimited)</label><input type="number" min="0" name="free_message_limit" value="<?= e(setting('free_message_limit', '4')) ?>"></div>
+        <div class="field"><label>Verification needs the paid badge (or Premium)</label><select name="verify_requires_payment"><option value="1"<?= setting('verify_requires_payment', '1') === '1' ? ' selected' : '' ?>>Yes</option><option value="0"<?= setting('verify_requires_payment', '1') === '1' ? '' : ' selected' ?>>No — verification is free</option></select></div>
+        <?php foreach (shop_items() as $it): ?><div class="field"><label>Website price: <?= e($it['name']) ?> (USD; app prices are set in Play Console)</label><input type="number" step="0.01" min="0" name="shop_price_<?= e($it['key']) ?>" value="<?= e(number_format($it['price'], 2, '.', '')) ?>"></div><?php endforeach; ?>
         <div class="field"><label>Auto-matches nearby / day</label><input type="number" min="0" name="auto_match_daily_limit" value="<?= e(setting('auto_match_daily_limit', '5')) ?>"></div>
       </div>
       <p class="muted small mb">Set any limit to 0 for unlimited. App Premium is sold through Google Play; the payment details below are for the website only.</p>
@@ -2974,6 +3079,10 @@ html[data-theme="dark"] .muted{color:var(--muted)}
 .duel-opts span{display:flex;align-items:center;justify-content:center;min-height:66px;padding:10px;border-radius:18px;border:1.5px solid var(--line);background:var(--card);font-weight:800;text-align:center}
 .duel-opts input:checked+span{background:var(--grad);color:#fff;border-color:transparent}
 .narrow{max-width:720px}
+.shop-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px;margin-top:12px}
+.shop-item{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:6px}
+.shop-item h3{margin:4px 0 0}.shop-item .price{font-size:26px;font-weight:800}.shop-item .price small{font-size:13px;color:var(--muted)}
+.shop-item p{flex:1}.shop-ico{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:rgba(245,158,11,.14);color:#f59e0b;font-size:20px}
 CSS;
     echo $c . $extra . zv_dark_css($c);
 }
@@ -3574,7 +3683,7 @@ if (deck){
 }
 
 /* APPEARANCE: light / dark / follow the system */
-const applyTheme = () => { let t = 'system'; try { t = localStorage.getItem('zv-theme') || 'system'; } catch(e){}
+const applyTheme = () => { let t = 'light'; try { t = localStorage.getItem('zv-theme') || 'light'; } catch(e){}
   const dark = t === 'dark' || (t === 'system' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
   $$('.theme-btn i').forEach(i => { i.className = 'fa-solid ' + (dark ? 'fa-sun' : 'fa-moon'); });

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -8,6 +9,7 @@ import '../core/billing.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'shop_screen.dart';
 
 /// Premium is sold as Google Play subscriptions. Prices come from Google Play
 /// (in the buyer's currency); every purchase is verified on our server.
@@ -41,10 +43,6 @@ class _PremiumScreenState extends State<PremiumScreen> {
   }
 
   Future<void> _load() async {
-    if (!context.read<AppState>().loggedIn) {
-      setState(() => _d = {'premium': false, 'plans': <Map<String, dynamic>>[], 'payments': <Map<String, dynamic>>[]});
-      return;
-    }
     try {
       final r = await Api.get('premium');
       if (!mounted) return;
@@ -196,7 +194,11 @@ class _PremiumScreenState extends State<PremiumScreen> {
         final popular = plans.length > 1 && e.key == 1;
         final days = asInt(p['days']) ?? 30;
         final priceText = pd?.price ?? '${asStr(p['currency'])} ${(asDouble(p['price']) ?? 0).toStringAsFixed(2)}';
-        final period = days >= 360 ? 'year' : (days >= 85 ? '3 months' : 'month');
+        // "7 days · USD 12.86/month" — from the Google Play price when known, else the plan price.
+        final cur = pd?.currencyCode ?? asStr(p['currency']) ?? 'USD';
+        final raw = pd?.rawPrice ?? asDouble(p['price']) ?? 0;
+        final perMonth = '$cur ${NumberFormat('#,##0.00').format(raw / (days < 1 ? 1 : days) * 30)}/month';
+        final features = (p['features'] is List ? p['features'] as List : const []).map((f) => f.toString()).where((f) => f.trim().isNotEmpty).toList();
         return Container(
           margin: EdgeInsets.only(bottom: 14),
           padding: EdgeInsets.all(20),
@@ -213,7 +215,19 @@ class _PremiumScreenState extends State<PremiumScreen> {
             ]),
             SizedBox(height: 6),
             Text(priceText, style: TextStyle(fontSize: 30, fontWeight: FontWeight.w900)),
-            Text('per $period · renews automatically · cancel anytime in Google Play', style: TextStyle(color: ZColors.muted, fontSize: 12.5)),
+            Text('$days days · $perMonth', style: TextStyle(color: ZColors.ink, fontWeight: FontWeight.w700, fontSize: 14)),
+            Text('Renews automatically · cancel anytime in Google Play', style: TextStyle(color: ZColors.muted, fontSize: 12.5)),
+            if (features.isNotEmpty) ...[
+              SizedBox(height: 12),
+              ...features.map((f) => Padding(
+                    padding: EdgeInsets.only(bottom: 7),
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Icon(Icons.check_circle_rounded, color: ZColors.ok, size: 19),
+                      SizedBox(width: 8),
+                      Expanded(child: Text(f, style: TextStyle(fontWeight: FontWeight.w600, height: 1.3))),
+                    ]),
+                  )),
+            ],
             if (pd == null && _billing.available && !_billing.loadingProducts)
               Padding(
                 padding: EdgeInsets.only(top: 6),
@@ -231,6 +245,25 @@ class _PremiumScreenState extends State<PremiumScreen> {
           ]),
         );
       }),
+      ZCard(
+        onTap: () => push(context, ShopScreen()),
+        child: Row(children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(color: ZColors.violet.withValues(alpha: .12), borderRadius: BorderRadius.circular(14)),
+            child: Icon(Icons.shopping_bag_rounded, color: ZColors.violet),
+          ),
+          SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Extras', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+              Text('Verified badge, Boosts, Super Likes and message packs — one-time, no subscription', style: TextStyle(color: ZColors.muted, fontSize: 12.5)),
+            ]),
+          ),
+          Icon(Icons.chevron_right),
+        ]),
+      ),
       if (s.loggedIn)
         Wrap(alignment: WrapAlignment.center, children: [
           TextButton.icon(

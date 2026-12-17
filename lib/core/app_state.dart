@@ -18,7 +18,7 @@ class AppState extends ChangeNotifier {
   static const _kPerm = 'zaventra_permissions_done';
 
   /// Appearance: 'system', 'light' or 'dark'.
-  String themeMode = 'system';
+  String themeMode = 'light';
 
   /// False until the first-launch screen asking for location and notifications has been shown.
   bool permOnboarded = true;
@@ -69,7 +69,7 @@ class AppState extends ChangeNotifier {
     };
     final prefs = await SharedPreferences.getInstance();
     Api.token = prefs.getString(_kToken);
-    themeMode = prefs.getString(_kTheme) ?? 'system';
+    themeMode = prefs.getString(_kTheme) ?? 'light';
     permOnboarded = prefs.getBool(_kPerm) ?? false;
     await loadConfig();
     if (Api.token != null) {
