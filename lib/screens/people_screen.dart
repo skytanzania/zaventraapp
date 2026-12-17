@@ -38,7 +38,6 @@ class _PeopleScreenState extends State<PeopleScreen> {
   bool _loadingMore = false;
   bool _hasMore = false;
   bool _hasLocation = true;
-  bool _searching = false;
   String? _error;
   int _total = 0;
   int _req = 0;
@@ -49,7 +48,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
   void initState() {
     super.initState();
     _scroll.addListener(() {
-      if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 700) _loadMore();
+      if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 1200) _loadMore();
     });
     _load(fromCache: true);
   }
@@ -61,10 +60,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
     super.dispose();
   }
 
-  String get _gend {
-    final s = context.read<AppState>();
-    return _gender ?? (s.loggedIn ? (asStr(s.user?['looking_for']) ?? 'everyone') : s.guestLookingFor);
-  }
+  String get _gend => _gender ?? 'everyone';
 
   bool get _defaultFilters => _gender == null && _country == null && _ages.start == 18 && _ages.end == 99 && _q.text.trim().isEmpty;
 
@@ -212,7 +208,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
                   const Expanded(child: Text('Filters', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800))),
                   TextButton(
                     onPressed: () => set(() {
-                      gender = s.loggedIn ? (asStr(s.user?['looking_for']) ?? 'everyone') : 'everyone';
+                      gender = 'everyone';
                       country = null;
                       ages = const RangeValues(18, 99);
                       radius = 100;
@@ -260,7 +256,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
     );
     if (applied != true || !mounted) return;
     setState(() {
-      _gender = gender;
+      _gender = gender == 'everyone' ? null : gender;
       _country = country;
       _ages = ages;
       _radius = radius;
@@ -270,7 +266,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
 
   int get _activeFilters {
     var n = 0;
-    if (_gender != null) n++;
+    if (_gender != null && _gender != 'everyone') n++;
     if (_country != null) n++;
     if (_ages.start != 18 || _ages.end != 99) n++;
     return n;
@@ -317,53 +313,172 @@ class _PeopleScreenState extends State<PeopleScreen> {
   }
 
   Widget _header() {
+    final s = context.read<AppState>();
+    final sexLabel = _gender == null ? 'Everyone' : (s.assocOption('looking_for')[_gender] ?? 'Everyone');
+    final ageCustom = _ages.start != 18 || _ages.end != 99;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 12, 10, 6),
+      padding: const EdgeInsets.fromLTRB(18, 12, 10, 2),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           const Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('People', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -.6)),
               SizedBox(height: 2),
-              Text('Members from around the world', style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w500)),
+              Text('Everyone on ZAVENTRA, worldwide', style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w500)),
             ]),
           ),
           IconButton(
-            tooltip: 'Search',
-            icon: Icon(_searching ? Icons.close_rounded : Icons.search_rounded, size: 27),
-            onPressed: () {
-              setState(() => _searching = !_searching);
-              if (!_searching && _q.text.isNotEmpty) {
-                _q.clear();
-                _load();
-              }
-            },
-          ),
-          IconButton(
-            tooltip: 'Filters',
+            tooltip: 'All filters',
             icon: Badge(isLabelVisible: _activeFilters > 0, label: Text('$_activeFilters'), child: const Icon(Icons.tune_rounded, size: 27)),
             onPressed: _filters,
           ),
         ]),
-        if (_searching)
-          Padding(
-            padding: const EdgeInsets.only(top: 10, right: 8),
-            child: TextField(
-              controller: _q,
-              autofocus: true,
-              textInputAction: TextInputAction.search,
-              onSubmitted: (_) => _load(),
-              decoration: InputDecoration(
-                hintText: 'Name, city, interest, job…',
-                prefixIcon: const Icon(Icons.search_rounded),
-                contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: const BorderSide(color: ZColors.line)),
-                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: const BorderSide(color: ZColors.line)),
-              ),
+        const SizedBox(height: 10),
+        Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: TextField(
+            controller: _q,
+            textInputAction: TextInputAction.search,
+            onSubmitted: (_) => _load(),
+            onChanged: (v) {
+              if (v.isEmpty) _load();
+              setState(() {});
+            },
+            decoration: InputDecoration(
+              hintText: 'Search name, country, city, interest…',
+              prefixIcon: const Icon(Icons.search_rounded),
+              suffixIcon: _q.text.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () {
+                        _q.clear();
+                        setState(() {});
+                        _load();
+                      },
+                    ),
+              contentPadding: const EdgeInsets.symmetric(vertical: 12),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: const BorderSide(color: ZColors.line)),
+              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: const BorderSide(color: ZColors.line)),
             ),
           ),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 40,
+          child: ListView(scrollDirection: Axis.horizontal, children: [
+            _quick(Icons.wc_rounded, 'Sex: $sexLabel', _gender != null, _pickSex),
+            _quick(Icons.cake_outlined, ageCustom ? 'Age: ${_ages.start.round()}–${_ages.end.round()}' : 'Age: Any', ageCustom, _pickAge),
+            _quick(Icons.public_rounded, _country == null ? 'Country: All' : '${flagFor(_country!)} $_country', _country != null, _pickCountry),
+            if (_activeFilters > 0 || _q.text.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: TextButton.icon(onPressed: _clearAll, icon: const Icon(Icons.restart_alt_rounded, size: 18), label: const Text('Show everyone')),
+              ),
+          ]),
+        ),
       ]),
     );
+  }
+
+  Widget _quick(IconData icon, String label, bool active, VoidCallback onTap) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Material(
+        color: active ? ZColors.soft : Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30), side: BorderSide(color: active ? ZColors.brand : ZColors.line)),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(30),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, size: 17, color: active ? ZColors.brand : ZColors.muted),
+              const SizedBox(width: 6),
+              Text(label, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: active ? ZColors.brand : ZColors.ink)),
+              const SizedBox(width: 2),
+              Icon(Icons.expand_more_rounded, size: 18, color: active ? ZColors.brand : ZColors.muted),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickSex() async {
+    final opts = context.read<AppState>().assocOption('looking_for');
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Padding(padding: EdgeInsets.fromLTRB(20, 20, 20, 8), child: Text('Show me', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800))),
+          ...opts.entries.map((e) => ListTile(
+                title: Text(e.value, style: const TextStyle(fontWeight: FontWeight.w600)),
+                trailing: _gend == e.key ? const Icon(Icons.check_circle_rounded, color: ZColors.brand) : null,
+                onTap: () => Navigator.pop(ctx, e.key),
+              )),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+    if (v == null || !mounted) return;
+    setState(() => _gender = v == 'everyone' ? null : v);
+    _load();
+  }
+
+  Future<void> _pickAge() async {
+    var ages = _ages;
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(22, 22, 22, 14),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Age ${ages.start.round()} – ${ages.end.round()}', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 8),
+              RangeSlider(values: ages, min: 18, max: 99, divisions: 81, labels: RangeLabels('${ages.start.round()}', '${ages.end.round()}'), onChanged: (v) => set(() => ages = v)),
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(child: OutlinedButton(onPressed: () => set(() => ages = const RangeValues(18, 99)), child: const Text('Any age'))),
+                const SizedBox(width: 10),
+                Expanded(child: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Apply'))),
+              ]),
+            ]),
+          ),
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _ages = ages);
+    _load();
+  }
+
+  Future<void> _pickCountry() async {
+    final c = await pickFromList(context, 'Country', context.read<AppState>().countries, current: _country, clearLabel: 'All countries');
+    if (c == null || !mounted) return;
+    setState(() => _country = c.isEmpty ? null : c);
+    _load();
+  }
+
+  void _clearAll() {
+    _q.clear();
+    setState(() {
+      _gender = null;
+      _country = null;
+      _ages = const RangeValues(18, 99);
+    });
+    _load();
+  }
+
+  /// Flag for a country name, using the code the server sends with members.
+  String flagFor(String country) {
+    for (final m in _list) {
+      if (m.country == country) return m.flag;
+    }
+    return '🌍';
   }
 
   Widget _tabBar() {
@@ -478,15 +593,14 @@ class _PeopleScreenState extends State<PeopleScreen> {
           ),
         ),
       ),
+      if (_hasMore) const SliverSkeletonGrid(count: 4),
       SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(0, 6, 0, 30),
           child: Center(
-            child: _loadingMore
-                ? const SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 2.5))
-                : !_hasMore
-                    ? const Text('You’ve seen everyone here ✨', style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600))
-                    : const SizedBox(height: 26),
+            child: !_hasMore
+                ? const Text('You’ve seen everyone here ✨', style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600))
+                : const SizedBox(height: 10),
           ),
         ),
       ),

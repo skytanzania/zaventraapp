@@ -1067,14 +1067,14 @@ case 'people':
         'dna' => null, 'tz_offset' => null, 'looking_for' => 'everyone', 'gender' => null, 'pref_age_min' => 18, 'pref_age_max' => 99, 'show_distance' => 1];
     $id = (int)$me['id'];
     $tab = in_array(inp('tab'), ['foryou', 'nearby', 'online', 'new', 'verified'], true) ? inp('tab') : 'foryou';
-    $g = pick('looking_for', inp('gender', $guest ? 'everyone' : $me['looking_for'])) ?: 'everyone';
+    $g = pick('looking_for', inp('gender', 'everyone')) ?: 'everyone';
     $mn = max(18, min(99, inp_int('min', 18))); $mx = max(18, min(99, inp_int('max', 99)));
     if ($mn > $mx) { $t = $mn; $mn = $mx; $mx = $t; }
     $w = "u.dob IS NOT NULL" . ($guest ? " AND u.status='active' AND u.public_profile=1 AND (u.incognito=0 OR u.premium_until IS NULL OR u.premium_until<NOW())" : excl_sql($id) . incog_sql($id))
         . " AND TIMESTAMPDIFF(YEAR, u.dob, CURDATE()) BETWEEN $mn AND $mx"; $p = [];
     if ($g !== 'everyone') { $w .= " AND u.gender=?"; $p[] = $g; }
     if (in_array(inp('country'), countries(), true)) { $w .= " AND u.country=?"; $p[] = inp('country'); }
-    if (($kw = clean(inp('q', ''), 60)) !== '') { $w .= " AND (u.name LIKE ? OR u.city LIKE ? OR u.interests LIKE ? OR u.occupation LIKE ?)"; $l = "%$kw%"; array_push($p, $l, $l, $l, $l); }
+    if (($kw = clean(inp('q', ''), 60)) !== '') { $w .= " AND (u.name LIKE ? OR u.city LIKE ? OR u.country LIKE ? OR u.interests LIKE ? OR u.occupation LIKE ?)"; $l = "%$kw%"; array_push($p, $l, $l, $l, $l, $l); }
     if ($tab === 'online') $w .= " AND u.last_active > NOW() - INTERVAL 5 MINUTE";
     if ($tab === 'verified') $w .= " AND u.is_verified=1";
     if ($tab === 'new') $w .= " AND u.created_at > NOW() - INTERVAL 30 DAY";

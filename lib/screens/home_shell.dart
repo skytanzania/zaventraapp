@@ -20,7 +20,7 @@ class _HomeShellState extends State<HomeShell> {
   int _index = 0;
   bool _celebrating = false;
 
-  static const _pages = <Widget>[DiscoverScreen(), PeopleScreen(), LikesScreen(), ChatsScreen(), MeScreen()];
+  static const _pages = <Widget>[PeopleScreen(), DiscoverScreen(), LikesScreen(), ChatsScreen(), MeScreen()];
 
   Future<void> _celebrate(AppState s) async {
     if (_celebrating) return;
@@ -59,8 +59,8 @@ class _HomeShellState extends State<HomeShell> {
           s.refreshCounts();
         },
         destinations: [
-          const NavigationDestination(icon: Icon(Icons.local_fire_department_outlined), selectedIcon: Icon(Icons.local_fire_department), label: 'Discover'),
           const NavigationDestination(icon: Icon(Icons.people_alt_outlined), selectedIcon: Icon(Icons.people_alt_rounded), label: 'People'),
+          const NavigationDestination(icon: Icon(Icons.local_fire_department_outlined), selectedIcon: Icon(Icons.local_fire_department), label: 'Discover'),
           NavigationDestination(icon: badged(Icons.favorite_border, s.newLikes), selectedIcon: badged(Icons.favorite, s.newLikes), label: 'Likes'),
           NavigationDestination(icon: badged(Icons.chat_bubble_outline, s.unreadMessages), selectedIcon: badged(Icons.chat_bubble, s.unreadMessages), label: 'Chats'),
           NavigationDestination(
