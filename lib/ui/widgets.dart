@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../core/app_state.dart';
 import '../core/models.dart';
+import '../screens/auth_screens.dart';
 import '../screens/chat_screen.dart';
 import '../screens/premium_screen.dart';
 import 'theme.dart';
@@ -486,6 +487,78 @@ class _SearchListState extends State<_SearchList> {
             ),
           ),
         ),
+      ]),
+    );
+  }
+}
+
+/// Returns true when signed in; otherwise shows the "join or log in" sheet.
+bool requireAuth(BuildContext context, [String reason = 'Create a free account or log in to continue.']) {
+  if (context.read<AppState>().loggedIn) return true;
+  showAuthSheet(context, reason);
+  return false;
+}
+
+Future<void> showAuthSheet(BuildContext context, String reason) {
+  return showModalBottomSheet(
+    context: context,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+    builder: (ctx) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 26, 24, 14),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ClipRRect(borderRadius: BorderRadius.circular(20), child: Image.asset('assets/images/logo.png', width: 68, height: 68)),
+          const SizedBox(height: 14),
+          const Text('Join ZAVENTRA', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w900)),
+          const SizedBox(height: 8),
+          Text(reason, textAlign: TextAlign.center, style: const TextStyle(color: ZColors.muted, height: 1.4)),
+          const SizedBox(height: 22),
+          GradientButton(
+            label: 'Create free account',
+            icon: Icons.favorite_rounded,
+            onPressed: () {
+              Navigator.pop(ctx);
+              push(context, const RegisterScreen());
+            },
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            height: 52,
+            child: OutlinedButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                push(context, const LoginScreen());
+              },
+              child: const Text('I already have an account'),
+            ),
+          ),
+          const SizedBox(height: 6),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Keep browsing')),
+        ]),
+      ),
+    ),
+  );
+}
+
+/// Full-screen prompt for tabs that need an account.
+class GuestPrompt extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String text;
+  const GuestPrompt({super.key, required this.icon, required this.title, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return EmptyState(
+      icon: icon,
+      title: title,
+      text: text,
+      action: Column(mainAxisSize: MainAxisSize.min, children: [
+        SizedBox(width: 260, child: GradientButton(label: 'Create free account', onPressed: () => push(context, const RegisterScreen()))),
+        const SizedBox(height: 8),
+        TextButton(onPressed: () => push(context, const LoginScreen()), child: const Text('Log in')),
       ]),
     );
   }

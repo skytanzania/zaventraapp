@@ -46,7 +46,7 @@ class _SafeDatesScreenState extends State<SafeDatesScreen> {
       if (!mounted) return;
       showSnack(context, r['message']?.toString() ?? 'Checked in');
       final name = asStr(d['contact_name']);
-      await Share.share('${name != null ? 'Hi $name! ' : ''}I’m home safe after my date 💚 — sent from ZAVENTRA Safe Date');
+      await SharePlus.instance.share(ShareParams(text: '${name != null ? 'Hi $name! ' : ''}I’m home safe after my date 💚 — sent from ZAVENTRA Safe Date'));
       _load();
     } on ApiException catch (e) {
       if (mounted) showSnack(context, e.message, error: true);
@@ -93,7 +93,7 @@ class _SafeDatesScreenState extends State<SafeDatesScreen> {
                     Row(children: [
                       if (when != null)
                         OutlinedButton.icon(
-                          onPressed: () => Share.share(_planText(asStr(d['with_name']) ?? 'someone', asStr(d['place']) ?? '', when, asStr(d['contact_name']))),
+                          onPressed: () => SharePlus.instance.share(ShareParams(text: _planText(asStr(d['with_name']) ?? 'someone', asStr(d['place']) ?? '', when, asStr(d['contact_name'])))),
                           icon: const Icon(Icons.share_outlined, size: 18),
                           label: const Text('Share'),
                         ),
@@ -162,7 +162,7 @@ class _SafeDateFormScreenState extends State<SafeDateFormScreen> {
         'contact_phone': _phone.text.trim(),
       });
       if (!mounted) return;
-      await Share.share(_planText(_with.text.trim(), _place.text.trim(), _when, _contact.text.trim()));
+      await SharePlus.instance.share(ShareParams(text: _planText(_with.text.trim(), _place.text.trim(), _when, _contact.text.trim())));
       if (mounted) Navigator.pop(context);
     } on ApiException catch (e) {
       if (mounted) showSnack(context, e.message, error: true);

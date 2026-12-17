@@ -85,13 +85,15 @@ function schema()
             // app features
             'tz_offset' => "SMALLINT NULL", 'vibe' => "VARCHAR(20) NULL", 'vibe_until' => "DATETIME NULL", 'soul_first' => "TINYINT(1) NOT NULL DEFAULT 0",
             'dna' => "VARCHAR(20) NULL", 'mod_strikes' => "TINYINT UNSIGNED NOT NULL DEFAULT 0",
-        ], 'idx' => ['UNIQUE KEY uq_email (email)', 'KEY k_status_active (status, last_active)', 'KEY k_gender (gender, looking_for)', 'KEY k_country (country)', 'KEY k_reset (reset_token)']],
+            'auto_match' => "TINYINT(1) NOT NULL DEFAULT 0", 'auto_km' => "SMALLINT UNSIGNED NOT NULL DEFAULT 25",
+            'msg_privacy' => "VARCHAR(10) NOT NULL DEFAULT 'everyone'", 'public_profile' => "TINYINT(1) NOT NULL DEFAULT 1",
+        ], 'idx' => ['UNIQUE KEY uq_email (email)', 'KEY k_status_active (status, last_active)', 'KEY k_gender (gender, looking_for)', 'KEY k_country (country)', 'KEY k_reset (reset_token)', 'KEY k_geo (lat, lng)']],
         'photos' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NOT NULL", 'created_at' => $ts,
             'status' => "VARCHAR(12) NOT NULL DEFAULT 'approved'", 'mod_score' => "DECIMAL(5,3) NULL", 'mod_note' => "VARCHAR(160) NULL"],
             'idx' => ['KEY k_user (user_id)', 'KEY k_pstatus (status)']],
         'likes' => ['cols' => ['id' => $id, 'from_id' => $uid, 'to_id' => $uid, 'type' => "VARCHAR(10) NOT NULL DEFAULT 'like'", 'created_at' => $ts, 'note' => "VARCHAR(300) NULL"],
             'idx' => ['UNIQUE KEY uq_pair (from_id, to_id)', 'KEY k_to (to_id, type)', 'KEY k_from_date (from_id, created_at)']],
-        'matches' => ['cols' => ['id' => $id, 'user1' => $uid, 'user2' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_match (user1, user2)', 'KEY k_user2 (user2)']],
+        'matches' => ['cols' => ['id' => $id, 'user1' => $uid, 'user2' => $uid, 'created_at' => $ts, 'source' => "VARCHAR(10) NOT NULL DEFAULT 'like'"], 'idx' => ['UNIQUE KEY uq_match (user1, user2)', 'KEY k_user2 (user2)']],
         'messages' => ['cols' => ['id' => $id, 'sender_id' => $uid, 'receiver_id' => $uid, 'body' => "TEXT NOT NULL", 'is_read' => "TINYINT(1) NOT NULL DEFAULT 0", 'created_at' => $ts, 'flag' => "VARCHAR(20) NULL"],
             'idx' => ['KEY k_conv (sender_id, receiver_id, id)', 'KEY k_recv (receiver_id, is_read)']],
         'notifications' => ['cols' => ['id' => $id, 'user_id' => $uid, 'type' => "VARCHAR(24) NOT NULL", 'from_id' => "INT UNSIGNED NULL", 'data' => "VARCHAR(255) NULL", 'is_read' => "TINYINT(1) NOT NULL DEFAULT 0", 'created_at' => $ts],
@@ -100,7 +102,7 @@ function schema()
         'favorites' => ['cols' => ['id' => $id, 'user_id' => $uid, 'fav_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_fav (user_id, fav_id)']],
         'blocks' => ['cols' => ['id' => $id, 'blocker_id' => $uid, 'blocked_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_block (blocker_id, blocked_id)', 'KEY k_blocked (blocked_id)']],
         'reports' => ['cols' => ['id' => $id, 'reporter_id' => $uid, 'reported_id' => $uid, 'reason' => "VARCHAR(60) NOT NULL", 'details' => "TEXT NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'open'", 'created_at' => $ts], 'idx' => ['KEY k_status (status)']],
-        'plans' => ['cols' => ['id' => $id, 'name' => "VARCHAR(60) NOT NULL", 'days' => "INT UNSIGNED NOT NULL DEFAULT 30", 'price' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'features' => "TEXT NULL", 'active' => "TINYINT(1) NOT NULL DEFAULT 1", 'sort' => "INT NOT NULL DEFAULT 0"], 'idx' => []],
+        'plans' => ['cols' => ['id' => $id, 'name' => "VARCHAR(60) NOT NULL", 'days' => "INT UNSIGNED NOT NULL DEFAULT 30", 'price' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'features' => "TEXT NULL", 'active' => "TINYINT(1) NOT NULL DEFAULT 1", 'sort' => "INT NOT NULL DEFAULT 0", 'google_product_id' => "VARCHAR(100) NULL"], 'idx' => []],
         'payments' => ['cols' => ['id' => $id, 'user_id' => $uid, 'plan_id' => $uid, 'amount' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'method' => "VARCHAR(60) NULL", 'reference' => "VARCHAR(120) NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'pending'", 'created_at' => $ts, 'reviewed_at' => "DATETIME NULL"],
             'idx' => ['KEY k_status (status)', 'KEY k_user (user_id)']],
         'verifications' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'pending'", 'created_at' => $ts], 'idx' => ['KEY k_status (status)']],
@@ -113,6 +115,9 @@ function schema()
         'safe_dates' => ['cols' => ['id' => $id, 'user_id' => $uid, 'with_id' => "INT UNSIGNED NULL", 'with_name' => "VARCHAR(80) NULL", 'place' => "VARCHAR(160) NOT NULL", 'starts_at' => "DATETIME NOT NULL",
             'contact_name' => "VARCHAR(80) NULL", 'contact_phone' => "VARCHAR(40) NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'planned'", 'checked_in_at' => "DATETIME NULL", 'created_at' => $ts],
             'idx' => ['KEY k_suser (user_id)']],
+        'google_purchases' => ['cols' => ['id' => $id, 'user_id' => $uid, 'token_hash' => "CHAR(64) NOT NULL", 'purchase_token' => "TEXT NULL", 'product_id' => "VARCHAR(100) NOT NULL",
+            'order_id' => "VARCHAR(120) NULL", 'state' => "VARCHAR(40) NULL", 'expiry' => "DATETIME NULL", 'created_at' => $ts, 'updated_at' => "DATETIME NULL"],
+            'idx' => ['UNIQUE KEY uq_gp_token (token_hash)', 'KEY k_gp_user (user_id)']],
     ];
 }
 
@@ -264,11 +269,18 @@ function avatar($u)
 
 function blocked($a, $b) { return (bool)val("SELECT 1 FROM blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?) LIMIT 1", [$a, $b, $b, $a]); }
 function matched($a, $b) { return (bool)val("SELECT 1 FROM matches WHERE user1=? AND user2=?", [min($a, $b), max($a, $b)]); }
-function can_message($me, $otherId)
+function can_message($me, $oid)
 {
-    if (blocked($me['id'], $otherId)) return false;
-    if (matched($me['id'], $otherId) || premium($me)) return true;
-    return (bool)val("SELECT 1 FROM messages WHERE sender_id=? AND receiver_id=? LIMIT 1", [$otherId, $me['id']]);
+    if (!$me || (int)$me['id'] === (int)$oid || blocked($me['id'], $oid)) return false;
+    if (matched($me['id'], $oid)) return true;
+    if (val("SELECT 1 FROM messages WHERE sender_id=? AND receiver_id=? LIMIT 1", [$oid, $me['id']])) return true;
+    $t = row("SELECT msg_privacy, status FROM users WHERE id=?", [$oid]);
+    return $t && $t['status'] === 'active' && $t['msg_privacy'] !== 'matches';
+}
+function new_chats_today($uid)
+{
+    return (int)val("SELECT COUNT(DISTINCT m.receiver_id) FROM messages m WHERE m.sender_id=? AND m.created_at>=CURDATE()
+        AND NOT EXISTS (SELECT 1 FROM messages p WHERE p.id<m.id AND ((p.sender_id=m.sender_id AND p.receiver_id=m.receiver_id) OR (p.sender_id=m.receiver_id AND p.receiver_id=m.sender_id)))", [$uid]);
 }
 
 function base_url()
@@ -616,7 +628,10 @@ if (isset($_GET['ajax'])) {
         if ($body === '') json_out(['ok' => false, 'error' => 'Write a message first.']);
         if (mb_strlen($body) > 2000) $body = mb_substr($body, 0, 2000);
         $t = row("SELECT * FROM users WHERE id=? AND status='active'", [$to]);
-        if (!$t || !can_message($u, $to)) json_out(['ok' => false, 'error' => 'You can message this member once you match, or with Premium.']);
+        if (!$t || !can_message($u, $to)) json_out(['ok' => false, 'error' => ($t && $t['msg_privacy'] === 'matches') ? $t['name'] . ' only accepts messages from matches.' : 'You cannot message this member.']);
+        $hasConv = val("SELECT 1 FROM messages WHERE (sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?) LIMIT 1", [$u['id'], $to, $to, $u['id']]);
+        $lim = (int)setting('free_daily_new_chats', 20);
+        if (!$hasConv && !premium($u) && !matched($u['id'], $to) && $lim > 0 && new_chats_today($u['id']) >= $lim) json_out(['ok' => false, 'error' => "You've started $lim new chats today. Go Premium for unlimited new chats."]);
         $firstUnread = !val("SELECT 1 FROM messages WHERE sender_id=? AND receiver_id=? AND is_read=0", [$u['id'], $to]);
         $flag = scan_message($body);
         if ($flag === 'blocked') json_out(['ok' => false, 'error' => 'Keep it respectful — explicit messages are not allowed on ' . site() . '.']);
@@ -899,7 +914,8 @@ function act_save_privacy($u)
 {
     $inc = (!empty($_POST['incognito']) && premium($u)) ? 1 : 0;
     if (!empty($_POST['incognito']) && !premium($u)) flash('Incognito mode is a Premium feature.', 'info');
-    q("UPDATE users SET hide_age=?, show_distance=?, email_notify=?, incognito=? WHERE id=?", [empty($_POST['hide_age']) ? 0 : 1, empty($_POST['show_distance']) ? 0 : 1, empty($_POST['email_notify']) ? 0 : 1, $inc, $u['id']]);
+    q("UPDATE users SET hide_age=?, show_distance=?, email_notify=?, incognito=?, soul_first=?, public_profile=?, msg_privacy=? WHERE id=?", [empty($_POST['hide_age']) ? 0 : 1, empty($_POST['show_distance']) ? 0 : 1, empty($_POST['email_notify']) ? 0 : 1, $inc,
+        empty($_POST['soul_first']) ? 0 : 1, empty($_POST['public_profile']) ? 0 : 1, ($_POST['msg_privacy'] ?? '') === 'matches' ? 'matches' : 'everyone', $u['id']]);
     flash('Privacy settings saved.');
     redirect('?page=settings');
 }
@@ -1036,16 +1052,16 @@ function act_admin_plan_save($u)
 {
     $id = (int)($_POST['id'] ?? 0);
     $d = [mb_substr(trim(strip_tags((string)($_POST['name'] ?? 'Plan'))), 0, 60), max(1, (int)($_POST['days'] ?? 30)), max(0, round((float)($_POST['price'] ?? 0), 2)),
-        strtoupper(mb_substr(preg_replace('/[^A-Za-z]/', '', (string)($_POST['currency'] ?? 'USD')), 0, 8)) ?: 'USD', mb_substr(trim(strip_tags((string)($_POST['features'] ?? ''))), 0, 2000), empty($_POST['active']) ? 0 : 1, (int)($_POST['sort'] ?? 0)];
-    if ($id) { $d[] = $id; q("UPDATE plans SET name=?, days=?, price=?, currency=?, features=?, active=?, sort=? WHERE id=?", $d); }
-    else q("INSERT INTO plans (name, days, price, currency, features, active, sort) VALUES (?,?,?,?,?,?,?)", $d);
+        strtoupper(mb_substr(preg_replace('/[^A-Za-z]/', '', (string)($_POST['currency'] ?? 'USD')), 0, 8)) ?: 'USD', mb_substr(trim(strip_tags((string)($_POST['features'] ?? ''))), 0, 2000), empty($_POST['active']) ? 0 : 1, (int)($_POST['sort'] ?? 0), (preg_replace('/[^a-z0-9._]/', '', strtolower((string)($_POST['google_product_id'] ?? ''))) ?: null)];
+    if ($id) { $d[] = $id; q("UPDATE plans SET name=?, days=?, price=?, currency=?, features=?, active=?, sort=?, google_product_id=? WHERE id=?", $d); }
+    else q("INSERT INTO plans (name, days, price, currency, features, active, sort, google_product_id) VALUES (?,?,?,?,?,?,?,?)", $d);
     flash('Plan saved.');
     back('?page=admin&tab=plans');
 }
 function act_admin_plan_delete($u) { q("DELETE FROM plans WHERE id=?", [(int)($_POST['id'] ?? 0)]); flash('Plan deleted.'); back('?page=admin&tab=plans'); }
 function act_admin_settings($u)
 {
-    $keys = ['site_name', 'tagline', 'currency', 'free_daily_likes', 'free_daily_supers', 'premium_daily_supers', 'contact_email', 'payment_methods', 'payment_instructions'];
+    $keys = ['site_name', 'tagline', 'currency', 'free_daily_likes', 'free_daily_supers', 'premium_daily_supers', 'free_daily_new_chats', 'auto_match_daily_limit', 'contact_email', 'payment_methods', 'payment_instructions'];
     foreach ($keys as $k) if (isset($_POST[$k])) q("REPLACE INTO settings (k, v) VALUES (?,?)", [$k, mb_substr(trim(strip_tags((string)$_POST[$k])), 0, 5000)]);
     q("REPLACE INTO settings (k, v) VALUES ('allow_registration', ?)", [empty($_POST['allow_registration']) ? '0' : '1']);
     flash('Settings saved.');
@@ -1878,7 +1894,7 @@ function page_chat()
     <?php if (!$msgs): ?><div class="icebreakers"><?php foreach (['Hi ' . $o['name'] . '! How is your day going? 😊', 'What is the best place you have ever travelled to?', 'Your profile made me smile — what are you passionate about?'] as $ib): ?><button type="button" data-ice="<?= e($ib) ?>"><?= e($ib) ?></button><?php endforeach; ?></div><?php endif; ?>
     <form class="chat-form" id="chatForm"><textarea id="chatInput" rows="1" maxlength="2000" placeholder="Type a message…" required></textarea><button class="send-btn" title="Send"><i class="fa-solid fa-paper-plane"></i></button></form>
     <?php else: ?>
-    <div class="chat-locked"><i class="fa-solid fa-lock"></i> <span>You can message <?= e($o['name']) ?> once you match — or message anyone right away with Premium.</span><a class="btn btn-gold btn-sm" href="?page=premium">Go Premium</a></div>
+    <div class="chat-locked"><i class="fa-solid fa-lock"></i> <span><?= e($o['name']) ?> only accepts messages from matches. Like their profile — if they like you back, you can chat.</span><a class="btn btn-primary btn-sm" href="?page=profile&id=<?= $oid ?>">View profile</a></div>
     <?php endif; ?>
   </div>
 </main>
@@ -1956,6 +1972,7 @@ function page_notifications()
             'verification_rejected' => ['fa-circle-xmark', 'red', 'Your verification selfie was not approved. Please try again.', '?page=edit#verify'],
             'admin_payment' => ['fa-money-bill-wave', 'green', "New payment from $who: " . e($n['data']), '?page=admin&tab=payments'],
             'system' => ['fa-bullhorn', 'violet', e($n['data']), '#'],
+            'automatch' => ['fa-location-dot', 'pink', "📍 Auto-match! You and $who are " . e($n['data']) . " apart. Say hello!", '?page=chat&id=' . (int)$n['from_id']],
             'spark' => ['fa-bolt', 'pink', "$who replied to your Daily Spark: “" . e($n['data']) . "”", $hidden ? '?page=premium' : '?page=likes'],
             'photo_approved' => ['fa-circle-check', 'green', 'Your photo was approved and is now visible.', '?page=edit#photos'],
             'photo_rejected' => ['fa-shield-halved', 'red', 'A photo you uploaded was removed because it broke our photo rules.', '?page=edit#photos'],
@@ -2040,6 +2057,10 @@ function page_settings()
     <?= $tog('hide_age', 'Hide my age', 'Your age will not be shown on your profile.', $u['hide_age']) ?>
     <?= $tog('show_distance', 'Show distance', 'Let others see roughly how far away you are.', $u['show_distance']) ?>
     <?= $tog('incognito', 'Incognito mode <span class="premium-badge">PREMIUM</span>', 'Only people you like can see you. Browse profiles without appearing in their visitors.', $u['incognito'] && $prem, !$prem) ?>
+    <?= $tog('soul_first', 'Soul First mode', 'Your photos stay blurred until you and the other person have each sent 3 messages.', $u['soul_first']) ?>
+    <?= $tog('public_profile', 'Visible to visitors', 'Let people browsing the app before signing up see your profile.', $u['public_profile']) ?>
+    <div class="switch-row"><div><b>Who can message me</b><small>Everyone, or only people you have matched with.</small></div>
+      <select name="msg_privacy" style="width:auto"><option value="everyone">Everyone</option><option value="matches"<?= $u['msg_privacy'] === 'matches' ? ' selected' : '' ?>>Only matches</option></select></div>
     <h3 class="mt"><i class="fa-solid fa-envelope"></i> Notifications</h3>
     <?= $tog('email_notify', 'Email notifications', 'Get an email for new matches and messages while you are away.', $u['email_notify']) ?>
     <button class="btn btn-primary mt">Save privacy settings</button>
@@ -2220,13 +2241,14 @@ function page_admin()
 <?php
     } elseif ($tab === 'plans') {
         $plans = rows("SELECT * FROM plans ORDER BY sort, price");
-        $plans[] = ['id' => 0, 'name' => '', 'days' => 30, 'price' => '0.00', 'currency' => setting('currency', 'USD'), 'features' => '', 'active' => 1, 'sort' => count($plans) + 1];
+        $plans[] = ['id' => 0, 'google_product_id' => '', 'name' => '', 'days' => 30, 'price' => '0.00', 'currency' => setting('currency', 'USD'), 'features' => '', 'active' => 1, 'sort' => count($plans) + 1];
         ?>
   <div class="grid g3"><?php foreach ($plans as $p): ?>
     <form method="post" class="card"><?= csrf_field() ?><input type="hidden" name="action" value="admin_plan_save"><input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
       <h3><?= $p['id'] ? '<i class="fa-solid fa-crown gold"></i> ' . e($p['name']) : '<i class="fa-solid fa-plus"></i> New plan' ?></h3>
       <div class="field"><label>Name</label><input type="text" name="name" value="<?= e($p['name']) ?>" required></div>
       <div class="grid g3"><div class="field"><label>Days</label><input type="number" name="days" min="1" value="<?= (int)$p['days'] ?>"></div><div class="field"><label>Price</label><input type="number" step="0.01" min="0" name="price" value="<?= e($p['price']) ?>"></div><div class="field"><label>Currency</label><input type="text" name="currency" maxlength="8" value="<?= e($p['currency']) ?>"></div></div>
+      <div class="field"><label>Google Play product ID (app subscription)</label><input type="text" name="google_product_id" value="<?= e($p['google_product_id'] ?? '') ?>" placeholder="zaventra_premium_1m"></div>
       <div class="field"><label>Features (one per line)</label><textarea name="features" rows="5"><?= e($p['features']) ?></textarea></div>
       <div class="grid g2"><div class="field"><label>Sort order</label><input type="number" name="sort" value="<?= (int)$p['sort'] ?>"></div><div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" name="active" value="1" <?= $p['active'] ? 'checked' : '' ?>> Active</label></div></div>
       <div class="row-gap"><button class="btn btn-primary btn-sm">Save</button></div>
@@ -2247,7 +2269,11 @@ function page_admin()
         <div class="field"><label>Free Super Likes / day</label><input type="number" min="0" name="free_daily_supers" value="<?= e(setting('free_daily_supers')) ?>"></div>
         <div class="field"><label>Premium Super Likes / day</label><input type="number" min="0" name="premium_daily_supers" value="<?= e(setting('premium_daily_supers')) ?>"></div>
       </div>
-      <p class="muted small mb">Set free likes to 0 for unlimited.</p>
+      <div class="grid g2">
+        <div class="field"><label>Free new chats / day</label><input type="number" min="0" name="free_daily_new_chats" value="<?= e(setting('free_daily_new_chats', '20')) ?>"></div>
+        <div class="field"><label>Auto-matches nearby / day</label><input type="number" min="0" name="auto_match_daily_limit" value="<?= e(setting('auto_match_daily_limit', '5')) ?>"></div>
+      </div>
+      <p class="muted small mb">Set any limit to 0 for unlimited. App Premium is sold through Google Play; the payment details below are for the website only.</p>
       <div class="field"><label>Default currency (new plans)</label><input type="text" name="currency" maxlength="8" value="<?= e(setting('currency')) ?>"></div>
       <h3 class="mt"><i class="fa-solid fa-credit-card"></i> Payments</h3>
       <div class="field"><label>Payment methods (comma separated)</label><input type="text" name="payment_methods" value="<?= e(setting('payment_methods')) ?>"></div>

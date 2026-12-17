@@ -7,6 +7,7 @@ import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'chat_screen.dart';
 import 'edit_profile_screen.dart';
 import 'notifications_screen.dart';
 import 'profile_screen.dart';
@@ -27,6 +28,9 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
   int _likesLeft = -1;
   String? _vibe;
   bool _dnaSort = false;
+  bool _nearby = false;
+  double _radius = 50;
+  bool? _wasLoggedIn;
   Offset _drag = Offset.zero;
   late final AnimationController _anim = AnimationController(vsync: this, duration: const Duration(milliseconds: 300));
   Animation<Offset>? _fly;
@@ -55,11 +59,25 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
       _loadingMore = true;
     }
     try {
+      final s = context.read<AppState>();
       final q = <String, dynamic>{};
       if (_vibe != null) q['vibe'] = _vibe;
       if (_dnaSort) q['sort'] = 'dna';
+      if (_nearby) {
+        q['mode'] = 'nearby';
+        q['radius'] = _radius.round();
+      }
+      if (!s.loggedIn) {
+        q['gender'] = s.guestLookingFor;
+        if (s.lat != null) {
+          q['lat'] = s.lat;
+          q['lng'] = s.lng;
+        }
+        if (!reset) q['offset'] = _seen.length;
+      }
       final r = await Api.get('discover', q);
       if (!mounted) return;
+      s.addAutoMatches(r['auto_matches']);
       final list = asMapList(r['users']).map((e) => Member(e)).toList();
       setState(() {
         if (reset) {
@@ -74,6 +92,11 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
       });
     } on ApiException catch (e) {
       if (!mounted) return;
+      if (e.code == 'location') {
+        final ok = await context.read<AppState>().updateLocation(prompt: true);
+        if (ok && mounted) return _load(reset: reset);
+        if (mounted) setState(() => _nearby = false);
+      }
       setState(() {
         if (reset) _error = e.message;
         _loading = false;
@@ -81,6 +104,33 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
     } finally {
       _loadingMore = false;
     }
+  }
+
+  Future<void> _toggleNearby(bool on) async {
+    if (on) {
+      final s = context.read<AppState>();
+      final ok = await s.updateLocation(prompt: true);
+      if (!mounted) return;
+      if (!ok) {
+        showSnack(context, 'Turn on location so we can show people near you.', error: true);
+        return;
+      }
+      final r = await showModalBottomSheet<double>(
+        context: context,
+        backgroundColor: Colors.white,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+        builder: (ctx) => _RadiusSheet(initial: _radius),
+      );
+      if (r == null || !mounted) return;
+      _radius = r;
+    }
+    setState(() => _nearby = on);
+    _load();
+  }
+
+  void _message(Member m) {
+    if (!requireAuth(context, 'Create a free account to chat with ${m.name}.')) return;
+    push(context, ChatScreen(userId: m.id, preview: m));
   }
 
   void _onPanUpdate(DragUpdateDetails d) {
@@ -115,6 +165,12 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
 
   Future<void> _decide(String type) async {
     if (_cards.isEmpty || _busy) return;
+    final guest = !context.read<AppState>().loggedIn;
+    if (guest && type != 'pass') {
+      _snapBack();
+      requireAuth(context, type == 'super' ? 'Create a free account to send a Super Like.' : 'Create a free account to like ${_cards.first.name} — if they like you back, it’s a match!');
+      return;
+    }
     _busy = true;
     final m = _cards.first;
     final size = MediaQuery.of(context).size;
@@ -138,6 +194,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
     _anim.reset();
     _busy = false;
     if (_cards.length < 5) _load(reset: false);
+    if (guest) return;
     try {
       final r = await Api.post('like', {'to': m.id, 'type': type});
       if (!mounted) return;
@@ -162,6 +219,12 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
+    if (_wasLoggedIn != null && _wasLoggedIn != s.loggedIn) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _load();
+      });
+    }
+    _wasLoggedIn = s.loggedIn;
     return Scaffold(
       body: SafeArea(
         child: Column(children: [
@@ -187,12 +250,18 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
         const SizedBox(width: 10),
         const Text('ZAVENTRA', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, letterSpacing: 2.5, color: ZColors.ink)),
         const Spacer(),
-        IconButton(tooltip: 'Search', icon: const Icon(Icons.tune_rounded), onPressed: () => push(context, const SearchScreen())),
-        IconButton(
-          tooltip: 'Notifications',
-          icon: Badge(isLabelVisible: s.unreadNotifications > 0, label: Text('${s.unreadNotifications}'), child: const Icon(Icons.notifications_none_rounded)),
-          onPressed: () => push(context, const NotificationsScreen()),
-        ),
+        IconButton(tooltip: 'Search', icon: const Icon(Icons.search_rounded, size: 28), onPressed: () => push(context, const SearchScreen())),
+        if (s.loggedIn)
+          IconButton(
+            tooltip: 'Notifications',
+            icon: Badge(isLabelVisible: s.unreadNotifications > 0, label: Text('${s.unreadNotifications}'), child: const Icon(Icons.notifications_none_rounded, size: 28)),
+            onPressed: () => push(context, const NotificationsScreen()),
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: FilledButton(onPressed: () => showAuthSheet(context, 'Create a free account to like, match and chat.'), child: const Text('Sign in')),
+          ),
       ]),
     );
   }
@@ -205,6 +274,27 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
         children: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: FilterChip(
+              label: Text(_nearby ? '📍 Within ${_radius.round()} km' : '📍 Nearby'),
+              selected: _nearby,
+              onSelected: _toggleNearby,
+            ),
+          ),
+          if (!s.loggedIn)
+            ...s.assocOption('looking_for').entries.map((e) => Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(e.value),
+                    selected: s.guestLookingFor == e.key,
+                    onSelected: (_) {
+                      s.setGuestLookingFor(e.key);
+                      _load();
+                    },
+                  ),
+                )),
+          if (s.loggedIn)
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: FilterChip(
@@ -250,9 +340,14 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
       return EmptyState(
         icon: Icons.public_rounded,
         title: "You've seen everyone for now",
-        text: _vibe != null ? 'No one has this vibe right now. Try all vibes.' : 'Widen your age range or country — new members join every day.',
+        text: _nearby
+            ? 'No one new within ${_radius.round()} km right now. Try a bigger distance.'
+            : _vibe != null
+                ? 'No one has this vibe right now. Try all vibes.'
+                : 'Widen your age range or country — new members join every day.',
         action: Wrap(spacing: 10, runSpacing: 10, alignment: WrapAlignment.center, children: [
-          FilledButton(onPressed: () => push(context, const EditProfileScreen(focusPrefs: true)).then((_) => _load()), child: const Text('Adjust preferences')),
+          if (_nearby) FilledButton(onPressed: () => _toggleNearby(true), child: const Text('Change distance'))
+          else if (context.read<AppState>().loggedIn) FilledButton(onPressed: () => push(context, const EditProfileScreen(focusPrefs: true)).then((_) => _load()), child: const Text('Adjust preferences')),
           OutlinedButton(onPressed: _load, child: const Text('Refresh')),
         ]),
       );
@@ -319,11 +414,25 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 10, 0, 8),
       child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        btn(Icons.close_rounded, ZColors.red, 64, 'pass'),
-        const SizedBox(width: 22),
-        btn(Icons.star_rounded, ZColors.blue, 52, 'super'),
-        const SizedBox(width: 22),
-        btn(Icons.favorite_rounded, ZColors.brand, 64, 'like', gradient: true),
+        btn(Icons.close_rounded, ZColors.red, 62, 'pass'),
+        const SizedBox(width: 16),
+        btn(Icons.star_rounded, ZColors.blue, 50, 'super'),
+        const SizedBox(width: 16),
+        GestureDetector(
+          onTap: _cards.isEmpty ? null : () => _message(_cards.first),
+          child: Container(
+            width: 50,
+            height: 50,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              shape: BoxShape.circle,
+              boxShadow: [BoxShadow(color: const Color(0xFF280A46).withValues(alpha: .16), blurRadius: 18, offset: const Offset(0, 8))],
+            ),
+            child: const Icon(Icons.chat_bubble_rounded, color: ZColors.violet, size: 23),
+          ),
+        ),
+        const SizedBox(width: 16),
+        btn(Icons.favorite_rounded, ZColors.brand, 62, 'like', gradient: true),
       ]),
     );
   }
@@ -441,4 +550,33 @@ class _SwipeCard extends StatelessWidget {
           ),
         ),
       );
+}
+
+class _RadiusSheet extends StatefulWidget {
+  final double initial;
+  const _RadiusSheet({required this.initial});
+  @override
+  State<_RadiusSheet> createState() => _RadiusSheetState();
+}
+
+class _RadiusSheetState extends State<_RadiusSheet> {
+  late double _v = widget.initial;
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('📍 People near you', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+          const SizedBox(height: 6),
+          const Text('Nearest people are always shown first. Choose how far to look:', style: TextStyle(color: ZColors.muted)),
+          const SizedBox(height: 16),
+          Text('Within ${_v.round()} km', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          Slider(value: _v, min: 2, max: 300, divisions: 149, label: '${_v.round()} km', onChanged: (x) => setState(() => _v = x)),
+          const SizedBox(height: 8),
+          GradientButton(label: 'Show people nearby', icon: Icons.near_me_rounded, onPressed: () => Navigator.pop(context, _v)),
+        ]),
+      ),
+    );
+  }
 }

@@ -8,7 +8,6 @@ import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'premium_screen.dart';
 import 'profile_screen.dart';
 import 'safe_date_screen.dart';
 
@@ -130,7 +129,7 @@ class _ChatScreenState extends State<ChatScreen> {
     } on ApiException catch (e) {
       if (!mounted) return;
       _input.text = body;
-      if (e.code == 'locked') {
+      if (e.code == 'limit') {
         showPremiumUpsell(context, e.message);
       } else {
         showSnack(context, e.message, error: true);
@@ -407,11 +406,10 @@ class _ChatScreenState extends State<ChatScreen> {
           child: Row(children: [
             const Icon(Icons.lock_rounded, color: ZColors.gold),
             const SizedBox(width: 10),
-            Expanded(child: Text('Message ${o.name} once you match — or right away with Premium.', style: const TextStyle(fontWeight: FontWeight.w600))),
+            Expanded(child: Text('${o.name} only accepts messages from matches. Like their profile — if they like you back, you can chat.', style: const TextStyle(fontWeight: FontWeight.w600))),
             FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: ZColors.gold),
-              onPressed: () => push(context, const PremiumScreen()).then((_) => _load()),
-              child: const Text('Premium'),
+              onPressed: () => push(context, ProfileScreen(userId: o.id)).then((_) => _load()),
+              child: const Text('Profile'),
             ),
           ]),
         ),

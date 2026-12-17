@@ -10,7 +10,7 @@
  * ===================================================================== */
 
 define('API_VERSION', '1.0.0');
-define('SCHEMA_REV', '2.0.0');
+define('SCHEMA_REV', '3.0.0');
 define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 10);
@@ -31,7 +31,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') { http_response_code(204);
 
 if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
 foreach (['DB_HOST' => 'localhost', 'DB_NAME' => '', 'DB_USER' => '', 'DB_PASS' => '', 'SITE_URL' => '', 'MODERATION_PROVIDER' => 'none',
-             'SIGHTENGINE_USER' => '', 'SIGHTENGINE_SECRET' => '', 'OPENAI_API_KEY' => '', 'MODERATION_STRICT' => true] as $k => $v) {
+             'SIGHTENGINE_USER' => '', 'SIGHTENGINE_SECRET' => '', 'OPENAI_API_KEY' => '', 'MODERATION_STRICT' => true,
+             'GOOGLE_PLAY_PACKAGE' => 'tz.co.salesmaster.zaventra', 'GOOGLE_SERVICE_ACCOUNT_FILE' => '', 'GOOGLE_RTDN_KEY' => '',
+             'GP_API_BASE' => 'https://androidpublisher.googleapis.com/androidpublisher/v3', 'GP_OAUTH_URL' => 'https://oauth2.googleapis.com/token'] as $k => $v) {
     if (!defined($k)) define($k, $v);
 }
 
@@ -75,13 +77,15 @@ function schema()
             // app features
             'tz_offset' => "SMALLINT NULL", 'vibe' => "VARCHAR(20) NULL", 'vibe_until' => "DATETIME NULL", 'soul_first' => "TINYINT(1) NOT NULL DEFAULT 0",
             'dna' => "VARCHAR(20) NULL", 'mod_strikes' => "TINYINT UNSIGNED NOT NULL DEFAULT 0",
-        ], 'idx' => ['UNIQUE KEY uq_email (email)', 'KEY k_status_active (status, last_active)', 'KEY k_gender (gender, looking_for)', 'KEY k_country (country)', 'KEY k_reset (reset_token)']],
+            'auto_match' => "TINYINT(1) NOT NULL DEFAULT 0", 'auto_km' => "SMALLINT UNSIGNED NOT NULL DEFAULT 25",
+            'msg_privacy' => "VARCHAR(10) NOT NULL DEFAULT 'everyone'", 'public_profile' => "TINYINT(1) NOT NULL DEFAULT 1",
+        ], 'idx' => ['UNIQUE KEY uq_email (email)', 'KEY k_status_active (status, last_active)', 'KEY k_gender (gender, looking_for)', 'KEY k_country (country)', 'KEY k_reset (reset_token)', 'KEY k_geo (lat, lng)']],
         'photos' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NOT NULL", 'created_at' => $ts,
             'status' => "VARCHAR(12) NOT NULL DEFAULT 'approved'", 'mod_score' => "DECIMAL(5,3) NULL", 'mod_note' => "VARCHAR(160) NULL"],
             'idx' => ['KEY k_user (user_id)', 'KEY k_pstatus (status)']],
         'likes' => ['cols' => ['id' => $id, 'from_id' => $uid, 'to_id' => $uid, 'type' => "VARCHAR(10) NOT NULL DEFAULT 'like'", 'created_at' => $ts, 'note' => "VARCHAR(300) NULL"],
             'idx' => ['UNIQUE KEY uq_pair (from_id, to_id)', 'KEY k_to (to_id, type)', 'KEY k_from_date (from_id, created_at)']],
-        'matches' => ['cols' => ['id' => $id, 'user1' => $uid, 'user2' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_match (user1, user2)', 'KEY k_user2 (user2)']],
+        'matches' => ['cols' => ['id' => $id, 'user1' => $uid, 'user2' => $uid, 'created_at' => $ts, 'source' => "VARCHAR(10) NOT NULL DEFAULT 'like'"], 'idx' => ['UNIQUE KEY uq_match (user1, user2)', 'KEY k_user2 (user2)']],
         'messages' => ['cols' => ['id' => $id, 'sender_id' => $uid, 'receiver_id' => $uid, 'body' => "TEXT NOT NULL", 'is_read' => "TINYINT(1) NOT NULL DEFAULT 0", 'created_at' => $ts, 'flag' => "VARCHAR(20) NULL"],
             'idx' => ['KEY k_conv (sender_id, receiver_id, id)', 'KEY k_recv (receiver_id, is_read)']],
         'notifications' => ['cols' => ['id' => $id, 'user_id' => $uid, 'type' => "VARCHAR(24) NOT NULL", 'from_id' => "INT UNSIGNED NULL", 'data' => "VARCHAR(255) NULL", 'is_read' => "TINYINT(1) NOT NULL DEFAULT 0", 'created_at' => $ts],
@@ -90,7 +94,7 @@ function schema()
         'favorites' => ['cols' => ['id' => $id, 'user_id' => $uid, 'fav_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_fav (user_id, fav_id)']],
         'blocks' => ['cols' => ['id' => $id, 'blocker_id' => $uid, 'blocked_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_block (blocker_id, blocked_id)', 'KEY k_blocked (blocked_id)']],
         'reports' => ['cols' => ['id' => $id, 'reporter_id' => $uid, 'reported_id' => $uid, 'reason' => "VARCHAR(60) NOT NULL", 'details' => "TEXT NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'open'", 'created_at' => $ts], 'idx' => ['KEY k_status (status)']],
-        'plans' => ['cols' => ['id' => $id, 'name' => "VARCHAR(60) NOT NULL", 'days' => "INT UNSIGNED NOT NULL DEFAULT 30", 'price' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'features' => "TEXT NULL", 'active' => "TINYINT(1) NOT NULL DEFAULT 1", 'sort' => "INT NOT NULL DEFAULT 0"], 'idx' => []],
+        'plans' => ['cols' => ['id' => $id, 'name' => "VARCHAR(60) NOT NULL", 'days' => "INT UNSIGNED NOT NULL DEFAULT 30", 'price' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'features' => "TEXT NULL", 'active' => "TINYINT(1) NOT NULL DEFAULT 1", 'sort' => "INT NOT NULL DEFAULT 0", 'google_product_id' => "VARCHAR(100) NULL"], 'idx' => []],
         'payments' => ['cols' => ['id' => $id, 'user_id' => $uid, 'plan_id' => $uid, 'amount' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'method' => "VARCHAR(60) NULL", 'reference' => "VARCHAR(120) NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'pending'", 'created_at' => $ts, 'reviewed_at' => "DATETIME NULL"],
             'idx' => ['KEY k_status (status)', 'KEY k_user (user_id)']],
         'verifications' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'pending'", 'created_at' => $ts], 'idx' => ['KEY k_status (status)']],
@@ -103,6 +107,9 @@ function schema()
         'safe_dates' => ['cols' => ['id' => $id, 'user_id' => $uid, 'with_id' => "INT UNSIGNED NULL", 'with_name' => "VARCHAR(80) NULL", 'place' => "VARCHAR(160) NOT NULL", 'starts_at' => "DATETIME NOT NULL",
             'contact_name' => "VARCHAR(80) NULL", 'contact_phone' => "VARCHAR(40) NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'planned'", 'checked_in_at' => "DATETIME NULL", 'created_at' => $ts],
             'idx' => ['KEY k_suser (user_id)']],
+        'google_purchases' => ['cols' => ['id' => $id, 'user_id' => $uid, 'token_hash' => "CHAR(64) NOT NULL", 'purchase_token' => "TEXT NULL", 'product_id' => "VARCHAR(100) NOT NULL",
+            'order_id' => "VARCHAR(120) NULL", 'state' => "VARCHAR(40) NULL", 'expiry' => "DATETIME NULL", 'created_at' => $ts, 'updated_at' => "DATETIME NULL"],
+            'idx' => ['UNIQUE KEY uq_gp_token (token_hash)', 'KEY k_gp_user (user_id)']],
     ];
 }
 
@@ -133,6 +140,7 @@ function migrate(PDO $pdo)
     }
     $defaults = ['site_name' => 'ZAVENTRA', 'tagline' => 'Meet someone worth meeting — anywhere in the world', 'currency' => 'USD',
         'free_daily_likes' => '25', 'free_daily_supers' => '1', 'premium_daily_supers' => '5', 'allow_registration' => '1', 'contact_email' => '',
+        'free_daily_new_chats' => '20', 'auto_match_daily_limit' => '5',
         'payment_methods' => 'Mobile Money, Bank Transfer, PayPal',
         'payment_instructions' => "Pay the plan amount using one of the methods below, then submit the transaction reference. Premium is activated as soon as our team confirms your payment.\n\nMobile Money: [your number & registered name]\nBank: [bank name, account name, account number]\nPayPal: [your PayPal email]"];
     $st = $pdo->prepare("INSERT IGNORE INTO settings (k, v) VALUES (?, ?)");
@@ -142,6 +150,7 @@ function migrate(PDO $pdo)
         $f = "Unlimited likes\nSee who liked you\nSee who viewed your profile\nMessage anyone without matching\n5 Super Likes per day\nDaily profile Boost\nIncognito mode\nPremium badge";
         $p->execute(['1 Month', 30, 9.99, 'USD', $f, 1]); $p->execute(['3 Months', 90, 24.99, 'USD', $f, 2]); $p->execute(['12 Months', 365, 59.99, 'USD', $f, 3]);
     }
+    $pdo->exec("UPDATE plans SET google_product_id = CASE days WHEN 30 THEN 'zaventra_premium_1m' WHEN 90 THEN 'zaventra_premium_3m' WHEN 365 THEN 'zaventra_premium_12m' ELSE NULL END WHERE google_product_id IS NULL");
     ensure_upload_dir();
 }
 function ensure_upload_dir()
@@ -186,7 +195,25 @@ function iso($dt) { return $dt ? gmdate('Y-m-d\TH:i:s\Z', strtotime($dt)) : null
 function img_url($f) { return $f ? rtrim(SITE_URL, '/') . '/uploads/' . rawurlencode($f) : null; }
 function blocked($a, $b) { return (bool)val("SELECT 1 FROM blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?) LIMIT 1", [$a, $b, $b, $a]); }
 function matched($a, $b) { return (bool)val("SELECT 1 FROM matches WHERE user1=? AND user2=?", [min($a, $b), max($a, $b)]); }
-function can_message($me, $oid) { if (blocked($me['id'], $oid)) return false; if (matched($me['id'], $oid) || premium($me)) return true; return (bool)val("SELECT 1 FROM messages WHERE sender_id=? AND receiver_id=? LIMIT 1", [$oid, $me['id']]); }
+// Anyone can message anyone, unless blocked or the other member only accepts messages from matches.
+function can_message($me, $oid)
+{
+    if (!$me || (int)$me['id'] === (int)$oid || blocked($me['id'], $oid)) return false;
+    if (matched($me['id'], $oid)) return true;
+    if (val("SELECT 1 FROM messages WHERE sender_id=? AND receiver_id=? LIMIT 1", [$oid, $me['id']])) return true;
+    $t = row("SELECT msg_privacy, status FROM users WHERE id=?", [$oid]);
+    return $t && $t['status'] === 'active' && $t['msg_privacy'] !== 'matches';
+}
+function new_chats_today($uid)
+{
+    return (int)val("SELECT COUNT(DISTINCT m.receiver_id) FROM messages m WHERE m.sender_id=? AND m.created_at>=CURDATE()
+        AND NOT EXISTS (SELECT 1 FROM messages p WHERE p.id<m.id AND ((p.sender_id=m.sender_id AND p.receiver_id=m.receiver_id) OR (p.sender_id=m.receiver_id AND p.receiver_id=m.sender_id)))", [$uid]);
+}
+function dist_sql($lat, $lng)
+{
+    $la = sprintf('%.6F', (float)$lat); $lo = sprintf('%.6F', (float)$lng);
+    return "(6371*2*ASIN(LEAST(1,SQRT(POW(SIN(RADIANS(u.lat-$la)/2),2)+COS(RADIANS($la))*COS(RADIANS(u.lat))*POW(SIN(RADIANS(u.lng-$lo)/2),2)))))";
+}
 function notify($uid, $type, $from = null, $data = '') { q("INSERT INTO notifications (user_id, type, from_id, data) VALUES (?,?,?,?)", [$uid, $type, $from, mb_substr((string)$data, 0, 255)]); }
 function likes_today($uid, $super = false) { return (int)val("SELECT COUNT(*) FROM likes WHERE from_id=? AND created_at>=CURDATE() AND " . ($super ? "type='super'" : "type<>'pass'"), [$uid]); }
 function split_tags($s) { return array_values(array_filter(array_map('trim', explode(',', (string)$s)), 'strlen')); }
@@ -369,7 +396,8 @@ function blurred_file($f)
 function photo_url_for($owner, $viewer, $file, $forceBlur = false)
 {
     if (!$file) return [null, false];
-    $blur = $forceBlur || (!empty($owner['soul_first']) && $viewer && (int)$viewer['id'] !== (int)$owner['id'] && !revealed($viewer['id'], $owner['id']));
+    $vid = $viewer ? (int)$viewer['id'] : 0;
+    $blur = $forceBlur || (!empty($owner['soul_first']) && ($vid === 0 || ($vid !== (int)$owner['id'] && !revealed($vid, $owner['id']))));
     if ($blur) return [img_url(blurred_file($file)), true];
     return [img_url($file), false];
 }
@@ -456,7 +484,7 @@ function card($u, $me, $forceBlur = false)
     return [
         'id' => (int)$u['id'], 'name' => $u['name'], 'age' => $u['hide_age'] ? null : age($u['dob']), 'city' => $u['city'], 'country' => $u['country'],
         'distance' => dist_km($me, $u), 'photo' => $photo, 'blurred' => $blur, 'verified' => (bool)$u['is_verified'], 'online' => online($u),
-        'premium' => premium($u), 'headline' => $u['headline'], 'goal' => $u['relationship_goal'], 'occupation' => $u['occupation'],
+        'premium' => premium($u), 'headline' => $u['headline'], 'msg_privacy' => $u['msg_privacy'] ?? 'everyone', 'goal' => $u['relationship_goal'], 'occupation' => $u['occupation'],
         'vibe' => active_vibe($u), 'match' => $me ? dna_match($me, $u) : null, 'interests' => array_slice(split_tags($u['interests']), 0, 6),
         'tz_offset' => $u['tz_offset'] === null ? null : (int)$u['tz_offset'], 'soul_first' => (bool)$u['soul_first'],
         'boosted' => !empty($u['boost_until']) && strtotime($u['boost_until']) > time(), 'last_seen' => last_seen($u),
@@ -480,6 +508,8 @@ function me_json($u)
         'premium' => $prem, 'premium_until' => iso($u['premium_until']), 'boost_until' => iso($u['boost_until']),
         'hide_age' => (bool)$u['hide_age'], 'show_distance' => (bool)$u['show_distance'], 'email_notify' => (bool)$u['email_notify'], 'incognito' => (bool)$u['incognito'] && $prem,
         'soul_first' => (bool)$u['soul_first'], 'vibe' => active_vibe($u), 'has_location' => $u['lat'] !== null, 'tz_offset' => $u['tz_offset'] === null ? null : (int)$u['tz_offset'],
+        'auto_match' => (bool)$u['auto_match'], 'auto_km' => (int)$u['auto_km'], 'msg_privacy' => $u['msg_privacy'], 'public_profile' => (bool)$u['public_profile'],
+        'new_chats_left' => premium($u) ? -1 : ((int)setting('free_daily_new_chats', 20) > 0 ? max(0, (int)setting('free_daily_new_chats', 20) - new_chats_today($u['id'])) : -1),
         'profile_views' => (int)$u['profile_views'], 'completeness' => min(100, $score), 'kindness' => kindness($u['id']),
         'likes_left' => $prem ? -1 : max(0, (int)setting('free_daily_likes', 25) - likes_today($u['id'])),
         'supers_left' => max(0, (int)setting($prem ? 'premium_daily_supers' : 'free_daily_supers', $prem ? 5 : 1) - likes_today($u['id'], true)),
@@ -566,6 +596,139 @@ function delete_user($id)
         q("DELETE FROM `$t` WHERE $w", array_fill(0, substr_count($w, '?'), $id));
     }
 }
+/* ---------------- AUTO-MATCH NEARBY ----------------
+ * Both members switched on "Auto-match nearby", fit each other's gender, age and country
+ * preferences and are within both of their chosen radii -> they are matched automatically. */
+function auto_match($me)
+{
+    if (!$me || empty($me['auto_match']) || $me['lat'] === null || $me['lng'] === null || !$me['dob']) return [];
+    $id = (int)$me['id'];
+    $lim = (int)setting('auto_match_daily_limit', 5);
+    $today = function ($uid) { return (int)val("SELECT COUNT(*) FROM matches WHERE source='auto' AND (user1=? OR user2=?) AND created_at>=CURDATE()", [$uid, $uid]); };
+    $left = $lim > 0 ? $lim - $today($id) : 20;
+    if ($left <= 0) return [];
+    $km = max(1, min(500, (int)$me['auto_km']));
+    $box = sprintf('%.6F', $km / 111.0);
+    $la = sprintf('%.6F', (float)$me['lat']);
+    $d = dist_sql($me['lat'], $me['lng']);
+    $myAge = (int)age($me['dob']);
+    $sql = "SELECT u.*, $d AS dist FROM users u WHERE u.auto_match=1 AND u.lat IS NOT NULL AND u.lng IS NOT NULL AND u.dob IS NOT NULL" . excl_sql($id) . gender_sql($me)
+        . " AND u.lat BETWEEN $la-$box AND $la+$box"
+        . " AND TIMESTAMPDIFF(YEAR, u.dob, CURDATE()) BETWEEN " . (int)$me['pref_age_min'] . " AND " . (int)$me['pref_age_max']
+        . " AND $myAge BETWEEN u.pref_age_min AND u.pref_age_max"
+        . ($me['pref_country'] ? " AND u.country=" . db()->quote($me['pref_country']) : '')
+        . " AND (u.pref_country IS NULL OR u.pref_country='' OR u.pref_country=" . db()->quote((string)$me['country']) . ")"
+        . " AND u.id NOT IN (SELECT to_id FROM likes WHERE from_id=$id AND type='pass') AND u.id NOT IN (SELECT from_id FROM likes WHERE to_id=$id AND type='pass')"
+        . " AND u.id NOT IN (SELECT IF(user1=$id, user2, user1) FROM matches WHERE user1=$id OR user2=$id)"
+        . " HAVING dist <= LEAST($km, u.auto_km) ORDER BY dist ASC LIMIT 20";
+    $made = [];
+    foreach (rows($sql) as $u) {
+        if (count($made) >= $left) break;
+        if ($lim > 0 && $today($u['id']) >= $lim) continue;
+        $ins = q("INSERT IGNORE INTO matches (user1, user2, source) VALUES (?,?,'auto')", [min($id, $u['id']), max($id, $u['id'])]);
+        if ($ins->rowCount() < 1) continue;
+        $note = '📍 Auto-matched nearby';
+        q("INSERT IGNORE INTO likes (from_id, to_id, type, note) VALUES (?,?,'like',?)", [$id, $u['id'], $note]);
+        q("INSERT IGNORE INTO likes (from_id, to_id, type, note) VALUES (?,?,'like',?)", [$u['id'], $id, $note]);
+        $km1 = max(1, (int)round($u['dist']));
+        notify($id, 'automatch', $u['id'], $km1 . ' km');
+        notify($u['id'], 'automatch', $id, $km1 . ' km');
+        $made[] = card($u, $me);
+    }
+    return $made;
+}
+
+/* ---------------- GOOGLE PLAY BILLING ---------------- */
+function http_req($method, $url, $headers = [], $body = null)
+{
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 25, CURLOPT_HTTPHEADER => $headers]);
+    if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+    $res = curl_exec($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $err = curl_error($ch);
+    curl_close($ch);
+    if ($res === false) throw new Exception('HTTP request failed: ' . $err);
+    return [$code, json_decode((string)$res, true)];
+}
+function b64url($d) { return rtrim(strtr(base64_encode($d), '+/', '-_'), '='); }
+function gp_configured() { return GOOGLE_SERVICE_ACCOUNT_FILE !== '' && is_file(GOOGLE_SERVICE_ACCOUNT_FILE); }
+function gp_access_token()
+{
+    $tok = val("SELECT v FROM settings WHERE k='gp_token'");
+    $exp = (int)val("SELECT v FROM settings WHERE k='gp_token_exp'");
+    if ($tok && $exp > time() + 120) return $tok;
+    $sa = json_decode((string)file_get_contents(GOOGLE_SERVICE_ACCOUNT_FILE), true);
+    if (!is_array($sa) || empty($sa['private_key']) || empty($sa['client_email'])) throw new Exception('Invalid Google service account JSON file');
+    $now = time();
+    $jwt = b64url(json_encode(['alg' => 'RS256', 'typ' => 'JWT'])) . '.' . b64url(json_encode([
+        'iss' => $sa['client_email'], 'scope' => 'https://www.googleapis.com/auth/androidpublisher',
+        'aud' => GP_OAUTH_URL, 'iat' => $now, 'exp' => $now + 3600]));
+    if (!openssl_sign($jwt, $sig, $sa['private_key'], OPENSSL_ALGO_SHA256)) throw new Exception('Could not sign Google JWT');
+    $jwt .= '.' . b64url($sig);
+    list($code, $r) = http_req('POST', GP_OAUTH_URL, ['Content-Type: application/x-www-form-urlencoded'],
+        http_build_query(['grant_type' => 'urn:ietf:params:oauth:grant-type:jwt-bearer', 'assertion' => $jwt]));
+    if ($code !== 200 || empty($r['access_token'])) throw new Exception('Google OAuth failed: ' . json_encode($r));
+    q("REPLACE INTO settings (k, v) VALUES ('gp_token', ?), ('gp_token_exp', ?)", [$r['access_token'], (string)($now + (int)($r['expires_in'] ?? 3600))]);
+    return $r['access_token'];
+}
+/* Verify a subscription purchase with Google and grant Premium. Returns [status, message]. */
+function gp_sync($userId, $productId, $token, $orderId = '')
+{
+    $plan = row("SELECT * FROM plans WHERE google_product_id=?", [$productId]);
+    if (!$plan) return ['invalid', 'Unknown product.'];
+    $th = hash('sha256', $token);
+    $gp = row("SELECT * FROM google_purchases WHERE token_hash=?", [$th]);
+    if ($gp && (int)$gp['user_id'] !== (int)$userId) return ['invalid', 'This Google Play purchase is linked to another ZAVENTRA account.'];
+    if (!gp_configured()) {
+        if (!$gp) {
+            q("INSERT INTO google_purchases (user_id, token_hash, purchase_token, product_id, order_id, state, updated_at) VALUES (?,?,?,?,?,'unverified',NOW())",
+                [$userId, $th, $token, $productId, $orderId ?: null]);
+            q("INSERT INTO payments (user_id, plan_id, amount, currency, method, reference) VALUES (?,?,?,?,'Google Play',?)",
+                [$userId, $plan['id'], $plan['price'], $plan['currency'], $orderId ?: substr($token, 0, 40)]);
+            foreach (rows("SELECT id FROM users WHERE role='admin'") as $ad) notify($ad['id'], 'admin_payment', $userId, 'Google Play: ' . $plan['name']);
+        }
+        return ['pending', 'Thank you! Google Play received your payment. Premium will be switched on as soon as we confirm it.'];
+    }
+    $url = GP_API_BASE . '/applications/' . rawurlencode(GOOGLE_PLAY_PACKAGE) . '/purchases/subscriptionsv2/tokens/' . rawurlencode($token);
+    list($code, $r) = http_req('GET', $url, ['Authorization: Bearer ' . gp_access_token()]);
+    if ($code !== 200 || !is_array($r)) { error_log('ZAVENTRA GP verify ' . $code . ' ' . json_encode($r)); return ['invalid', 'Google Play could not confirm this purchase. Please try again.']; }
+    $state = (string)($r['subscriptionState'] ?? '');
+    $expiry = 0; $has = false;
+    foreach (($r['lineItems'] ?? []) as $li) {
+        if (($li['productId'] ?? '') === $productId) $has = true;
+        $e = strtotime((string)($li['expiryTime'] ?? '')) ?: 0;
+        if ($e > $expiry) $expiry = $e;
+    }
+    $order = (string)($r['latestOrderId'] ?? $orderId);
+    $active = $has && $expiry > time() && in_array($state, ['SUBSCRIPTION_STATE_ACTIVE', 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD'], true);
+    $expSql = $expiry ? gmdate('Y-m-d H:i:s', $expiry) : null;
+    if ($gp) q("UPDATE google_purchases SET state=?, expiry=?, order_id=?, updated_at=NOW() WHERE id=?", [$state, $expSql, $order ?: null, $gp['id']]);
+    else q("INSERT INTO google_purchases (user_id, token_hash, purchase_token, product_id, order_id, state, expiry, updated_at) VALUES (?,?,?,?,?,?,?,NOW())",
+        [$userId, $th, $token, $productId, $order ?: null, $state, $expSql]);
+    if (!$active) {
+        if ($gp && $gp['expiry']) q("UPDATE users SET premium_until=NOW() WHERE id=? AND premium_until=?", [$userId, $gp['expiry']]);
+        return ['invalid', 'This Google Play subscription is not active.'];
+    }
+    q("UPDATE users SET premium_until=GREATEST(COALESCE(premium_until, NOW()), ?) WHERE id=?", [$expSql, $userId]);
+    $ref = $order ?: substr($token, 0, 40);
+    if (!val("SELECT 1 FROM payments WHERE reference=? AND method='Google Play' AND status='approved'", [$ref])) {
+        q("UPDATE payments SET status='approved', reviewed_at=NOW() WHERE reference=? AND method='Google Play' AND status='pending'", [$ref]);
+        if (!val("SELECT 1 FROM payments WHERE reference=? AND method='Google Play'", [$ref])) {
+            q("INSERT INTO payments (user_id, plan_id, amount, currency, method, reference, status, reviewed_at) VALUES (?,?,?,?,'Google Play',?,'approved',NOW())",
+                [$userId, $plan['id'], $plan['price'], $plan['currency'], $ref]);
+            notify($userId, 'premium', null, 'Google Play — ' . $plan['name']);
+        }
+    }
+    if (($r['acknowledgementState'] ?? '') === 'ACKNOWLEDGEMENT_STATE_PENDING') {
+        try {
+            http_req('POST', GP_API_BASE . '/applications/' . rawurlencode(GOOGLE_PLAY_PACKAGE) . '/purchases/subscriptions/' . rawurlencode($productId) . '/tokens/' . rawurlencode($token) . ':acknowledge',
+                ['Authorization: Bearer ' . gp_access_token(), 'Content-Type: application/json'], '{}');
+        } catch (Throwable $e) { error_log('ZAVENTRA GP ack: ' . $e->getMessage()); }
+    }
+    return ['active', 'Welcome to Premium! 👑 Active until ' . gmdate('j M Y', $expiry) . '.'];
+}
+
 function msg_json($m, $meId) { return ['id' => (int)$m['id'], 'mine' => (int)$m['sender_id'] === (int)$meId, 'body' => $m['body'], 'ts' => iso($m['created_at']), 'flag' => $m['flag'], 'read' => (bool)$m['is_read']]; }
 
 /* =====================================================================
@@ -673,13 +836,22 @@ case 'me/location':
     $u = auth_user(); $lat = (float)inp('lat', 0); $lng = (float)inp('lng', 0);
     if ($lat < -90 || $lat > 90 || $lng < -180 || $lng > 180 || ($lat == 0 && $lng == 0)) fail('Invalid location.');
     q("UPDATE users SET lat=?, lng=? WHERE id=?", [round($lat, 4), round($lng, 4), $u['id']]);
-    ok();
+    $u = row("SELECT * FROM users WHERE id=?", [$u['id']]);
+    ok(['auto_matches' => auto_match($u), 'user' => me_json($u)]);
+
+case 'me/automatch':
+    $u = auth_user();
+    q("UPDATE users SET auto_match=?, auto_km=? WHERE id=?", [inp_bool('enabled') ? 1 : 0, max(1, min(500, inp_int('km', (int)$u['auto_km']))), $u['id']]);
+    $u = row("SELECT * FROM users WHERE id=?", [$u['id']]);
+    ok(['auto_matches' => auto_match($u), 'user' => me_json($u)]);
 
 case 'me/privacy':
     $u = auth_user(); $prem = premium($u);
     $inc = inp_bool('incognito') && $prem ? 1 : 0;
-    q("UPDATE users SET hide_age=?, show_distance=?, email_notify=?, incognito=?, soul_first=? WHERE id=?",
-        [inp_bool('hide_age') ? 1 : 0, inp_bool('show_distance') ? 1 : 0, inp_bool('email_notify') ? 1 : 0, $inc, inp_bool('soul_first') ? 1 : 0, $u['id']]);
+    $mp = inp('msg_privacy', $u['msg_privacy']) === 'matches' ? 'matches' : 'everyone';
+    $pub = inp('public_profile', null) === null ? (int)$u['public_profile'] : (inp_bool('public_profile') ? 1 : 0);
+    q("UPDATE users SET hide_age=?, show_distance=?, email_notify=?, incognito=?, soul_first=?, msg_privacy=?, public_profile=? WHERE id=?",
+        [inp_bool('hide_age') ? 1 : 0, inp_bool('show_distance') ? 1 : 0, inp_bool('email_notify') ? 1 : 0, $inc, inp_bool('soul_first') ? 1 : 0, $mp, $pub, $u['id']]);
     ok(['user' => me_json(row("SELECT * FROM users WHERE id=?", [$u['id']])), 'message' => (inp_bool('incognito') && !$prem) ? 'Incognito mode is a Premium feature.' : 'Saved']);
 
 case 'me/vibe':
@@ -763,25 +935,55 @@ case 'counts':
 
 /* ---- discover & search ---- */
 case 'discover':
-    $me = auth_user(); $id = (int)$me['id'];
+    $me = auth_user(false);
     $vibe = (string)inp('vibe', '');
+    $glat = inp('lat', null); $glng = inp('lng', null);
+    if (!$me) {
+        // Guests can browse public profiles before signing up.
+        $viewer = ['id' => 0, 'lat' => $glat !== null ? (float)$glat : null, 'lng' => $glng !== null ? (float)$glng : null, 'dna' => null, 'tz_offset' => null];
+        $w = "u.status='active' AND u.dob IS NOT NULL AND u.public_profile=1 AND (u.incognito=0 OR u.premium_until IS NULL OR u.premium_until<NOW())";
+        $g = pick('looking_for', inp('gender', 'everyone')) ?: 'everyone';
+        if ($g !== 'everyone') $w .= " AND u.gender=" . db()->quote($g);
+        if (isset(vibes()[$vibe])) $w .= " AND u.vibe=" . db()->quote($vibe) . " AND u.vibe_until>NOW()";
+        $order = "(u.boost_until > NOW()) DESC, (u.photo IS NOT NULL) DESC";
+        if ($viewer['lat'] !== null) {
+            $d = dist_sql($viewer['lat'], $viewer['lng']);
+            if (inp('mode') === 'nearby') $w .= " AND u.lat IS NOT NULL AND $d <= " . max(1, min(500, inp_int('radius', 50)));
+            $order .= ", (u.last_active < NOW() - INTERVAL 30 DAY), (u.lat IS NULL), $d ASC";
+        }
+        $order .= ", u.last_active DESC";
+        $list = rows("SELECT u.* FROM users u WHERE $w ORDER BY $order LIMIT 40 OFFSET " . max(0, inp_int('offset', 0)));
+        ok(['guest' => true, 'users' => array_map(function ($u) use ($viewer) { return card($u, $viewer); }, $list), 'likes_left' => -1, 'auto_matches' => []]);
+    }
+    $id = (int)$me['id'];
+    $nearby = inp('mode') === 'nearby';
+    if ($nearby && $me['lat'] === null) fail('Turn on your location to see people near you.', 400, ['code' => 'location']);
+    $d = $me['lat'] !== null ? dist_sql($me['lat'], $me['lng']) : null;
     $sql = "SELECT u.* FROM users u WHERE u.dob IS NOT NULL" . excl_sql($id) . gender_sql($me) . incog_sql($id)
         . " AND TIMESTAMPDIFF(YEAR, u.dob, CURDATE()) BETWEEN " . (int)$me['pref_age_min'] . " AND " . (int)$me['pref_age_max']
         . " AND u.id NOT IN (SELECT to_id FROM likes WHERE from_id=$id)"
-        . ($me['pref_country'] ? " AND u.country=" . db()->quote($me['pref_country']) : '')
+        . ($me['pref_country'] && !$nearby ? " AND u.country=" . db()->quote($me['pref_country']) : '')
         . (isset(vibes()[$vibe]) ? " AND u.vibe=" . db()->quote($vibe) . " AND u.vibe_until>NOW()" : '')
-        . " ORDER BY (u.boost_until > NOW()) DESC, (u.id IN (SELECT from_id FROM likes WHERE to_id=$id AND type='super')) DESC, (u.photo IS NOT NULL) DESC, u.last_active DESC LIMIT 40";
+        . ($nearby ? " AND u.lat IS NOT NULL AND $d <= " . max(1, min(500, inp_int('radius', max(25, (int)$me['auto_km'])))) : '')
+        . " ORDER BY (u.boost_until > NOW()) DESC, (u.id IN (SELECT from_id FROM likes WHERE to_id=$id AND type='super')) DESC, (u.photo IS NOT NULL) DESC"
+        . ($d ? ", (u.last_active < NOW() - INTERVAL 30 DAY), (u.lat IS NULL), $d ASC" : '')
+        . ", u.last_active DESC LIMIT 40";
     $list = rows($sql);
     $cards = array_map(function ($u) use ($me) { return card($u, $me); }, $list);
     if (inp('sort') === 'dna') usort($cards, function ($a, $b) { return ($b['match'] ?? 0) <=> ($a['match'] ?? 0); });
-    ok(['users' => $cards, 'likes_left' => premium($me) ? -1 : max(0, (int)setting('free_daily_likes', 25) - likes_today($id))]);
+    ok(['users' => $cards, 'auto_matches' => auto_match($me), 'likes_left' => premium($me) ? -1 : max(0, (int)setting('free_daily_likes', 25) - likes_today($id))]);
 
 case 'search':
-    $me = auth_user(); $id = (int)$me['id'];
+    $me = auth_user(false);
+    $guest = !$me;
+    if ($guest) $me = ['id' => 0, 'lat' => inp('lat', null) !== null ? (float)inp('lat') : null, 'lng' => inp('lng', null) !== null ? (float)inp('lng') : null,
+        'dna' => null, 'tz_offset' => null, 'looking_for' => 'everyone', 'pref_age_min' => 18, 'pref_age_max' => 60];
+    $id = (int)$me['id'];
     $g = pick('looking_for', inp('gender', $me['looking_for'])) ?: 'everyone';
     $mn = max(18, min(99, inp_int('min', $me['pref_age_min']))); $mx = max(18, min(99, inp_int('max', $me['pref_age_max'])));
     if ($mn > $mx) { $t = $mn; $mn = $mx; $mx = $t; }
-    $w = "u.dob IS NOT NULL" . excl_sql($id) . incog_sql($id) . " AND TIMESTAMPDIFF(YEAR, u.dob, CURDATE()) BETWEEN $mn AND $mx"; $p = [];
+    $w = "u.dob IS NOT NULL" . ($guest ? " AND u.status='active' AND u.public_profile=1 AND (u.incognito=0 OR u.premium_until IS NULL OR u.premium_until<NOW())" : excl_sql($id) . incog_sql($id))
+        . " AND TIMESTAMPDIFF(YEAR, u.dob, CURDATE()) BETWEEN $mn AND $mx"; $p = [];
     if ($g !== 'everyone') { $w .= " AND u.gender=?"; $p[] = $g; }
     if (in_array(inp('country'), countries(), true)) { $w .= " AND u.country=?"; $p[] = inp('country'); }
     if (($c = clean(inp('city', ''), 80)) !== '') { $w .= " AND u.city LIKE ?"; $p[] = "%$c%"; }
@@ -800,11 +1002,14 @@ case 'search':
     ok(['total' => $total, 'page' => $page, 'has_more' => $page * $per < $total, 'users' => array_map(function ($u) use ($me) { return card($u, $me); }, $list)]);
 
 case 'user':
-    $me = auth_user(); $uid = inp_int('id');
+    $me = auth_user(false); $uid = inp_int('id');
+    $guest = !$me;
+    if ($guest) $me = ['id' => 0, 'lat' => null, 'lng' => null, 'dna' => null, 'tz_offset' => inp('tz_offset', null) !== null ? (int)inp('tz_offset') : null, 'premium_until' => null, 'incognito' => 0];
     $u = row("SELECT * FROM users WHERE id=?", [$uid]);
-    $self = $uid === (int)$me['id'];
-    if (!$u || $u['status'] !== 'active' || (!$self && blocked($me['id'], $uid))) fail('This member is no longer available.', 404);
-    if (!$self && !(premium($me) && $me['incognito'])) {
+    $self = !$guest && $uid === (int)$me['id'];
+    if (!$u || $u['status'] !== 'active' || (!$self && !$guest && blocked($me['id'], $uid))) fail('This member is no longer available.', 404);
+    if ($guest && (!$u['public_profile'] || ($u['incognito'] && premium($u)))) fail('Sign in to see this profile.', 403, ['code' => 'auth_required']);
+    if (!$self && !$guest && !(premium($me) && $me['incognito'])) {
         $prev = val("SELECT created_at FROM visits WHERE visitor_id=? AND visited_id=?", [$me['id'], $uid]);
         q("INSERT INTO visits (visitor_id, visited_id) VALUES (?,?) ON DUPLICATE KEY UPDATE created_at=NOW()", [$me['id'], $uid]);
         q("UPDATE users SET profile_views=profile_views+1 WHERE id=?", [$uid]);
@@ -815,7 +1020,7 @@ case 'user':
     foreach (rows("SELECT filename FROM photos WHERE user_id=? AND status='approved' ORDER BY (filename=?) DESC, id ASC", [$uid, (string)$u['photo']]) as $ph) {
         list($url, $bl) = photo_url_for($u, $me, $ph['filename']); if ($url) $photos[] = $url;
     }
-    $myLike = $self ? null : val("SELECT type FROM likes WHERE from_id=? AND to_id=?", [$me['id'], $uid]);
+    $myLike = ($self || $guest) ? null : val("SELECT type FROM likes WHERE from_id=? AND to_id=?", [$me['id'], $uid]);
     $g = opts();
     ok(['user' => $c + [
         'bio' => $u['bio'], 'photos' => $photos, 'interests' => split_tags($u['interests']), 'languages' => split_tags($u['languages']),
@@ -827,11 +1032,11 @@ case 'user':
             ['icon' => 'faith', 'label' => 'Religion', 'value' => $u['religion']], ['icon' => 'smoke', 'label' => 'Smoking', 'value' => $u['smoking']],
             ['icon' => 'drink', 'label' => 'Drinking', 'value' => $u['drinking']]], function ($d) { return !empty($d['value']); })),
         'golden_hours' => $self ? null : golden_hours($me, $u), 'kindness' => kindness($uid),
-        'liked' => $myLike && $myLike !== 'pass', 'matched' => !$self && matched($me['id'], $uid),
-        'favorite' => !$self && (bool)val("SELECT 1 FROM favorites WHERE user_id=? AND fav_id=?", [$me['id'], $uid]),
-        'can_message' => !$self && can_message($me, $uid), 'is_me' => $self,
+        'liked' => $myLike && $myLike !== 'pass', 'matched' => !$self && !$guest && matched($me['id'], $uid),
+        'favorite' => !$self && !$guest && (bool)val("SELECT 1 FROM favorites WHERE user_id=? AND fav_id=?", [$me['id'], $uid]),
+        'can_message' => !$self && !$guest && can_message($me, $uid), 'is_me' => $self, 'guest' => $guest,
         'spark_answer' => val("SELECT answer FROM spark_answers WHERE user_id=? AND qdate=?", [$uid, gmdate('Y-m-d')]) ?: null,
-        'revealed' => !$u['soul_first'] || $self || revealed($me['id'], $uid),
+        'revealed' => !$u['soul_first'] || $self || (!$guest && revealed($me['id'], $uid)),
     ]]);
 
 /* ---- interactions ---- */
@@ -913,7 +1118,7 @@ case 'messages':
     $res = ['messages' => array_map(function ($m) use ($me) { return msg_json($m, $me['id']); }, $ms),
         'seen' => (int)val("SELECT COALESCE(MAX(id),0) FROM messages WHERE sender_id=? AND receiver_id=? AND is_read=1", [$me['id'], $w]),
         'status' => last_seen($o), 'online' => online($o)];
-    if ($after <= 0) $res += ['user' => card($o, $me), 'golden_hours' => golden_hours($me, $o), 'can_message' => can_message($me, $w), 'matched' => matched($me['id'], $w), 'revealed' => !$o['soul_first'] || revealed($me['id'], $w)];
+    if ($after <= 0) $res += ['user' => card($o, $me), 'golden_hours' => golden_hours($me, $o), 'can_message' => can_message($me, $w), 'matched' => matched($me['id'], $w), 'revealed' => !$o['soul_first'] || revealed($me['id'], $w), 'msg_privacy' => $o['msg_privacy']];
     ok($res);
 
 case 'send':
@@ -921,7 +1126,11 @@ case 'send':
     if ($body === '') fail('Write a message first.');
     $body = mb_substr($body, 0, 2000);
     $t = row("SELECT * FROM users WHERE id=? AND status='active'", [$to]);
-    if (!$t || !can_message($me, $to)) fail('You can message this member once you match — or right away with Premium.', 403, ['code' => 'locked']);
+    if (!$t || !can_message($me, $to)) fail($t && $t['msg_privacy'] === 'matches' ? $t['name'] . ' only accepts messages from matches. Like them — if they like you back, you can chat.' : 'You cannot message this member.', 403, ['code' => 'locked']);
+    $hasConv = val("SELECT 1 FROM messages WHERE (sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?) LIMIT 1", [$me['id'], $to, $to, $me['id']]);
+    $lim = (int)setting('free_daily_new_chats', 20);
+    if (!$hasConv && !premium($me) && !matched($me['id'], $to) && $lim > 0 && new_chats_today($me['id']) >= $lim)
+        fail("You've started $lim new chats today. Go Premium to start unlimited new chats, or keep talking with your matches.", 429, ['code' => 'limit']);
     $flag = scan_message($body);
     if ($flag === 'blocked') fail('Keep it respectful — explicit messages are not allowed on ' . site() . '.', 422, ['code' => 'explicit']);
     $firstUnread = !val("SELECT 1 FROM messages WHERE sender_id=? AND receiver_id=? AND is_read=0", [$me['id'], $to]);
@@ -951,10 +1160,11 @@ case 'notifications':
     q("UPDATE notifications SET is_read=1 WHERE user_id=? AND is_read=0", [$me['id']]);
     $out = [];
     foreach ($list as $n) {
-        $hidden = !$prem && in_array($n['type'], ['like', 'superlike', 'visit'], true);
+        $hidden = !$prem && in_array($n['type'], ['like', 'superlike', 'visit', 'spark'], true);
         $who = $hidden ? 'Someone' : ($n['name'] ?: 'A member');
         $texts = ['like' => "$who liked you", 'superlike' => "$who Super Liked you! ⭐", 'match' => "You matched with $who! Say hello 👋", 'visit' => "$who viewed your profile",
-            'spark' => "$who replied to your Spark: “" . $n['data'] . "”", 'premium' => 'Your Premium is active (' . $n['data'] . ' added). Enjoy!',
+            'spark' => "$who replied to your Spark: “" . $n['data'] . "”",
+            'automatch' => "📍 Auto-match! You and " . ($n['name'] ?: 'a member') . " are " . $n['data'] . " apart and fit each other's preferences. Say hello!", 'premium' => 'Your Premium is active (' . $n['data'] . ' added). Enjoy!',
             'payment_rejected' => 'Your payment (ref ' . $n['data'] . ') could not be confirmed.', 'verified' => 'Congratulations — your profile is now verified! ✔',
             'verification_rejected' => 'Your verification selfie was not approved. Please try again.', 'photo_approved' => 'Your photo was approved and is now visible.',
             'photo_rejected' => 'A photo you uploaded was removed because it broke our photo rules.', 'system' => (string)$n['data'], 'admin_payment' => "New payment from $who: " . $n['data']];
@@ -966,8 +1176,10 @@ case 'notifications':
 
 /* ---- Daily Spark ---- */
 case 'spark':
-    $me = auth_user(); $id = (int)$me['id'];
+    $me = auth_user(false);
     list($d, $qn) = spark_today();
+    if (!$me) ok(['date' => $d, 'question' => $qn, 'my_answer' => null, 'total' => (int)val("SELECT COUNT(*) FROM spark_answers WHERE qdate=?", [$d]), 'answers' => [], 'locked' => true, 'guest' => true]);
+    $id = (int)$me['id'];
     $mine = val("SELECT answer FROM spark_answers WHERE user_id=? AND qdate=?", [$id, $d]);
     $base = "FROM spark_answers s JOIN users u ON u.id=s.user_id WHERE s.qdate=? AND u.dob IS NOT NULL" . excl_sql($id) . gender_sql($me) . incog_sql($id);
     $total = (int)val("SELECT COUNT(*) $base", [$d]);
@@ -1027,7 +1239,8 @@ case 'dates/delete':
 case 'premium':
     $me = auth_user();
     ok(['premium' => premium($me), 'premium_until' => iso($me['premium_until']), 'boost_until' => iso($me['boost_until']),
-        'plans' => array_map(function ($p) { return ['id' => (int)$p['id'], 'name' => $p['name'], 'days' => (int)$p['days'], 'price' => (float)$p['price'], 'currency' => $p['currency'], 'features' => array_values(array_filter(array_map('trim', explode("\n", (string)$p['features']))))]; },
+        'billing' => 'google_play', 'package' => GOOGLE_PLAY_PACKAGE,
+        'plans' => array_map(function ($p) { return ['id' => (int)$p['id'], 'name' => $p['name'], 'days' => (int)$p['days'], 'price' => (float)$p['price'], 'currency' => $p['currency'], 'product_id' => $p['google_product_id'], 'features' => array_values(array_filter(array_map('trim', explode("\n", (string)$p['features']))))]; },
             rows("SELECT * FROM plans WHERE active=1 ORDER BY sort, price")),
         'methods' => array_values(array_filter(array_map('trim', explode(',', setting('payment_methods', 'Mobile Money'))))),
         'instructions' => setting('payment_instructions'),
@@ -1043,6 +1256,26 @@ case 'premium/pay':
     q("INSERT INTO payments (user_id, plan_id, amount, currency, method, reference) VALUES (?,?,?,?,?,?)", [$me['id'], $p['id'], $p['price'], $p['currency'], $method, $ref]);
     foreach (rows("SELECT id FROM users WHERE role='admin'") as $ad) notify($ad['id'], 'admin_payment', $me['id'], $p['name'] . ' — ' . $p['currency'] . ' ' . $p['price']);
     ok(['message' => 'Payment submitted! Premium will be activated as soon as it is confirmed.']);
+
+case 'premium/google':
+    $me = auth_user();
+    $pid = clean(inp('product_id', ''), 100); $tok = trim((string)inp('purchase_token', ''));
+    if ($pid === '' || strlen($tok) < 10 || strlen($tok) > 4000) fail('Missing Google Play purchase details.');
+    list($st, $msg) = gp_sync($me['id'], $pid, $tok, clean(inp('order_id', ''), 120));
+    if ($st === 'invalid') fail($msg, 422, ['code' => 'invalid_purchase']);
+    ok(['status' => $st, 'message' => $msg, 'user' => me_json(row("SELECT * FROM users WHERE id=?", [$me['id']]))]);
+
+case 'google/rtdn':
+    // Google Play Real-time developer notifications (Pub/Sub push). URL: api.php?r=google/rtdn&key=GOOGLE_RTDN_KEY
+    if (GOOGLE_RTDN_KEY === '' || !hash_equals(GOOGLE_RTDN_KEY, (string)($_GET['key'] ?? ''))) fail('Forbidden', 403);
+    $msg = inp('message', []);
+    $data = is_array($msg) ? json_decode((string)base64_decode((string)($msg['data'] ?? '')), true) : null;
+    $sn = is_array($data) ? ($data['subscriptionNotification'] ?? null) : null;
+    if (is_array($sn) && !empty($sn['purchaseToken'])) {
+        $gp = row("SELECT * FROM google_purchases WHERE token_hash=?", [hash('sha256', $sn['purchaseToken'])]);
+        if ($gp) { try { gp_sync($gp['user_id'], (string)($sn['subscriptionId'] ?? $gp['product_id']), $sn['purchaseToken']); } catch (Throwable $e) { error_log('ZAVENTRA RTDN: ' . $e->getMessage()); } }
+    }
+    ok();
 
 case 'boost':
     $me = auth_user();

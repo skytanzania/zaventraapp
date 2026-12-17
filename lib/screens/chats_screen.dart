@@ -7,6 +7,7 @@ import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'chat_screen.dart';
+import 'search_screen.dart';
 
 class ChatsScreen extends StatefulWidget {
   const ChatsScreen({super.key});
@@ -20,14 +21,19 @@ class _ChatsScreenState extends State<ChatsScreen> {
   bool _loading = true;
   String? _error;
   int _lastUnread = -1;
+  bool _requested = false;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    if (context.read<AppState>().loggedIn) {
+      _requested = true;
+      _load();
+    }
   }
 
   Future<void> _load() async {
+    if (!context.read<AppState>().loggedIn) return;
     try {
       final r = await Api.get('conversations');
       if (!mounted) return;
@@ -54,13 +60,35 @@ class _ChatsScreenState extends State<ChatsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final unread = context.watch<AppState>().unreadMessages;
+    final st = context.watch<AppState>();
+    if (!st.loggedIn) {
+      _requested = false;
+      _convs = [];
+      _new = [];
+      _loading = true;
+      return Scaffold(
+        appBar: AppBar(title: const Text('Chats')),
+        body: const GuestPrompt(icon: Icons.chat_bubble_outline_rounded, title: 'Chat with anyone', text: 'Create a free account to message any member, see your matches and keep your conversations.'),
+      );
+    }
+    if (_loading && _error == null && _convs.isEmpty && _new.isEmpty && !_requested) {
+      _requested = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    }
+    final unread = st.unreadMessages;
     if (unread != _lastUnread) {
       if (_lastUnread != -1) WidgetsBinding.instance.addPostFrameCallback((_) => _load());
       _lastUnread = unread;
     }
     return Scaffold(
       appBar: AppBar(title: const Text('Chats')),
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: ZColors.brand,
+        foregroundColor: Colors.white,
+        onPressed: () => push(context, const SearchScreen(pickForChat: true)).then((_) => _load()),
+        icon: const Icon(Icons.edit_square),
+        label: const Text('New chat'),
+      ),
       body: _loading
           ? const Loading()
           : _error != null
@@ -70,7 +98,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
                   child: (_convs.isEmpty && _new.isEmpty)
                       ? ListView(children: const [
                           SizedBox(height: 80),
-                          EmptyState(icon: Icons.chat_bubble_outline_rounded, title: 'No conversations yet', text: 'Match with someone, then break the ice with a question about their profile.'),
+                          EmptyState(icon: Icons.chat_bubble_outline_rounded, title: 'No conversations yet', text: 'Tap “New chat” to message anyone — or break the ice with one of your matches.'),
                         ])
                       : ListView(padding: const EdgeInsets.only(bottom: 20), children: [
                           if (_new.isNotEmpty) ...[

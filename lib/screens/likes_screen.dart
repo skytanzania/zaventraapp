@@ -14,6 +14,12 @@ class LikesScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!context.watch<AppState>().loggedIn) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Likes & interest')),
+        body: const GuestPrompt(icon: Icons.favorite_border_rounded, title: 'See who likes you', text: 'Create a free account to like people, get liked back and see who visited your profile.'),
+      );
+    }
     return DefaultTabController(
       length: 4,
       child: Scaffold(

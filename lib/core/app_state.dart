@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
+import 'billing.dart';
 import 'models.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -19,6 +21,17 @@ class AppState extends ChangeNotifier {
   int unreadNotifications = 0;
   int newLikes = 0;
   Timer? _timer;
+  bool _restored = false;
+
+  /// Device location (also used for guests to sort people by distance).
+  double? lat;
+  double? lng;
+
+  /// What a guest wants to browse before creating an account.
+  String guestLookingFor = 'everyone';
+
+  /// Auto-matches the server created, waiting to be celebrated by the UI.
+  final List<Member> pendingAutoMatches = [];
 
   bool get loggedIn => user != null;
   bool get isPremium => asBool(user?['premium']);
@@ -28,6 +41,12 @@ class AppState extends ChangeNotifier {
 
   Future<void> init() async {
     Api.onUnauthorized = _clear;
+    final billing = Billing.instance;
+    billing.onPremiumChanged = () async {
+      try {
+        await refreshMe();
+      } catch (_) {}
+    };
     final prefs = await SharedPreferences.getInstance();
     Api.token = prefs.getString(_kToken);
     await loadConfig();
@@ -41,12 +60,21 @@ class AppState extends ChangeNotifier {
     }
     ready = true;
     notifyListeners();
+    unawaited(billing.init().then((_) => _restoreOnce()));
+    unawaited(updateLocation());
   }
 
   Future<void> retryStartup() async {
-    ready = false;
+    offline = false;
+    await loadConfig();
+    if (Api.token != null) {
+      try {
+        await refreshMe();
+      } on ApiException catch (e) {
+        offline = e.status == 0;
+      }
+    }
     notifyListeners();
-    await init();
   }
 
   Future<void> loadConfig() async {
@@ -63,8 +91,11 @@ class AppState extends ChangeNotifier {
     await prefs.setString(_kToken, t);
     user = asMap(r['user']);
     offline = false;
+    _restored = false;
     _startPolling();
     notifyListeners();
+    unawaited(_restoreOnce());
+    if (lat != null) unawaited(_sendLocation());
   }
 
   Future<void> login(String email, String password) async {
@@ -95,6 +126,59 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<void> _restoreOnce() async {
+    if (_restored || Api.token == null || !Billing.instance.available) return;
+    _restored = true;
+    await Billing.instance.restore();
+  }
+
+  // ---------------- location & auto-match ----------------
+  /// Reads the device location. With [prompt] the permission dialog may be shown.
+  Future<bool> updateLocation({bool prompt = false}) async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        if (prompt) await Geolocator.openLocationSettings();
+        return false;
+      }
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied && prompt) perm = await Geolocator.requestPermission();
+      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) return false;
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.low, timeLimit: Duration(seconds: 20)),
+      );
+      lat = pos.latitude;
+      lng = pos.longitude;
+      if (loggedIn) await _sendLocation();
+      notifyListeners();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _sendLocation() async {
+    if (lat == null || lng == null || Api.token == null) return;
+    try {
+      final r = await Api.post('me/location', {'lat': lat, 'lng': lng});
+      if (r['user'] is Map) user = asMap(r['user']);
+      addAutoMatches(r['auto_matches']);
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  void addAutoMatches(dynamic list) {
+    final items = asMapList(list).map((e) => Member(e)).toList();
+    if (items.isEmpty) return;
+    pendingAutoMatches.addAll(items);
+    notifyListeners();
+  }
+
+  Member? takeAutoMatch() {
+    if (pendingAutoMatches.isEmpty) return null;
+    return pendingAutoMatches.removeAt(0);
+  }
+
+  // ---------------- counts ----------------
   void _startPolling() {
     _timer?.cancel();
     refreshCounts();
@@ -117,6 +201,11 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setGuestLookingFor(String v) {
+    guestLookingFor = v;
+    notifyListeners();
+  }
+
   Future<void> logout() async {
     try {
       await Api.post('auth/logout');
@@ -131,6 +220,7 @@ class AppState extends ChangeNotifier {
     unreadMessages = 0;
     unreadNotifications = 0;
     newLikes = 0;
+    pendingAutoMatches.clear();
     SharedPreferences.getInstance().then((p) => p.remove(_kToken));
     navigatorKey.currentState?.popUntil((r) => r.isFirst);
     notifyListeners();

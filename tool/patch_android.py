@@ -86,6 +86,17 @@ def patch_gradle():
         sys.exit('No app/build.gradle(.kts) found')
 
 
+def verify():
+    for f in ('app/build.gradle', 'app/build.gradle.kts'):
+        p = os.path.join(A, f)
+        if os.path.exists(p):
+            s = read(p)
+            if 'signingConfigs.getByName("release")' not in s and 'signingConfigs.release' not in s:
+                sys.exit('Release signing was not wired into ' + f)
+            print('release signing verified in', f)
+
+
 if __name__ == '__main__':
     patch_manifest()
     patch_gradle()
+    verify()

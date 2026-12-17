@@ -13,7 +13,7 @@ DirectoryIndex index.php
 </IfModule>
 
 # Never serve configuration files or docs directly
-<FilesMatch "^(config\.php|config\.sample\.php|README\.md|\.env)$">
+<FilesMatch "^(config\.php|config\.sample\.php|README\.md|\.env|.*\.json)$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>

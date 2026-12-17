@@ -19,10 +19,10 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _saving = false;
 
-  Future<void> _privacy(String key, bool value) async {
+  Future<void> _privacy(String key, Object value) async {
     final s = context.read<AppState>();
     final u = s.user ?? {};
-    if (key == 'incognito' && value && !s.isPremium) {
+    if (key == 'incognito' && value == true && !s.isPremium) {
       showPremiumUpsell(context, 'Incognito mode lets you browse privately — only people you like can see you.');
       return;
     }
@@ -32,6 +32,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       'email_notify': asBool(u['email_notify']),
       'incognito': asBool(u['incognito']),
       'soul_first': asBool(u['soul_first']),
+      'public_profile': asBool(u['public_profile']),
+      'msg_privacy': asStr(u['msg_privacy']) ?? 'everyone',
     };
     body[key] = value;
     setState(() => _saving = true);
@@ -125,7 +127,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
             sw('hide_age', 'Hide my age', 'Your age is not shown on your profile.'),
             sw('show_distance', 'Show distance', 'Let others see roughly how far away you are.'),
             sw('incognito', 'Incognito mode', 'Only people you like can see you, and your visits stay private.', premium: true),
+            sw('public_profile', 'Visible to visitors', 'People browsing ZAVENTRA before signing up can see your profile. Turn off to show it to members only.'),
             sw('email_notify', 'Email notifications', 'Emails for new matches and messages while you are away.'),
+          ]),
+        ),
+        ZCard(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Who can message me', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
+            const SizedBox(height: 4),
+            const Text('Anyone can start a chat with you, or only people you have matched with.', style: TextStyle(color: ZColors.muted, fontSize: 13)),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'everyone', label: Text('Everyone'), icon: Icon(Icons.public)),
+                  ButtonSegment(value: 'matches', label: Text('Only matches'), icon: Icon(Icons.favorite)),
+                ],
+                selected: {asStr(u['msg_privacy']) ?? 'everyone'},
+                onSelectionChanged: _saving ? null : (v) => _privacy('msg_privacy', v.first),
+              ),
+            ),
           ]),
         ),
         ZCard(

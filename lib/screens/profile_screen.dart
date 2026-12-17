@@ -8,7 +8,6 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'chat_screen.dart';
 import 'dna_screen.dart';
-import 'premium_screen.dart';
 import 'safe_date_screen.dart';
 
 /// Full profile of another member. Pops with 'done' when the member should leave the Discover deck.
@@ -43,6 +42,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _like(String type) async {
     if (_acting) return;
+    if (!requireAuth(context, 'Create a free account to like ${_u?['name'] ?? 'members'} — if they like you back, it’s a match!')) return;
     final fromDeck = widget.preview != null && !(asBool(_u?['liked']) || asBool(_u?['matched']));
     setState(() => _acting = true);
     try {
@@ -72,6 +72,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _fav() async {
+    if (!requireAuth(context, 'Create a free account to save favorites.')) return;
     try {
       final r = await Api.post('fav', {'id': widget.userId});
       if (!mounted) return;
@@ -158,6 +159,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   child: PopupMenuButton<String>(
                     icon: const Icon(Icons.more_vert, color: Colors.white),
                     onSelected: (v) {
+                      if (!requireAuth(context)) return;
                       if (v == 'report') showReportSheet(context, widget.userId, m.name);
                       if (v == 'block') _block(m.name);
                       if (v == 'unmatch') _unmatch(m.name);
@@ -371,10 +373,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  void _message(Map<String, dynamic> u, Member m) {
+    if (!requireAuth(context, 'Create a free account to chat with ${m.name}.')) return;
+    if (!asBool(u['can_message'])) {
+      showSnack(context, asStr(u['msg_privacy']) == 'matches' ? '${m.name} only accepts messages from matches. Like them — if they like you back, you can chat.' : 'You cannot message ${m.name}.', error: true);
+      return;
+    }
+    push(context, ChatScreen(userId: m.id, preview: m));
+  }
+
   Widget _actionBar(Map<String, dynamic> u, Member m) {
     final liked = asBool(u['liked']);
     final matched = asBool(u['matched']);
-    final canMsg = asBool(u['can_message']);
     final fav = asBool(u['favorite']);
     return Container(
       padding: EdgeInsets.fromLTRB(16, 12, 16, 12 + MediaQuery.of(context).padding.bottom),
@@ -387,14 +397,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
           const SizedBox(width: 8),
           IconButton.outlined(onPressed: _acting ? null : () => _like('super'), icon: const Icon(Icons.star_rounded, color: ZColors.blue)),
           const SizedBox(width: 8),
+          IconButton.outlined(onPressed: () => _message(u, m), icon: const Icon(Icons.chat_bubble_rounded, color: ZColors.violet)),
+          const SizedBox(width: 8),
           Expanded(child: GradientButton(label: 'Like', icon: Icons.favorite_rounded, height: 48, loading: _acting, onPressed: () => _like('like'))),
         ] else
           Expanded(
             child: GradientButton(
-              label: canMsg ? (matched ? 'Message' : 'Send a message') : 'Liked · waiting',
-              icon: canMsg ? Icons.chat_bubble_rounded : Icons.hourglass_top_rounded,
+              label: matched ? 'Message' : 'Send a message',
+              icon: Icons.chat_bubble_rounded,
               height: 48,
-              onPressed: canMsg ? () => push(context, ChatScreen(userId: m.id, preview: m)) : () => push(context, const PremiumScreen()),
+              onPressed: () => _message(u, m),
             ),
           ),
       ]),

@@ -17,6 +17,7 @@ import 'notifications_screen.dart';
 import 'premium_screen.dart';
 import 'profile_screen.dart';
 import 'safe_date_screen.dart';
+import 'auth_screens.dart';
 import 'settings_screen.dart';
 
 class MeScreen extends StatelessWidget {
@@ -25,6 +26,7 @@ class MeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
+    if (!s.loggedIn) return const _GuestMe();
     final u = s.user ?? {};
     final completeness = asInt(u['completeness']) ?? 0;
     final vibe = u['vibe'] is Map ? asStr((u['vibe'] as Map)['key']) : null;
@@ -82,6 +84,7 @@ class MeScreen extends StatelessWidget {
               ]),
             ]),
           ),
+          const _AutoMatchCard(),
           if (asBool(kind['badge']) || asInt(kind['reply_rate']) != null)
             ZCard(
               color: const Color(0xFFE7F8EE),
@@ -206,6 +209,140 @@ class _VerifyScreenState extends State<VerifyScreen> {
         const SizedBox(height: 28),
         GradientButton(label: 'Take my selfie', icon: Icons.camera_alt_rounded, loading: _busy, onPressed: _take),
       ]),
+    );
+  }
+}
+
+/// "Auto-match nearby": when two members who both switched this on are close to each other
+/// and fit each other's preferences, ZAVENTRA matches them automatically.
+class _AutoMatchCard extends StatefulWidget {
+  const _AutoMatchCard();
+  @override
+  State<_AutoMatchCard> createState() => _AutoMatchCardState();
+}
+
+class _AutoMatchCardState extends State<_AutoMatchCard> {
+  bool _busy = false;
+  double? _km;
+
+  Future<void> _save(bool enabled, double km) async {
+    final s = context.read<AppState>();
+    setState(() => _busy = true);
+    try {
+      if (enabled) {
+        final ok = await s.updateLocation(prompt: true);
+        if (!ok) {
+          if (mounted) showSnack(context, 'Turn on location so we can find people near you.', error: true);
+          return;
+        }
+      }
+      final r = await Api.post('me/automatch', {'enabled': enabled, 'km': km.round()});
+      if (!mounted) return;
+      s.setUser(r['user']);
+      s.addAutoMatches(r['auto_matches']);
+      showSnack(context, enabled ? '📍 Auto-match is on — we will match you with people nearby who fit your preferences.' : 'Auto-match turned off');
+    } on ApiException catch (e) {
+      if (mounted) showSnack(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final u = context.watch<AppState>().user ?? {};
+    final on = asBool(u['auto_match']);
+    final km = _km ?? (asInt(u['auto_km']) ?? 25).toDouble().clamp(1, 300).toDouble();
+    return ZCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Text('📍', style: TextStyle(fontSize: 24)),
+          const SizedBox(width: 10),
+          const Expanded(child: Text('Auto-match nearby', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5))),
+          if (_busy) const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+          Switch(value: on, onChanged: _busy ? null : (v) => _save(v, km)),
+        ]),
+        const Text('When someone near you also has this on and you fit each other’s age, gender and country preferences, we match you automatically — no swiping needed.',
+            style: TextStyle(color: ZColors.muted, fontSize: 13, height: 1.35)),
+        if (on) ...[
+          const SizedBox(height: 8),
+          Text('Within ${km.round()} km', style: const TextStyle(fontWeight: FontWeight.w700)),
+          Slider(
+            value: km,
+            min: 1,
+            max: 300,
+            divisions: 299,
+            label: '${km.round()} km',
+            onChanged: (v) => setState(() => _km = v),
+            onChangeEnd: (v) => _save(true, v),
+          ),
+        ],
+      ]),
+    );
+  }
+}
+
+class _GuestMe extends StatelessWidget {
+  const _GuestMe();
+
+  @override
+  Widget build(BuildContext context) {
+    const features = [
+      ['📍', 'Auto-match nearby', 'Get matched automatically with compatible people close to you.'],
+      ['💬', 'Chat with anyone', 'Message any member — no need to wait for a match.'],
+      ['✨', 'Daily Spark', 'One question a day for the whole world. Answer to unlock everyone else’s.'],
+      ['🧬', 'Values DNA', 'See how much you really have in common before you say hello.'],
+      ['🛡', 'Safe & screened', 'Every photo is checked — nudity never gets through. Scam Shield watches chats.'],
+    ];
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(gradient: zNightGradient),
+        child: SafeArea(
+          child: ListView(padding: const EdgeInsets.fromLTRB(24, 28, 24, 24), children: [
+            Row(children: [
+              ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.asset('assets/images/logo.png', width: 46, height: 46)),
+              const SizedBox(width: 12),
+              const Text('ZAVENTRA', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 3)),
+            ]),
+            const SizedBox(height: 30),
+            const Text('Meet someone\nworth meeting.', style: TextStyle(color: Colors.white, fontSize: 36, height: 1.1, fontWeight: FontWeight.w900)),
+            const SizedBox(height: 12),
+            Text('Create your free profile to like, match and chat with real people around the world.',
+                style: TextStyle(color: Colors.white.withValues(alpha: .85), fontSize: 15.5, height: 1.45)),
+            const SizedBox(height: 26),
+            ...features.map((f) => Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(f[0], style: const TextStyle(fontSize: 26)),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(f[1], style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15.5)),
+                        Text(f[2], style: TextStyle(color: Colors.white.withValues(alpha: .75), fontSize: 13.5, height: 1.35)),
+                      ]),
+                    ),
+                  ]),
+                )),
+            const SizedBox(height: 18),
+            GradientButton(label: 'Create free account', icon: Icons.favorite_rounded, onPressed: () => push(context, const RegisterScreen())),
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 54,
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: BorderSide(color: Colors.white.withValues(alpha: .5), width: 1.5)),
+                onPressed: () => push(context, const LoginScreen()),
+                child: const Text('Log in'),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Wrap(alignment: WrapAlignment.center, spacing: 6, children: [
+              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=safety'), mode: LaunchMode.externalApplication), child: const Text('Safety tips', style: TextStyle(color: Colors.white70))),
+              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=terms'), mode: LaunchMode.externalApplication), child: const Text('Terms', style: TextStyle(color: Colors.white70))),
+              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=privacy'), mode: LaunchMode.externalApplication), child: const Text('Privacy', style: TextStyle(color: Colors.white70))),
+            ]),
+          ]),
+        ),
+      ),
     );
   }
 }

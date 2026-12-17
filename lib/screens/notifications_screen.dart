@@ -49,6 +49,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         return Icons.visibility_rounded;
       case 'spark':
         return Icons.bolt_rounded;
+      case 'automatch':
+        return Icons.near_me_rounded;
       case 'premium':
         return Icons.workspace_premium_rounded;
       case 'verified':

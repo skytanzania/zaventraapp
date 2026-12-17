@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
+import 'package:provider/provider.dart';
+
 import '../core/api.dart';
+import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -30,6 +33,8 @@ class _SparkScreenState extends State<SparkScreen> {
     super.initState();
     _load();
   }
+
+  bool? _wasLoggedIn;
 
   Future<void> _load() async {
     try {
@@ -68,6 +73,7 @@ class _SparkScreenState extends State<SparkScreen> {
   }
 
   Future<void> _submit() async {
+    if (!requireAuth(context, 'Create a free account to share your answer and unlock everyone else’s.')) return;
     if (_answer.text.trim().length < 2) {
       showSnack(context, 'Write a short answer first.', error: true);
       return;
@@ -129,6 +135,13 @@ class _SparkScreenState extends State<SparkScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final logged = context.watch<AppState>().loggedIn;
+    if (_wasLoggedIn != null && _wasLoggedIn != logged) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _load();
+      });
+    }
+    _wasLoggedIn = logged;
     return Scaffold(
       appBar: AppBar(title: const Text('Daily Spark ✨')),
       body: _loading

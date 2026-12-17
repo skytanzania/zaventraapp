@@ -80,7 +80,16 @@ ThemeData buildTheme() {
       backgroundColor: Colors.white,
       indicatorColor: ZColors.soft,
       elevation: 0,
-      labelTextStyle: WidgetStateProperty.all(const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+      height: 78,
+      iconTheme: WidgetStateProperty.resolveWith((states) => IconThemeData(
+            size: 31,
+            color: states.contains(WidgetState.selected) ? ZColors.brand : ZColors.muted,
+          )),
+      labelTextStyle: WidgetStateProperty.resolveWith((states) => TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w800,
+            color: states.contains(WidgetState.selected) ? ZColors.brand : ZColors.muted,
+          )),
     ),
     snackBarTheme: SnackBarThemeData(behavior: SnackBarBehavior.floating, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
   );

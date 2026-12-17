@@ -3,10 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import 'core/app_state.dart';
-import 'screens/auth_screens.dart';
 import 'screens/home_shell.dart';
 import 'ui/theme.dart';
-import 'ui/widgets.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -38,13 +36,9 @@ class AuthGate extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
     if (!s.ready) return const SplashScreen();
-    if (s.loggedIn) return const HomeShell();
-    if (s.offline) {
-      return Scaffold(
-        body: ErrorRetry(message: 'We could not connect to ZAVENTRA. Check your internet connection.', onRetry: () => s.retryStartup()),
-      );
-    }
-    return const WelcomeScreen();
+    // The app opens straight into the main interface; signing up is only asked for
+    // when a member action needs an account.
+    return const HomeShell();
   }
 }
 

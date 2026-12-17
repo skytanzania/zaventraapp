@@ -6,10 +6,13 @@ import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'chat_screen.dart';
 import 'profile_screen.dart';
 
 class SearchScreen extends StatefulWidget {
-  const SearchScreen({super.key});
+  /// When true, tapping a member opens a chat with them right away.
+  final bool pickForChat;
+  const SearchScreen({super.key, this.pickForChat = false});
   @override
   State<SearchScreen> createState() => _SearchScreenState();
 }
@@ -35,7 +38,7 @@ class _SearchScreenState extends State<SearchScreen> {
   void initState() {
     super.initState();
     final u = context.read<AppState>().user ?? {};
-    _gender = asStr(u['looking_for']) ?? 'everyone';
+    _gender = asStr(u['looking_for']) ?? context.read<AppState>().guestLookingFor;
     final mn = (asInt(u['pref_age_min']) ?? 18).clamp(18, 99).toDouble();
     final mx = (asInt(u['pref_age_max']) ?? 60).clamp(18, 99).toDouble();
     _ages = RangeValues(mn, mx < mn ? mn : mx);
@@ -53,6 +56,8 @@ class _SearchScreenState extends State<SearchScreen> {
         if (_online) 'online': 1,
         if (_photo) 'photo': 1,
         if (_verified) 'verified': 1,
+        if (!context.read<AppState>().loggedIn && context.read<AppState>().lat != null) 'lat': context.read<AppState>().lat,
+        if (!context.read<AppState>().loggedIn && context.read<AppState>().lng != null) 'lng': context.read<AppState>().lng,
         'page': page,
       };
 
@@ -178,7 +183,7 @@ class _SearchScreenState extends State<SearchScreen> {
           textInputAction: TextInputAction.search,
           onSubmitted: (_) => _search(),
           decoration: InputDecoration(
-            hintText: 'Name, interest, job…',
+            hintText: widget.pickForChat ? 'Who do you want to chat with?' : 'Name, interest, job…',
             prefixIcon: const Icon(Icons.search),
             contentPadding: const EdgeInsets.symmetric(vertical: 10),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: const BorderSide(color: ZColors.line)),
@@ -213,7 +218,9 @@ class _SearchScreenState extends State<SearchScreen> {
                             (_, i) => MemberCard(
                               m: _list[i],
                               tag: _list[i].match != null ? Pill('🧬 ${_list[i].match}%', color: Colors.white, bg: ZColors.violet.withValues(alpha: .85)) : null,
-                              onTap: () => push(context, ProfileScreen(userId: _list[i].id)),
+                              onTap: () => widget.pickForChat
+                                  ? push(context, ChatScreen(userId: _list[i].id, preview: _list[i]))
+                                  : push(context, ProfileScreen(userId: _list[i].id)),
                             ),
                             childCount: _list.length,
                           ),

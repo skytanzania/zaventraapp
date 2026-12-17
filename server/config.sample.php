@@ -30,3 +30,19 @@ define('OPENAI_API_KEY', '');
 // true  = photos that are not clearly safe wait for a human (recommended)
 // false = photos are published when no AI provider is configured (NOT recommended)
 define('MODERATION_STRICT', true);
+
+/* ---------------------------------------------------------------------
+ *  GOOGLE PLAY BILLING (app subscriptions)
+ *  1. Play Console → Monetize → Subscriptions: create zaventra_premium_1m,
+ *     zaventra_premium_3m and zaventra_premium_12m (or edit the product IDs in Admin → Plans).
+ *  2. Google Cloud: create a service account, download its JSON key, and in
+ *     Play Console → Users and permissions invite its email with
+ *     "View financial data" + "Manage orders and subscriptions".
+ *  3. Upload the JSON key OUTSIDE public_html and put its full path below.
+ *  Without the key file, Google Play payments are recorded as "pending" for you to approve.
+ * --------------------------------------------------------------------- */
+define('GOOGLE_PLAY_PACKAGE', 'tz.co.salesmaster.zaventra');
+define('GOOGLE_SERVICE_ACCOUNT_FILE', '');   // e.g. '/home/salesma/zaventra-google-play.json'
+// Optional: renewals/cancellations in real time. Pub/Sub push URL:
+// https://zaventra.salesmaster.co.tz/api.php?r=google/rtdn&key=YOUR_RANDOM_KEY
+define('GOOGLE_RTDN_KEY', '');
