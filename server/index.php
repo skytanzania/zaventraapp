@@ -12,7 +12,7 @@
 // Credentials & moderation keys live in config.php (see config.sample.php) — never commit it.
 if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
 foreach (['DB_HOST' => 'localhost', 'DB_NAME' => '', 'DB_USER' => '', 'DB_PASS' => '', 'SITE_URL' => '', 'MODERATION_PROVIDER' => 'none',
-             'SIGHTENGINE_USER' => '', 'SIGHTENGINE_SECRET' => '', 'OPENAI_API_KEY' => '', 'MODERATION_STRICT' => true] as $k => $v) {
+             'SIGHTENGINE_USER' => '', 'SIGHTENGINE_SECRET' => '', 'SAFETY_CONTACT_EMAIL' => '', 'OPENAI_API_KEY' => '', 'MODERATION_STRICT' => true] as $k => $v) {
     if (!defined($k)) define($k, $v);
 }
 define('APP_NAME', 'ZAVENTRA');
@@ -21,6 +21,7 @@ define('UPLOAD_URL', 'uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 8);
 define('SCHEMA_REV', '2.0.0');
+define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
 
 @ini_set('memory_limit', '256M');
 error_reporting(E_ALL);
@@ -344,7 +345,7 @@ function opts($k)
         'religion' => ['Christian', 'Muslim', 'Hindu', 'Buddhist', 'Jewish', 'Spiritual', 'Agnostic', 'Atheist', 'Other', 'Prefer not to say'],
         'smoking' => ['Never', 'Socially', 'Regularly', 'Trying to quit'],
         'drinking' => ['Never', 'Socially', 'Regularly'],
-        'report_reason' => ['Fake profile or scam', 'Asking for money', 'Inappropriate photos', 'Harassment or abusive messages', 'Appears to be under 18', 'Spam or advertising', 'Other'],
+        'report_reason' => ['Fake profile or scam', 'Asking for money', 'Inappropriate photos', 'Harassment or abusive messages', 'Appears to be under 18', 'Child safety concern (abuse or exploitation of a minor)', 'Spam or advertising', 'Other'],
     ];
     return $o[$k];
 }
@@ -515,6 +516,27 @@ function refresh_primary($uid)
     if ($cur && val("SELECT 1 FROM photos WHERE user_id=? AND filename=? AND status='approved'", [$uid, $cur])) return;
     $next = val("SELECT filename FROM photos WHERE user_id=? AND status='approved' ORDER BY id ASC LIMIT 1", [$uid]);
     q("UPDATE users SET photo=? WHERE id=?", [$next ?: null, $uid]);
+}
+
+/* ---------------- CHILD SAFETY (CSAE) ESCALATION ----------------
+ * Child-safety reports are urgent: the reported member's photos are hidden at once,
+ * every admin is alerted and the designated child-safety contact is emailed. */
+function child_safety_escalate($reportedId, $reporterId, $reason, $details)
+{
+    $csae = $reason === CHILD_SAFETY_REASON;
+    if ($csae) {
+        q("UPDATE photos SET status='pending', mod_note='Hidden pending child-safety review' WHERE user_id=? AND status='approved'", [$reportedId]);
+        q("UPDATE users SET photo=NULL WHERE id=?", [$reportedId]);
+    }
+    $msg = ($csae ? 'URGENT child-safety report' : 'Possible under-18 member reported') . ' about member #' . (int)$reportedId . ' (reported by #' . (int)$reporterId . ')';
+    foreach (rows("SELECT id FROM users WHERE role='admin'") as $ad) notify($ad['id'], 'system', $reportedId, $msg);
+    $to = SAFETY_CONTACT_EMAIL !== '' ? SAFETY_CONTACT_EMAIL : setting('contact_email');
+    if ($to) {
+        $host = preg_replace('/^www\./', '', preg_replace('/:\d+$/', '', parse_url(SITE_URL, PHP_URL_HOST) ?: ($_SERVER['HTTP_HOST'] ?? 'localhost')));
+        @mail($to, '=?UTF-8?B?' . base64_encode('[ZAVENTRA] ' . $msg) . '?=',
+            $msg . "\n\nReason: " . $reason . "\nDetails: " . $details . "\n\nReview now in Admin → Reports. Confirmed child sexual abuse material must be removed and reported to NCMEC (report.cybertip.org) and the relevant national authorities.",
+            "From: ZAVENTRA Safety <no-reply@" . $host . ">\r\nContent-Type: text/plain; charset=UTF-8\r\n");
+    }
 }
 
 function photo_src($owner, $file)
@@ -874,6 +896,7 @@ function act_report($u)
     $reason = pick('report_reason', $_POST['reason'] ?? '');
     if (!$id || !$reason || $id === (int)$u['id']) { flash('Please choose a reason for your report.', 'error'); back(); }
     q("INSERT INTO reports (reporter_id, reported_id, reason, details) VALUES (?,?,?,?)", [$u['id'], $id, $reason, mb_substr(trim(strip_tags((string)($_POST['details'] ?? ''))), 0, 2000)]);
+    if ($reason === CHILD_SAFETY_REASON || $reason === 'Appears to be under 18') child_safety_escalate($id, $u['id'], $reason, mb_substr(trim(strip_tags((string)($_POST['details'] ?? ''))), 0, 2000));
     if (!empty($_POST['also_block'])) act_block($u);
     flash('Thank you. Our safety team will review this report.');
     back();
@@ -1081,7 +1104,7 @@ if ($page === 'logout') {
     if (hash_equals(csrf(), (string)($_GET['t'] ?? ''))) { $_SESSION = []; session_regenerate_id(true); flash('You have been logged out. See you soon!', 'info'); }
     redirect('?page=home');
 }
-$PUBLIC = ['home', 'login', 'register', 'forgot', 'reset', 'terms', 'privacy', 'safety'];
+$PUBLIC = ['home', 'login', 'register', 'forgot', 'reset', 'terms', 'privacy', 'safety', 'child_safety'];
 $PRIVATE = ['discover', 'search', 'profile', 'edit', 'matches', 'messages', 'chat', 'likes', 'notifications', 'premium', 'settings', 'admin'];
 if ($page === '') $page = me() ? 'discover' : 'home';
 if (me() && in_array($page, ['home', 'login', 'register', 'forgot'], true)) redirect('?page=discover');
@@ -1181,7 +1204,7 @@ function layout_bottom($active = '')
   <div class="container footer-grid">
     <div><a class="logo" href="./"><span class="mark"><i class="fa-solid fa-heart"></i></span><?= e(site()) ?></a><p class="muted mt-sm"><?= e(setting('tagline')) ?>.</p></div>
     <div><h4>Company</h4><a href="./#features">Features</a><a href="?page=register">Join free</a><a href="?page=login">Log in</a></div>
-    <div><h4>Trust & Safety</h4><a href="?page=safety">Safety tips</a><a href="?page=terms">Terms of Service</a><a href="?page=privacy">Privacy Policy</a></div>
+    <div><h4>Trust & Safety</h4><a href="?page=safety">Safety tips</a><a href="?page=child_safety">Child Safety Standards</a><a href="?page=terms">Terms of Service</a><a href="?page=privacy">Privacy Policy</a></div>
     <div><h4>Contact</h4><?php if (setting('contact_email')): ?><a href="mailto:<?= e(setting('contact_email')) ?>"><?= e(setting('contact_email')) ?></a><?php endif; ?><span class="muted small">Members must be 18+.</span></div>
   </div>
   <div class="container footer-bottom">© <?= date('Y') ?> <?= e(site()) ?>. All rights reserved.</div>
@@ -1392,6 +1415,45 @@ function static_page($title, $html)
     echo '<main class="container page narrow"><div class="card prose"><h1>' . e($title) . '</h1>' . $html . '</div></main>';
     layout_bottom();
 }
+function page_child_safety()
+{
+    $contact = SAFETY_CONTACT_EMAIL !== '' ? SAFETY_CONTACT_EMAIL : setting('contact_email');
+    static_page('Child Safety Standards', '<p class="lead"><b>' . e(site()) . '</b> (listed on Google Play as <b>ZAVENTRA – Global Dating</b>), developed and operated by <b>SKY TANZANIA TECHNOLOGY</b>, has <b>zero tolerance for child sexual abuse and exploitation (CSAE)</b>. These standards apply to our Android app and our website.</p>
+<p class="muted">Last updated: ' . date('F j, Y') . '</p>
+<h3 id="prohibited"><i class="fa-solid fa-ban"></i> What is prohibited</h3>
+<p>The following are strictly prohibited on ' . e(site()) . ' and lead to immediate, permanent removal:</p>
+<ul class="tips">
+<li>Child sexual abuse material (CSAM) of any kind — photos, videos, drawings, AI-generated or computer-generated images, or text — that sexualises anyone under 18.</li>
+<li>Grooming: contacting, befriending or manipulating a minor for sexual purposes, or asking anyone to introduce or connect you with a minor.</li>
+<li>Sextortion, trafficking, or any sexual exploitation, solicitation or endangerment of a child.</li>
+<li>Sharing, requesting, linking to or advertising any content described above, including on other platforms.</li>
+<li>Minors using the service: ' . e(site()) . ' is strictly for adults aged 18 and over.</li>
+</ul>
+<h3 id="prevention"><i class="fa-solid fa-shield-halved"></i> How we prevent harm</h3>
+<ul class="tips">
+<li><b>18+ only:</b> every member must give a date of birth showing they are at least 18 and confirm they are an adult when registering. Accounts reported or found to belong to a minor are removed.</li>
+<li><b>Photo screening:</b> every photo is checked before anyone else can see it; nudity and sexual content are rejected, and members who repeatedly upload rejected photos are flagged for review.</li>
+<li><b>Message protection:</b> explicit sexual messages are blocked automatically and risky messages are flagged to the reader.</li>
+<li><b>Verification and moderation:</b> optional selfie verification, human moderators, and block and report tools on every profile and chat.</li>
+</ul>
+<h3 id="report"><i class="fa-solid fa-flag"></i> How to report a child-safety concern</h3>
+<ul class="tips">
+<li><b>In the app or website:</b> open the member’s profile or your chat with them, tap <b>Report</b> and choose <b>“' . e(CHILD_SAFETY_REASON) . '”</b> (or “Appears to be under 18”).</li>
+<li><b>By email:</b> ' . ($contact ? '<a href="mailto:' . e($contact) . '">' . e($contact) . '</a>' : 'use the contact address in the app') . ' — include the member’s name or profile link and what you saw. Do not send or forward images of abuse; describe them instead.</li>
+<li><b>If a child is in immediate danger,</b> contact your local police or emergency services first. You can also report directly to the <a href="https://report.cybertip.org/" target="_blank" rel="noopener">NCMEC CyberTipline</a> or the <a href="https://report.iwf.org.uk/" target="_blank" rel="noopener">Internet Watch Foundation</a>.</li>
+</ul>
+<h3 id="response"><i class="fa-solid fa-gavel"></i> How we respond</h3>
+<ul class="tips">
+<li>Child-safety reports are treated as urgent: the reported member’s photos are hidden immediately and our moderators are alerted.</li>
+<li>When we obtain knowledge of CSAM or CSAE, we remove the content, permanently ban the accounts involved and prevent them from returning.</li>
+<li>We report confirmed child sexual abuse material to the National Center for Missing &amp; Exploited Children (NCMEC) and to the relevant regional and national authorities, including law enforcement in Tanzania and in the country concerned, and we preserve the information required by law.</li>
+<li>We cooperate fully with law-enforcement requests made through proper legal channels.</li>
+</ul>
+<h3 id="compliance"><i class="fa-solid fa-scale-balanced"></i> Legal compliance</h3>
+<p>' . e(site()) . ' complies with applicable child-safety laws and regulations, and with the Google Play Child Safety Standards policy. These standards form part of our <a href="?page=terms">Terms of Service</a>.</p>
+<h3 id="contact"><i class="fa-solid fa-envelope"></i> Child-safety point of contact</h3>
+<p>Our designated contact for child-safety and CSAM-prevention matters is ' . ($contact ? '<a href="mailto:' . e($contact) . '">' . e($contact) . '</a>' : 'available through the contact address in the app') . ' (SKY TANZANIA TECHNOLOGY, Dar es Salaam, Tanzania).</p>');
+}
 function page_safety()
 {
     static_page('Safety tips', '<p class="lead">Your safety matters. Most members are here for the right reasons, but please keep these tips in mind.</p>
@@ -1407,7 +1469,7 @@ function page_terms()
     static_page('Terms of Service', '<p class="muted">Last updated ' . date('F j, Y') . '. Site owners: review and adapt these terms to your local laws.</p>
 <h3>1. Eligibility</h3><p>You must be at least 18 years old (or the age of majority where you live) to use ' . e(site()) . '. Accounts of minors will be removed.</p>
 <h3>2. Your account</h3><p>You are responsible for the information you provide and for keeping your password secure. One account per person. Profiles must represent a real person and use your own photos.</p>
-<h3>3. Acceptable use</h3><p>You agree not to harass, threaten, defraud or impersonate others; not to post nudity, hate speech or illegal content; not to solicit money; and not to use the service for commercial advertising or spam.</p>
+<h3>3. Acceptable use</h3><p><b>Child sexual abuse and exploitation is strictly prohibited</b> and is reported to the authorities — see our <a href="?page=child_safety">Child Safety Standards</a>. You agree not to harass, threaten, defraud or impersonate others; not to post nudity, hate speech or illegal content; not to solicit money; and not to use the service for commercial advertising or spam.</p>
 <h3>4. Premium</h3><p>Premium memberships grant extra features for the period purchased. Premium is activated after payment is confirmed.</p>
 <h3>5. Moderation</h3><p>We may remove content or suspend accounts that break these terms, with or without notice.</p>
 <h3>6. Disclaimer</h3><p>We do not conduct criminal background checks and are not responsible for the conduct of members on or off the platform. Use good judgment and follow our Safety tips.</p>
@@ -2188,14 +2250,14 @@ function page_admin()
 <?php
     } elseif ($tab === 'reports') {
         $st = ($_GET['s'] ?? 'open') === 'all' ? '' : "WHERE r.status='open'";
-        $list = rows("SELECT r.*, a.name AS rname, b.name AS dname, b.status AS dstatus, b.photo AS dphoto, b.id AS did FROM reports r LEFT JOIN users a ON a.id=r.reporter_id LEFT JOIN users b ON b.id=r.reported_id $st ORDER BY r.id DESC LIMIT 200");
+        $list = rows("SELECT r.*, a.name AS rname, b.name AS dname, b.status AS dstatus, b.photo AS dphoto, b.id AS did FROM reports r LEFT JOIN users a ON a.id=r.reporter_id LEFT JOIN users b ON b.id=r.reported_id $st ORDER BY (r.reason IN (" . db()->quote(CHILD_SAFETY_REASON) . ", 'Appears to be under 18')) DESC, r.id DESC LIMIT 200");
         ?>
   <p class="mb"><a href="?page=admin&tab=reports" class="<?= $st ? 'b' : '' ?>">Open</a> · <a href="?page=admin&tab=reports&s=all">All reports</a></p>
   <?php if (!$list) { empty_state('fa-flag', 'No open reports', 'Great — the community is behaving.'); } else { ?>
   <div class="card nopad"><div class="table-wrap"><table class="table"><thead><tr><th>Reported member</th><th>Reason</th><th>Reported by</th><th>Date</th><th>Status</th><th>Actions</th></tr></thead><tbody>
   <?php foreach ($list as $r): ?>
     <tr><td><?php if ($r['did']): ?><a href="?page=profile&id=<?= (int)$r['did'] ?>"><img class="av av-sm" src="<?= e(avatar(['id' => $r['did'], 'name' => $r['dname'], 'photo' => $r['dphoto']])) ?>" alt=""> <b><?= e($r['dname']) ?></b></a> <small class="muted">(<?= e($r['dstatus']) ?>)</small><?php else: ?><span class="muted">Deleted</span><?php endif; ?></td>
-      <td><b><?= e($r['reason']) ?></b><?= $r['details'] ? '<br><small class="muted">' . nl2br(e($r['details'])) . '</small>' : '' ?></td>
+      <td><?= in_array($r['reason'], [CHILD_SAFETY_REASON, 'Appears to be under 18'], true) ? '<span class="status s-banned">URGENT</span> ' : '' ?><b><?= e($r['reason']) ?></b><?= $r['details'] ? '<br><small class="muted">' . nl2br(e($r['details'])) . '</small>' : '' ?></td>
       <td><?= e($r['rname'] ?: '—') ?></td><td><small><?= e(date('M j, Y H:i', strtotime($r['created_at']))) ?></small></td>
       <td><span class="status s-<?= e($r['status']) ?>"><?= e($r['status']) ?></span></td>
       <td class="acts"><?php if ($r['status'] === 'open'): ?><?= $btn('admin_report', $r['id'], 'ban', 'Ban member', 'btn-danger', 'Ban this member?') ?><?= $btn('admin_report', $r['id'], 'resolve', 'Resolve', 'btn-ok') ?><?= $btn('admin_report', $r['id'], 'dismiss', 'Dismiss') ?><?php endif; ?></td></tr>

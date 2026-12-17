@@ -163,6 +163,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Column(children: [
             ListTile(leading: const Icon(Icons.health_and_safety_outlined), title: const Text('Safety tips'), onTap: () => _open('safety')),
+            ListTile(
+              leading: const Icon(Icons.child_care_rounded),
+              title: const Text('Child Safety Standards'),
+              subtitle: const Text('Report child-safety concerns from any profile or chat → Report'),
+              onTap: () => _open('child_safety'),
+            ),
             ListTile(leading: const Icon(Icons.description_outlined), title: const Text('Terms of Service'), onTap: () => _open('terms')),
             ListTile(leading: const Icon(Icons.privacy_tip_outlined), title: const Text('Privacy Policy'), onTap: () => _open('privacy')),
             if (asStr(s.config['contact_email']) != null)

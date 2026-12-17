@@ -338,6 +338,7 @@ class _GuestMe extends StatelessWidget {
             Wrap(alignment: WrapAlignment.center, spacing: 6, children: [
               TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=safety'), mode: LaunchMode.externalApplication), child: const Text('Safety tips', style: TextStyle(color: Colors.white70))),
               TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=terms'), mode: LaunchMode.externalApplication), child: const Text('Terms', style: TextStyle(color: Colors.white70))),
+              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=child_safety'), mode: LaunchMode.externalApplication), child: const Text('Child safety', style: TextStyle(color: Colors.white70))),
               TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=privacy'), mode: LaunchMode.externalApplication), child: const Text('Privacy', style: TextStyle(color: Colors.white70))),
             ]),
           ]),

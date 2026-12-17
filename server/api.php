@@ -9,7 +9,8 @@
  *  Route: api.php?r=<route>               e.g. api.php?r=auth/login
  * ===================================================================== */
 
-define('API_VERSION', '1.0.0');
+define('API_VERSION', '1.1.0');
+define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
 define('SCHEMA_REV', '3.0.0');
 define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('MAX_PHOTOS', 9);
@@ -31,7 +32,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') { http_response_code(204);
 
 if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
 foreach (['DB_HOST' => 'localhost', 'DB_NAME' => '', 'DB_USER' => '', 'DB_PASS' => '', 'SITE_URL' => '', 'MODERATION_PROVIDER' => 'none',
-             'SIGHTENGINE_USER' => '', 'SIGHTENGINE_SECRET' => '', 'OPENAI_API_KEY' => '', 'MODERATION_STRICT' => true,
+             'SIGHTENGINE_USER' => '', 'SIGHTENGINE_SECRET' => '', 'SAFETY_CONTACT_EMAIL' => '', 'OPENAI_API_KEY' => '', 'MODERATION_STRICT' => true,
              'GOOGLE_PLAY_PACKAGE' => 'tz.co.salesmaster.zaventra', 'GOOGLE_SERVICE_ACCOUNT_FILE' => '', 'GOOGLE_RTDN_KEY' => '',
              'GP_API_BASE' => 'https://androidpublisher.googleapis.com/androidpublisher/v3', 'GP_OAUTH_URL' => 'https://oauth2.googleapis.com/token'] as $k => $v) {
     if (!defined($k)) define($k, $v);
@@ -258,7 +259,7 @@ function opts()
         'religion' => ['Christian', 'Muslim', 'Hindu', 'Buddhist', 'Jewish', 'Spiritual', 'Agnostic', 'Atheist', 'Other', 'Prefer not to say'],
         'smoking' => ['Never', 'Socially', 'Regularly', 'Trying to quit'],
         'drinking' => ['Never', 'Socially', 'Regularly'],
-        'report_reason' => ['Fake profile or scam', 'Asking for money', 'Inappropriate photos', 'Harassment or abusive messages', 'Appears to be under 18', 'Spam or advertising', 'Other'],
+        'report_reason' => ['Fake profile or scam', 'Asking for money', 'Inappropriate photos', 'Harassment or abusive messages', 'Appears to be under 18', 'Child safety concern (abuse or exploitation of a minor)', 'Spam or advertising', 'Other'],
     ];
 }
 function pick($k, $v)
@@ -729,6 +730,27 @@ function gp_sync($userId, $productId, $token, $orderId = '')
     return ['active', 'Welcome to Premium! 👑 Active until ' . gmdate('j M Y', $expiry) . '.'];
 }
 
+/* ---------------- CHILD SAFETY (CSAE) ESCALATION ----------------
+ * Child-safety reports are urgent: the reported member's photos are hidden at once,
+ * every admin is alerted and the designated child-safety contact is emailed. */
+function child_safety_escalate($reportedId, $reporterId, $reason, $details)
+{
+    $csae = $reason === CHILD_SAFETY_REASON;
+    if ($csae) {
+        q("UPDATE photos SET status='pending', mod_note='Hidden pending child-safety review' WHERE user_id=? AND status='approved'", [$reportedId]);
+        q("UPDATE users SET photo=NULL WHERE id=?", [$reportedId]);
+    }
+    $msg = ($csae ? 'URGENT child-safety report' : 'Possible under-18 member reported') . ' about member #' . (int)$reportedId . ' (reported by #' . (int)$reporterId . ')';
+    foreach (rows("SELECT id FROM users WHERE role='admin'") as $ad) notify($ad['id'], 'system', $reportedId, $msg);
+    $to = SAFETY_CONTACT_EMAIL !== '' ? SAFETY_CONTACT_EMAIL : setting('contact_email');
+    if ($to) {
+        $host = preg_replace('/^www\./', '', preg_replace('/:\d+$/', '', parse_url(SITE_URL, PHP_URL_HOST) ?: ($_SERVER['HTTP_HOST'] ?? 'localhost')));
+        @mail($to, '=?UTF-8?B?' . base64_encode('[ZAVENTRA] ' . $msg) . '?=',
+            $msg . "\n\nReason: " . $reason . "\nDetails: " . $details . "\n\nReview now in Admin → Reports. Confirmed child sexual abuse material must be removed and reported to NCMEC (report.cybertip.org) and the relevant national authorities.",
+            "From: ZAVENTRA Safety <no-reply@" . $host . ">\r\nContent-Type: text/plain; charset=UTF-8\r\n");
+    }
+}
+
 function msg_json($m, $meId) { return ['id' => (int)$m['id'], 'mine' => (int)$m['sender_id'] === (int)$meId, 'body' => $m['body'], 'ts' => iso($m['created_at']), 'flag' => $m['flag'], 'read' => (bool)$m['is_read']]; }
 
 /* =====================================================================
@@ -1073,11 +1095,12 @@ case 'report':
     $me = auth_user(); $id = inp_int('id'); $reason = pick('report_reason', inp('reason'));
     if (!$id || !$reason || $id === (int)$me['id']) fail('Please choose a reason.');
     q("INSERT INTO reports (reporter_id, reported_id, reason, details) VALUES (?,?,?,?)", [$me['id'], $id, $reason, clean(inp('details', ''), 2000)]);
+    if ($reason === CHILD_SAFETY_REASON || $reason === 'Appears to be under 18') child_safety_escalate($id, $me['id'], $reason, clean(inp('details', ''), 2000));
     if (inp_bool('block')) {
         q("INSERT IGNORE INTO blocks (blocker_id, blocked_id) VALUES (?,?)", [$me['id'], $id]);
         q("DELETE FROM matches WHERE user1=? AND user2=?", [min($me['id'], $id), max($me['id'], $id)]);
     }
-    ok(['message' => 'Thank you. Our safety team will review this report.']);
+    ok(['message' => $reason === CHILD_SAFETY_REASON ? 'Thank you. This child-safety report is being treated as urgent and the member’s photos have been hidden while we review it.' : 'Thank you. Our safety team will review this report.']);
 
 case 'unmatch':
     $me = auth_user(); $id = inp_int('id');
