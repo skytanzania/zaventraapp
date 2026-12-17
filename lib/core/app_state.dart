@@ -134,6 +134,7 @@ class AppState extends ChangeNotifier {
   Future<void> loadConfig() async {
     try {
       config = await Api.get('config');
+      notifyListeners();
     } catch (_) {}
   }
 

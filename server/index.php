@@ -14,7 +14,7 @@ if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
 foreach (['DB_HOST' => 'localhost', 'DB_NAME' => '', 'DB_USER' => '', 'DB_PASS' => '', 'SITE_URL' => '', 'MODERATION_PROVIDER' => 'none',
              'SIGHTENGINE_USER' => '', 'SIGHTENGINE_SECRET' => '', 'SAFETY_CONTACT_EMAIL' => '', 'OPENAI_API_KEY' => '', 'MODERATION_STRICT' => true,
              'GOOGLE_SERVICE_ACCOUNT_FILE' => '', 'GP_OAUTH_URL' => 'https://oauth2.googleapis.com/token', 'FIREBASE_PROJECT_ID' => '', 'FIREBASE_SERVICE_ACCOUNT_FILE' => '',
-             'FCM_API_BASE' => 'https://fcm.googleapis.com/v1'] as $k => $v) {
+             'FCM_API_BASE' => 'https://fcm.googleapis.com/v1', 'GOOGLE_WEB_CLIENT_ID' => '', 'GOOGLE_TOKENINFO_URL' => 'https://oauth2.googleapis.com/tokeninfo'] as $k => $v) {
     if (!defined($k)) define($k, $v);
 }
 define('APP_NAME', 'ZAVENTRA');
@@ -729,7 +729,12 @@ function json_out($d) { header('Content-Type: application/json; charset=utf-8');
 function msg_json($m, $meId)
 {
     if (msg_sealed($m, $meId)) $html = '<b>⏳ Time capsule</b><br>Sealed until ' . e(date('M j, Y H:i', strtotime($m['unlock_at']))) . '. No peeking!';
-    elseif (($m['kind'] ?? '') === 'duel') $html = '<b>⚔️ This or That duel</b><br>Play it in the ZAVENTRA app.';
+    elseif (($m['kind'] ?? '') === 'duel') {
+        $d = row("SELECT * FROM duels WHERE id=?", [(int)$m['ref_id']]);
+        $on = $d ? (string)val("SELECT name FROM users WHERE id=?", [(int)$d['a_id'] === (int)$meId ? $d['b_id'] : $d['a_id']]) : '';
+        list($st, $btn) = $d ? duel_state($d, $meId, $on) : ['Duel no longer available', ''];
+        $html = '<div class="duel-card"><b>⚔️ This or That</b><span>' . $st . '</span>' . ($btn ? '<a class="btn btn-sm duel-btn" href="?page=duel&id=' . (int)$m['ref_id'] . '">' . $btn . '</a>' : '') . '</div>';
+    }
     else $html = (!empty($m['unlock_at']) ? '<small>⏳ Time capsule' . (strtotime($m['unlock_at']) > time() ? ' · opens ' . e(date('M j', strtotime($m['unlock_at']))) : '') . '</small><br>' : '') . nl2br(e($m['body']));
     return ['id' => (int)$m['id'], 'mine' => (int)$m['sender_id'] === (int)$meId, 'html' => $html, 'ts' => strtotime($m['created_at']) * 1000, 'flag' => $m['flag'] ?? null];
 }
@@ -805,13 +810,38 @@ if (isset($_GET['ajax'])) {
         $firstUnread = !val("SELECT 1 FROM messages WHERE sender_id=? AND receiver_id=? AND is_read=0", [$u['id'], $to]);
         $flag = scan_message($body);
         if ($flag === 'blocked') json_out(['ok' => false, 'error' => 'Keep it respectful — explicit messages are not allowed on ' . site() . '.']);
-        q("INSERT INTO messages (sender_id, receiver_id, body, flag) VALUES (?,?,?,?)", [$u['id'], $to, $body, $flag]);
+        $days = (int)($_POST['capsule_days'] ?? 0);
+        $unlock = in_array($days, [1, 3, 7, 30, 365], true) ? date('Y-m-d H:i:s', time() + $days * 86400) : null;
+        q("INSERT INTO messages (sender_id, receiver_id, body, flag, kind, unlock_at) VALUES (?,?,?,?,?,?)", [$u['id'], $to, $body, $flag, $unlock ? 'capsule' : null, $unlock]);
         $m = row("SELECT * FROM messages WHERE id=?", [db()->lastInsertId()]);
-        push_user($to, $u['name'], $flag ? 'New message' : mb_substr($body, 0, 140), ['type' => 'message', 'from' => (string)$u['id']]);
+        push_user($to, $unlock ? '⏳ ' . $u['name'] . ' sent you a time capsule' : $u['name'], $unlock ? 'It opens in ' . $days . ' day' . ($days === 1 ? '' : 's') . '. No peeking!' : ($flag ? 'New message' : mb_substr($body, 0, 140)),
+            ['type' => 'message', 'from' => (string)$u['id']]);
         if ($firstUnread && $t['email_notify'] && !online($t)) {
             send_mail($t['email'], $u['name'] . ' sent you a message on ' . site(), '<p>Hi ' . e($t['name']) . ',</p><p>You have a new message from <b>' . e($u['name']) . '</b>.</p><p><a href="' . e(base_url()) . '?page=chat&id=' . (int)$u['id'] . '" style="background:#e11d74;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;display:inline-block">Read message</a></p>');
         }
         json_out(['ok' => true, 'msg' => msg_json($m, $u['id'])]);
+    }
+
+    if ($a === 'duel_start') {
+        $to = (int)($_POST['to'] ?? 0);
+        $t = row("SELECT * FROM users WHERE id=? AND status='active'", [$to]);
+        if (!$t || $to === (int)$u['id'] || !can_message($u, $to)) json_out(['ok' => false, 'error' => 'You cannot challenge this member.']);
+        if (messages_left($u) === 0) { $fl = (int)setting('free_message_limit', 4); json_out(['ok' => false, 'limit' => true, 'error' => "You've used your $fl free messages. Go Premium for unlimited chats, duels and full matching."]); }
+        $open = val("SELECT id FROM duels WHERE ((a_id=? AND b_id=?) OR (a_id=? AND b_id=?)) AND done_at IS NULL AND created_at > NOW() - INTERVAL 7 DAY ORDER BY id DESC LIMIT 1", [$u['id'], $to, $to, $u['id']]);
+        if ($open) json_out(['ok' => false, 'error' => 'You already have a duel in progress with ' . $t['name'] . '. Finish it first!', 'duel' => (int)$open]);
+        $idx = range(0, count(this_or_that()) - 1); shuffle($idx);
+        q("INSERT INTO duels (a_id, b_id, qs) VALUES (?,?,?)", [$u['id'], $to, implode(',', array_slice($idx, 0, 5))]);
+        $did = (int)db()->lastInsertId();
+        q("INSERT INTO messages (sender_id, receiver_id, body, kind, ref_id) VALUES (?,?,?,?,?)", [$u['id'], $to, '⚔️ This or That — I challenged you to a duel!', 'duel', $did]);
+        notify($to, 'duel', $u['id']);
+        json_out(['ok' => true, 'duel' => $did]);
+    }
+
+    if ($a === 'location') {
+        $lat = (float)($_POST['lat'] ?? 0); $lng = (float)($_POST['lng'] ?? 0);
+        if ($lat < -90 || $lat > 90 || $lng < -180 || $lng > 180 || ($lat == 0 && $lng == 0)) json_out(['ok' => false, 'error' => 'Location not available.']);
+        q("UPDATE users SET lat=?, lng=? WHERE id=?", [round($lat, 4), round($lng, 4), $u['id']]);
+        json_out(['ok' => true]);
     }
 
     if ($a === 'poll') {
@@ -839,10 +869,10 @@ if (isset($_GET['ajax'])) {
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     $a = (string)$_POST['action'];
     if (!csrf_ok()) { flash('Your session expired. Please try again.', 'error'); back(); }
-    $guest = ['register', 'login', 'forgot', 'reset'];
+    $guest = ['register', 'login', 'forgot', 'reset', 'google', 'google_finish'];
     $u = me();
     if (!in_array($a, $guest, true) && !$u) redirect('?page=login');
-    if (strpos($a, 'admin_') === 0 && !is_admin()) redirect('?page=discover');
+    if (strpos($a, 'admin_') === 0 && !is_admin()) redirect('?page=people');
     $fn = 'act_' . preg_replace('/[^a-z_]/', '', $a);
     if (function_exists($fn)) $fn($u);
     back();
@@ -900,11 +930,79 @@ function act_login($u)
         $_SESSION['uid'] = (int)$usr['id'];
         unset($_SESSION['old']);
         q("UPDATE users SET last_active=NOW(), last_ip=? WHERE id=?", [ip(), $usr['id']]);
-        redirect('?page=discover');
+        redirect('?page=people');
     }
     q("INSERT INTO login_attempts (ip, attempts, last_at) VALUES (?, 1, NOW()) ON DUPLICATE KEY UPDATE attempts=IF(last_at < NOW() - INTERVAL 15 MINUTE, 1, attempts+1), last_at=NOW()", [ip()]);
     flash('Incorrect email or password.', 'error');
     redirect('?page=login');
+}
+
+
+function act_google($u)
+{
+    if (GOOGLE_WEB_CLIENT_ID === '') { flash('Google sign-in is not set up yet.', 'error'); redirect('?page=login'); }
+    $g = google_verify((string)($_POST['credential'] ?? ''));
+    if (!$g) { flash('Google sign-in could not be verified. Please try again.', 'error'); redirect('?page=login'); }
+    $email = strtolower(trim($g['email'])); $sub = (string)$g['sub'];
+    $usr = row("SELECT * FROM users WHERE google_sub=?", [$sub]) ?: row("SELECT * FROM users WHERE email=?", [$email]);
+    if ($usr) {
+        if ($usr['status'] === 'banned') { flash('Your account has been suspended.', 'error'); redirect('?page=login'); }
+        if (empty($usr['google_sub'])) q("UPDATE users SET google_sub=? WHERE id=?", [$sub, $usr['id']]);
+        session_regenerate_id(true);
+        $_SESSION['uid'] = (int)$usr['id'];
+        q("UPDATE users SET last_active=NOW(), last_ip=? WHERE id=?", [ip(), $usr['id']]);
+        redirect('?page=people');
+    }
+    if (setting('allow_registration', '1') !== '1') { flash('New registrations are temporarily closed.', 'error'); redirect('?page=login'); }
+    $_SESSION['gpending'] = ['sub' => $sub, 'email' => $email, 'name' => (string)($g['given_name'] ?? ($g['name'] ?? '')), 'exp' => time() + 1800];
+    redirect('?page=google_finish');
+}
+
+function act_google_finish($u)
+{
+    $gp = $_SESSION['gpending'] ?? null;
+    if (!$gp || $gp['exp'] < time()) { unset($_SESSION['gpending']); flash('Please continue with Google again.', 'error'); redirect('?page=login'); }
+    $_SESSION['old'] = $_POST; unset($_SESSION['old']['csrf']);
+    $name = trim(strip_tags((string)($_POST['name'] ?? '')));
+    $gender = pick('gender', $_POST['gender'] ?? ''); $lf = pick('looking_for', $_POST['looking_for'] ?? '');
+    $dob = (string)($_POST['dob'] ?? ''); $country = (string)($_POST['country'] ?? ''); $city = trim(strip_tags((string)($_POST['city'] ?? '')));
+    $err = [];
+    if (mb_strlen($name) < 2 || mb_strlen($name) > 60) $err[] = 'Please enter your first name (2–60 characters).';
+    if (!$gender || !$lf) $err[] = 'Please tell us your gender and who you would like to meet.';
+    $d = DateTime::createFromFormat('Y-m-d', $dob); $ag = ($d && $d->format('Y-m-d') === $dob) ? age($dob) : null;
+    if ($ag === null || $ag < 18 || $ag > 100) $err[] = 'You must be at least 18 years old to join.';
+    if (!in_array($country, countries(), true)) $err[] = 'Please select your country.';
+    if (empty($_POST['agree'])) $err[] = 'Please confirm that you are 18+ and accept the Terms.';
+    if (!$err && val("SELECT id FROM users WHERE email=? OR google_sub=?", [$gp['email'], $gp['sub']])) $err[] = 'This Google account already has a profile. Please continue with Google again.';
+    if ($err) { foreach ($err as $m) flash($m, 'error'); redirect('?page=google_finish'); }
+    $role = ((int)val("SELECT COUNT(*) FROM users")) === 0 ? 'admin' : 'user';
+    q("INSERT INTO users (email, password, name, gender, looking_for, dob, country, city, role, pref_age_min, pref_age_max, last_active, last_ip, google_sub) VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW(),?,?)",
+        [$gp['email'], password_hash(bin2hex(random_bytes(24)), PASSWORD_DEFAULT), $name, $gender, $lf, $dob, $country, mb_substr($city, 0, 80), $role, max(18, $ag - 8), min(99, $ag + 10), ip(), $gp['sub']]);
+    $id = (int)db()->lastInsertId();
+    unset($_SESSION['gpending'], $_SESSION['old']);
+    session_regenerate_id(true);
+    $_SESSION['uid'] = $id;
+    flash('Welcome to ' . site() . ', ' . $name . '! Add a few great photos so people can find you.');
+    redirect('?page=edit&welcome=1');
+}
+
+function act_duel_answer($u)
+{
+    $d = row("SELECT * FROM duels WHERE id=? AND (a_id=? OR b_id=?)", [(int)($_POST['id'] ?? 0), $u['id'], $u['id']]);
+    if (!$d) { flash('Duel not found.', 'error'); redirect('?page=messages'); }
+    $n = count(explode(',', $d['qs'])); $ans = '';
+    for ($i = 0; $i < $n; $i++) $ans .= (($_POST['q' . $i] ?? '') === 'B') ? 'B' : ((($_POST['q' . $i] ?? '') === 'A') ? 'A' : '?');
+    if (strpos($ans, '?') !== false) { flash('Pick one side for every question.', 'error'); redirect('?page=duel&id=' . (int)$d['id']); }
+    $col = (int)$d['a_id'] === (int)$u['id'] ? 'a_ans' : 'b_ans';
+    if ($d[$col] === null) {
+        q("UPDATE duels SET $col=? WHERE id=?", [$ans, $d['id']]);
+        $d = row("SELECT * FROM duels WHERE id=?", [$d['id']]);
+        if ($d['a_ans'] !== null && $d['b_ans'] !== null && !$d['done_at']) {
+            q("UPDATE duels SET done_at=NOW() WHERE id=?", [$d['id']]);
+            notify((int)$d['a_id'] === (int)$u['id'] ? $d['b_id'] : $d['a_id'], 'duel_done', $u['id']);
+        }
+    }
+    redirect('?page=duel&id=' . (int)$d['id']);
 }
 
 function act_forgot($u)
@@ -1253,11 +1351,11 @@ if ($page === 'logout') {
     if (hash_equals(csrf(), (string)($_GET['t'] ?? ''))) { $_SESSION = []; session_regenerate_id(true); flash('You have been logged out. See you soon!', 'info'); }
     redirect('?page=home');
 }
-$PUBLIC = ['home', 'login', 'register', 'forgot', 'reset', 'terms', 'privacy', 'safety', 'child_safety'];
-$PRIVATE = ['discover', 'search', 'profile', 'edit', 'matches', 'messages', 'chat', 'likes', 'notifications', 'premium', 'settings', 'admin'];
-if ($page === '') $page = me() ? 'discover' : 'home';
-if (me() && in_array($page, ['home', 'login', 'register', 'forgot'], true)) redirect('?page=discover');
-if (in_array($page, $PRIVATE, true)) { require_login(); if ($page === 'admin' && !is_admin()) redirect('?page=discover'); }
+$PUBLIC = ['home', 'login', 'register', 'forgot', 'reset', 'terms', 'privacy', 'safety', 'child_safety', 'google_finish'];
+$PRIVATE = ['people', 'discover', 'search', 'profile', 'edit', 'matches', 'messages', 'chat', 'likes', 'notifications', 'premium', 'settings', 'admin', 'duel'];
+if ($page === '') $page = me() ? 'people' : 'home';
+if (me() && in_array($page, ['home', 'login', 'register', 'forgot', 'google_finish'], true)) redirect('?page=people');
+if (in_array($page, $PRIVATE, true)) { require_login(); if ($page === 'admin' && !is_admin()) redirect('?page=people'); }
 if (!in_array($page, array_merge($PUBLIC, $PRIVATE), true)) { http_response_code(404); $page = '404'; }
 $fn = 'page_' . ($page === '404' ? 'notfound' : $page);
 $fn();
@@ -1286,6 +1384,7 @@ function layout_top($title, $active = '')
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<script>(function(){try{var t=localStorage.getItem('zv-theme')||'system';var d=t==='dark'||(t==='system'&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');}catch(e){}})();</script>
 <style><?php css(); ?></style>
 </head>
 <body class="<?= $u ? 'app' : 'public' ?>">
@@ -1294,14 +1393,15 @@ function layout_top($title, $active = '')
     <a class="logo" href="./"><span class="mark"><i class="fa-solid fa-heart"></i></span><?= e(site()) ?></a>
     <?php if ($u): ?>
       <nav class="navlinks">
+        <?= $nav('people', 'fa-users', 'People') ?>
         <?= $nav('discover', 'fa-fire', 'Discover') ?>
-        <?= $nav('search', 'fa-magnifying-glass', 'Search') ?>
         <?= $nav('matches', 'fa-heart', 'Matches') ?>
         <?= $nav('messages', 'fa-comment-dots', 'Messages', $badge('msgs', $um)) ?>
         <?= $nav('likes', 'fa-star', 'Likes') ?>
       </nav>
       <div class="nav-right">
         <?php if (!premium($u)): ?><a class="btn btn-gold btn-sm hide-sm" href="?page=premium"><i class="fa-solid fa-crown"></i> Go Premium</a><?php endif; ?>
+        <button type="button" class="nav-ico theme-btn" title="Light / dark mode" aria-label="Light or dark mode"><i class="fa-solid fa-moon"></i></button>
         <a class="nav-ico" href="?page=notifications" title="Notifications"><i class="fa-solid fa-bell"></i><?= $badge('notifs', $un) ?></a>
         <details class="dropdown">
           <summary><img class="av" src="<?= e(avatar($u)) ?>" alt=""></summary>
@@ -1324,6 +1424,7 @@ function layout_top($title, $active = '')
         <a href="./#features">Features</a><a href="./#how">How it works</a><a href="?page=safety">Safety</a>
       </nav>
       <div class="nav-right">
+        <button type="button" class="nav-ico theme-btn" title="Light / dark mode" aria-label="Light or dark mode"><i class="fa-solid fa-moon"></i></button>
         <a class="btn btn-ghost btn-sm" href="?page=login">Log in</a>
         <a class="btn btn-primary btn-sm" href="?page=register">Join free</a>
       </div>
@@ -1342,11 +1443,11 @@ function layout_bottom($active = '')
     if ($u):
         $um = (int)val("SELECT COUNT(*) FROM messages WHERE receiver_id=? AND is_read=0", [$u['id']]); ?>
 <nav class="bottomnav">
+  <a href="?page=people" class="<?= $active === 'people' ? 'active' : '' ?>"><i class="fa-solid fa-users"></i><span>People</span></a>
   <a href="?page=discover" class="<?= $active === 'discover' ? 'active' : '' ?>"><i class="fa-solid fa-fire"></i><span>Discover</span></a>
-  <a href="?page=search" class="<?= $active === 'search' ? 'active' : '' ?>"><i class="fa-solid fa-magnifying-glass"></i><span>Search</span></a>
   <a href="?page=likes" class="<?= $active === 'likes' ? 'active' : '' ?>"><i class="fa-solid fa-star"></i><span>Likes</span></a>
-  <a href="?page=matches" class="<?= $active === 'matches' ? 'active' : '' ?>"><i class="fa-solid fa-heart"></i><span>Matches</span></a>
   <a href="?page=messages" class="<?= $active === 'messages' ? 'active' : '' ?>"><i class="fa-solid fa-comment-dots"></i><span>Chats</span><span class="badge" data-badge="msgs"<?= $um ? '' : ' style="display:none"' ?>><?= $um ?></span></a>
+  <a href="?page=profile&id=<?= (int)$u['id'] ?>" class="<?= $active === 'me' ? 'active' : '' ?>"><i class="fa-solid fa-user"></i><span>Me</span></a>
 </nav>
     <?php else: ?>
 <footer class="footer">
@@ -1367,24 +1468,120 @@ function layout_bottom($active = '')
 <?php
 }
 
-function user_card($c, $me, $extra = '', $blur = false)
+function country_code($c)
+{
+    static $m = null;
+    if ($m === null) $m = array_combine(countries(), explode('|', 'AF|AL|DZ|AD|AO|AG|AR|AM|AU|AT|AZ|BS|BH|BD|BB|BY|BE|BZ|BJ|BT|BO|BA|BW|BR|BN|BG|BF|BI|CV|KH|CM|CA|CF|TD|CL|CN|CO|KM|CG|CR|CI|HR|CU|CY|CZ|CD|DK|DJ|DM|DO|EC|EG|SV|GQ|ER|EE|SZ|ET|FJ|FI|FR|GA|GM|GE|DE|GH|GR|GD|GT|GN|GW|GY|HT|HN|HK|HU|IS|IN|ID|IR|IQ|IE|IL|IT|JM|JP|JO|KZ|KE|KI|XK|KW|KG|LA|LV|LB|LS|LR|LY|LI|LT|LU|MG|MW|MY|MV|ML|MT|MH|MR|MU|MX|FM|MD|MC|MN|ME|MA|MZ|MM|NA|NR|NP|NL|NZ|NI|NE|NG|KP|MK|NO|OM|PK|PW|PS|PA|PG|PY|PE|PH|PL|PT|PR|QA|RO|RU|RW|KN|LC|VC|WS|SM|ST|SA|SN|RS|SC|SL|SG|SK|SI|SB|SO|ZA|KR|SS|ES|LK|SD|SR|SE|CH|SY|TW|TJ|TZ|TH|TL|TG|TO|TT|TN|TR|TM|TV|UG|UA|AE|GB|US|UY|UZ|VU|VA|VE|VN|YE|ZM|ZW'));
+    return $c && isset($m[$c]) ? $m[$c] : null;
+}
+function thumb_file($f)
+{
+    static $made = 0;
+    if (!$f || strpos($f, '/') !== false || strpos($f, '..') !== false) return null;
+    $t = 't_' . preg_replace('/\.\w+$/', '', $f) . '.jpg';
+    if (is_file(UPLOAD_DIR . $t)) return $t;
+    if ($made >= 12 || !function_exists('imagecreatefromstring') || !is_file(UPLOAD_DIR . $f)) return null;
+    $made++;
+    $src = @imagecreatefromstring(file_get_contents(UPLOAD_DIR . $f));
+    if (!$src) return null;
+    $w = imagesx($src); $h = imagesy($src); $sc = min(1, 480 / max(1, $w));
+    $nw = max(1, (int)round($w * $sc)); $nh = max(1, (int)round($h * $sc));
+    $dst = imagecreatetruecolor($nw, $nh);
+    imagecopyresampled($dst, $src, 0, 0, 0, 0, $nw, $nh, $w, $h);
+    $ok = imagejpeg($dst, UPLOAD_DIR . $t, 78);
+    imagedestroy($src); imagedestroy($dst);
+    return $ok ? $t : null;
+}
+function compat($me, $u, $km = null)
+{
+    $s = 30.0;
+    if ((int)($me['id'] ?? 0) > 0) {
+        $lf = $me['looking_for'] ?? 'everyone';
+        if ($lf === 'everyone' || $lf === $u['gender']) $s += 8;
+        if ($u['looking_for'] === 'everyone' || $u['looking_for'] === ($me['gender'] ?? '')) $s += 8;
+        $a = age($u['dob']);
+        if ($a !== null && $a >= (int)($me['pref_age_min'] ?? 18) && $a <= (int)($me['pref_age_max'] ?? 99)) $s += 6;
+        $ma = age($me['dob'] ?? null);
+        if ($ma !== null && $ma >= (int)$u['pref_age_min'] && $ma <= (int)$u['pref_age_max']) $s += 6;
+        $mine = array_map('mb_strtolower', split_tags($me['interests'] ?? ''));
+        if ($mine) $s += min(12, 4 * count(array_intersect($mine, array_map('mb_strtolower', split_tags($u['interests'])))));
+        if (!empty($me['relationship_goal']) && $me['relationship_goal'] === $u['relationship_goal']) $s += 6;
+        $dna = dna_match($me, $u);
+        if ($dna !== null) $s += ($dna - 40) / 60 * 10;
+        if (!empty($me['country']) && $me['country'] === $u['country']) $s += 3;
+    }
+    if ($km !== null) $s += $km <= 10 ? 10 : ($km <= 50 ? 8 : ($km <= 200 ? 5 : ($km <= 1000 ? 2 : 0)));
+    $la = !empty($u['last_active']) ? strtotime($u['last_active']) : 0;
+    $s += $la > time() - 300 ? 5 : ($la > time() - 86400 ? 3 : ($la > time() - 604800 ? 1 : 0));
+    if (!empty($u['photo'])) $s += 2;
+    if (!empty($u['is_verified'])) $s += 2;
+    return (int)max(35, min(99, round($s)));
+}
+function dna_match($a, $b)
+{
+    $x = (string)($a['dna'] ?? ''); $y = (string)($b['dna'] ?? '');
+    $both = 0; $same = 0;
+    for ($i = 0, $n = min(strlen($x), strlen($y)); $i < $n; $i++) {
+        if ($x[$i] !== '0' && $y[$i] !== '0') { $both++; if ($x[$i] === $y[$i]) $same++; }
+    }
+    return $both >= 4 ? (int)round(40 + 60 * $same / $both) : null;
+}
+
+function flag_emoji($cc)
+{
+    if (!$cc || strlen($cc) !== 2) return '🌍';
+    $cc = strtoupper($cc);
+    return mb_chr(0x1F1E6 + ord($cc[0]) - 65) . mb_chr(0x1F1E6 + ord($cc[1]) - 65);
+}
+function thumb_url($u) { $t = $u['photo'] ? thumb_file($u['photo']) : null; return $t ? UPLOAD_URL . rawurlencode($t) : avatar($u); }
+// Status line and button for a This or That duel shown inside a chat.
+function duel_state($d, $meId, $otherName)
+{
+    $j = duel_json($d, $meId);
+    if ($j['done']) return [$j['sync'] . '% in sync', 'See results'];
+    if ($j['mine'] === null) return [(int)$d['a_id'] === (int)$meId ? 'Your turn to play' : e($otherName) . ' challenged you!', 'Play now'];
+    return ['Waiting for ' . e($otherName) . ' to play…', 'View'];
+}
+function google_verify($idToken)
+{
+    if (GOOGLE_WEB_CLIENT_ID === '' || $idToken === '' || !function_exists('curl_init')) return null;
+    list($code, $g) = fcm_http('GET', GOOGLE_TOKENINFO_URL . '?id_token=' . urlencode($idToken));
+    $auds = array_map('trim', explode(',', GOOGLE_WEB_CLIENT_ID));
+    if ($code !== 200 || !is_array($g) || !in_array($g['aud'] ?? '', $auds, true) || !in_array($g['iss'] ?? '', ['accounts.google.com', 'https://accounts.google.com'], true)
+        || (int)($g['exp'] ?? 0) < time() || empty($g['sub']) || empty($g['email']) || !in_array((string)($g['email_verified'] ?? ''), ['true', '1'], true)) return null;
+    return $g;
+}
+
+function user_card($c, $me, $extra = '', $blur = false, $actions = false)
 {
     $a = age($c['dob']);
     $d = $me ? dist_km($me, $c) : null;
+    $score = ($me && !$blur) ? compat($me, $c, $d) : null;
     $href = $blur ? '?page=premium' : '?page=profile&id=' . (int)$c['id'];
+    $img = (!$blur && empty($c['soul_first'])) ? thumb_url($c) : avatar($c);
+    $place = $c['city'] ?: $c['country'];
+    $liked = ($actions && $me) ? (bool)val("SELECT 1 FROM likes WHERE from_id=? AND to_id=? AND type<>'pass'", [$me['id'], $c['id']]) : false;
     ?>
-    <div class="ucard<?= $blur ? ' blur' : '' ?>">
-      <a href="<?= $href ?>" class="ucard-img" style="background-image:url('<?= e(avatar($c)) ?>')">
+    <div class="ucard<?= $blur ? ' blur' : '' ?><?= $actions ? ' has-actions' : '' ?>">
+      <a href="<?= $href ?>" class="ucard-img" style="background-image:url('<?= e($img) ?>')">
+        <?php if ($score !== null): ?><span class="score-badge<?= $score >= 80 ? ' hot' : '' ?>"><i class="fa-solid fa-wand-magic-sparkles"></i> <?= $score ?>% match</span><?php endif; ?>
         <?php if (!$blur && online($c)): ?><span class="dot-on" title="Online now"></span><?php endif; ?>
         <?php if (!$blur && !empty($c['boost_until']) && strtotime($c['boost_until']) > time()): ?><span class="ucard-tag"><i class="fa-solid fa-bolt"></i></span><?php endif; ?>
         <div class="ucard-meta">
           <?php if ($blur): ?><b>Someone special</b><small><i class="fa-solid fa-lock"></i> Premium to reveal</small>
           <?php else: ?>
             <b><?= e($c['name']) ?><?= ($a && !$c['hide_age']) ? ', ' . $a : '' ?> <?= $c['is_verified'] ? '<i class="fa-solid fa-circle-check verified"></i>' : '' ?></b>
-            <small><i class="fa-solid fa-location-dot"></i> <?= e(trim(($c['city'] ? $c['city'] . ', ' : '') . $c['country'])) ?><?= $d !== null ? ' · ' . $d . ' km' : '' ?></small>
+            <small><?= flag_emoji(country_code($c['country'])) ?> <?= e($place ?: 'Somewhere on Earth') ?></small>
+            <?php if ($d !== null): ?><span class="dist-pill"><i class="fa-solid fa-location-arrow"></i> <?= number_format($d) ?> km away</span><?php endif; ?>
           <?php endif; ?>
         </div>
       </a>
+      <?php if ($actions && !$blur): ?>
+      <div class="ucard-actions">
+        <button type="button" class="ua-like<?= $liked ? ' on' : '' ?>" data-like="<?= (int)$c['id'] ?>" data-name="<?= e($c['name']) ?>"<?= $liked ? ' disabled' : '' ?>><i class="fa-<?= $liked ? 'solid' : 'regular' ?> fa-heart"></i> <span><?= $liked ? 'Liked' : 'Like' ?></span></button>
+        <a class="ua-chat" href="?page=chat&id=<?= (int)$c['id'] ?>"><i class="fa-regular fa-comment"></i> Chat</a>
+      </div>
+      <?php endif; ?>
       <?= $extra ?>
     </div>
     <?php
@@ -1493,9 +1690,22 @@ function auth_shell($title, $sub, $content)
     layout_bottom();
 }
 
+function google_button()
+{
+    if (GOOGLE_WEB_CLIENT_ID === '') return '';
+    $cid = e(explode(',', GOOGLE_WEB_CLIENT_ID)[0]);
+    return '<form id="gForm" method="post" style="display:none">' . csrf_field() . '<input type="hidden" name="action" value="google"><input type="hidden" name="credential" id="gCred"></form>'
+        . '<div class="gsi-wrap"><div id="g_id_onload" data-client_id="' . $cid . '" data-callback="zGoogle" data-auto_prompt="false" data-ux_mode="popup"></div>'
+        . '<div class="g_id_signin" data-type="standard" data-size="large" data-theme="outline" data-text="continue_with" data-shape="pill" data-logo_alignment="left" data-width="320"></div></div>'
+        . '<div class="or-sep"><span>or</span></div>'
+        . '<script>function zGoogle(r){document.getElementById("gCred").value=r.credential;document.getElementById("gForm").submit();}</script>'
+        . '<script src="https://accounts.google.com/gsi/client" async defer></script>';
+}
+
 function page_login()
 {
     ob_start(); ?>
+    <?= google_button() ?>
     <form method="post" autocomplete="on">
       <?= csrf_field() ?><input type="hidden" name="action" value="login">
       <div class="field"><label>Email</label><input type="email" name="email" required value="<?= e(old('email')) ?>" autofocus></div>
@@ -1510,6 +1720,7 @@ function page_register()
 {
     $maxDob = date('Y-m-d', strtotime('-18 years'));
     ob_start(); ?>
+    <?= google_button() ?>
     <form method="post" autocomplete="on">
       <?= csrf_field() ?><input type="hidden" name="action" value="register">
       <div class="grid g2">
@@ -1531,6 +1742,148 @@ function page_register()
       <p class="center muted mt">Already a member? <a href="?page=login"><b>Log in</b></a></p>
     </form>
     <?php auth_shell('Join ' . site(), 'It only takes a minute. Free forever.', ob_get_clean());
+}
+
+function page_google_finish()
+{
+    $gp = $_SESSION['gpending'] ?? null;
+    if (!$gp || $gp['exp'] < time()) redirect('?page=login');
+    $maxDob = date('Y-m-d', strtotime('-18 years'));
+    ob_start(); ?>
+    <p class="muted center mb">Signed in with Google as <b><?= e($gp['email']) ?></b></p>
+    <form method="post">
+      <?= csrf_field() ?><input type="hidden" name="action" value="google_finish">
+      <div class="grid g2">
+        <div class="field"><label>First name</label><input type="text" name="name" maxlength="60" required value="<?= e(old('name', $gp['name'])) ?>"></div>
+        <div class="field"><label>Date of birth</label><input type="date" name="dob" required max="<?= $maxDob ?>" value="<?= e(old('dob')) ?>"></div>
+      </div>
+      <div class="grid g2">
+        <div class="field"><label>I am a</label><select name="gender" required><?= options('gender', old('gender'), 'Select') ?></select></div>
+        <div class="field"><label>Looking for</label><select name="looking_for" required><?= options('looking_for', old('looking_for'), 'Select') ?></select></div>
+      </div>
+      <div class="grid g2">
+        <div class="field"><label>Country</label><select name="country" required><?= country_options(old('country')) ?></select></div>
+        <div class="field"><label>City</label><input type="text" name="city" maxlength="80" value="<?= e(old('city')) ?>"></div>
+      </div>
+      <label class="check mb"><input type="checkbox" name="agree" value="1" required> <span>I confirm I am 18 or older and agree to the <a href="?page=terms" target="_blank">Terms</a> and <a href="?page=privacy" target="_blank">Privacy Policy</a>.</span></label>
+      <button class="btn btn-primary btn-block btn-lg">Create my account</button>
+    </form>
+    <?php auth_shell('Almost there!', 'A few details every ' . site() . ' profile needs.', ob_get_clean());
+}
+
+/* People: everyone, as a grid with flags, distance and Smart Match — same as the app's People tab. */
+function page_people()
+{
+    $me = me(); $id = (int)$me['id'];
+    $tab = in_array($_GET['tab'] ?? '', ['foryou', 'nearby', 'online', 'new', 'verified'], true) ? $_GET['tab'] : 'foryou';
+    $g = pick('looking_for', $_GET['gender'] ?? 'everyone') ?: 'everyone';
+    $mn = max(18, min(99, (int)($_GET['min'] ?? 18))); $mx = max(18, min(99, (int)($_GET['max'] ?? 99)));
+    if ($mn > $mx) { $t = $mn; $mn = $mx; $mx = $t; }
+    $country = in_array($_GET['country'] ?? '', countries(), true) ? $_GET['country'] : '';
+    $kw = mb_substr(trim((string)($_GET['q'] ?? '')), 0, 60);
+    $radius = max(5, min(20000, (int)($_GET['radius'] ?? 100)));
+    $hasLoc = $me['lat'] !== null && $me['lng'] !== null;
+    $w = "u.dob IS NOT NULL" . excl_sql($id) . incog_sql($id) . " AND TIMESTAMPDIFF(YEAR, u.dob, CURDATE()) BETWEEN $mn AND $mx"; $p = [];
+    if ($g !== 'everyone') { $w .= " AND u.gender=?"; $p[] = $g; }
+    if ($country) { $w .= " AND u.country=?"; $p[] = $country; }
+    if ($kw !== '') { $w .= " AND (u.name LIKE ? OR u.city LIKE ? OR u.country LIKE ? OR u.interests LIKE ? OR u.occupation LIKE ?)"; $l = "%$kw%"; array_push($p, $l, $l, $l, $l, $l); }
+    if ($tab === 'online') $w .= " AND u.last_active > NOW() - INTERVAL 5 MINUTE";
+    if ($tab === 'verified') $w .= " AND u.is_verified=1";
+    if ($tab === 'new') $w .= " AND u.created_at > NOW() - INTERVAL 30 DAY";
+    $dsql = $hasLoc ? "(6371*ACOS(LEAST(1, COS(RADIANS(" . sprintf('%.6F', $me['lat']) . "))*COS(RADIANS(u.lat))*COS(RADIANS(u.lng)-RADIANS(" . sprintf('%.6F', $me['lng']) . "))+SIN(RADIANS(" . sprintf('%.6F', $me['lat']) . "))*SIN(RADIANS(u.lat)))))" : null;
+    if ($tab === 'nearby' && $hasLoc) $w .= " AND u.lat IS NOT NULL AND $dsql <= $radius";
+    $per = 24; $pg = max(1, (int)($_GET['p'] ?? 1)); $off = ($pg - 1) * $per;
+    $list = []; $total = 0;
+    if ($tab !== 'nearby' || $hasLoc) {
+        if ($tab === 'foryou') {
+            $pool = rows("SELECT u.* FROM users u WHERE $w ORDER BY u.last_active DESC LIMIT 600", $p);
+            foreach ($pool as $k => $r) $pool[$k]['_rank'] = compat($me, $r, dist_km($me, $r)) + (!empty($r['boost_until']) && strtotime($r['boost_until']) > time() ? 25 : 0) + ($r['photo'] ? 0 : -15);
+            usort($pool, function ($a, $b) { return $b['_rank'] <=> $a['_rank'] ?: strcmp((string)$b['last_active'], (string)$a['last_active']); });
+            $total = count($pool); $list = array_slice($pool, $off, $per);
+        } else {
+            $total = (int)val("SELECT COUNT(*) FROM users u WHERE $w", $p);
+            $order = $tab === 'nearby' ? "$dsql ASC" : ($tab === 'new' ? "u.created_at DESC" : "(u.boost_until > NOW()) DESC, (u.photo IS NOT NULL) DESC, u.last_active DESC");
+            $list = rows("SELECT u.* FROM users u WHERE $w ORDER BY $order LIMIT $per OFFSET $off", $p);
+        }
+    }
+    $more = $off + count($list) < $total;
+    $qs = ['page' => 'people', 'tab' => $tab, 'gender' => $g, 'min' => $mn, 'max' => $mx, 'country' => $country, 'q' => $kw, 'radius' => $radius];
+    if (!empty($_GET['frag'])) {   // next page of cards for infinite scroll
+        ob_start(); foreach ($list as $c) user_card($c, $me, '', false, true);
+        json_out(['ok' => true, 'html' => ob_get_clean(), 'more' => $more]);
+    }
+    $tabs = ['foryou' => '✨ For you', 'nearby' => '📍 Nearby', 'online' => '🟢 Online now', 'new' => '👋 New', 'verified' => '✔ Verified'];
+    $filtered = $g !== 'everyone' || $country !== '' || $mn !== 18 || $mx !== 99 || $kw !== '';
+    layout_top('People', 'people');
+    ?>
+<main class="container page">
+  <div class="page-head"><div><h1>People</h1><p>Everyone on <?= e(site()) ?>, worldwide</p></div></div>
+  <form class="people-bar" method="get" id="peopleForm">
+    <input type="hidden" name="page" value="people"><input type="hidden" name="tab" value="<?= e($tab) ?>">
+    <div class="people-search"><i class="fa-solid fa-magnifying-glass"></i><input type="search" name="q" value="<?= e($kw) ?>" placeholder="Search name, country, city, interest…"></div>
+    <div class="people-filters">
+      <label><span>Sex</span><select name="gender" data-auto><?= options('looking_for', $g) ?></select></label>
+      <label><span>Age</span><select name="min" data-auto><?php for ($i = 18; $i <= 99; $i++): ?><option value="<?= $i ?>"<?= $i === $mn ? ' selected' : '' ?>><?= $i ?></option><?php endfor; ?></select><em>to</em><select name="max" data-auto><?php for ($i = 18; $i <= 99; $i++): ?><option value="<?= $i ?>"<?= $i === $mx ? ' selected' : '' ?>><?= $i ?></option><?php endfor; ?></select></label>
+      <label><span>Country</span><select name="country" data-auto><?= country_options($country, 'All countries') ?></select></label>
+      <?php if ($tab === 'nearby'): ?><label><span>Within</span><select name="radius" data-auto><?php foreach ([10, 25, 50, 100, 250, 500, 1000, 5000] as $r): ?><option value="<?= $r ?>"<?= $r === $radius ? ' selected' : '' ?>><?= $r ?> km</option><?php endforeach; ?></select></label><?php endif; ?>
+      <?php if ($filtered): ?><a class="btn btn-ghost btn-sm" href="?page=people&tab=<?= e($tab) ?>"><i class="fa-solid fa-rotate-left"></i> Show everyone</a><?php endif; ?>
+    </div>
+  </form>
+  <div class="people-tabs"><?php foreach ($tabs as $k => $lbl): $q2 = $qs; $q2['tab'] = $k; ?><a href="?<?= e(http_build_query($q2)) ?>" class="<?= $k === $tab ? 'active' : '' ?>"><?= $lbl ?></a><?php endforeach; ?></div>
+  <?php if (!$hasLoc): ?>
+  <div class="loc-banner"><i class="fa-solid fa-location-arrow"></i><span>Turn on location to see how far away people are and who is near you.</span><button type="button" class="btn btn-primary btn-sm" id="useLoc">Turn on</button></div>
+  <?php endif; ?>
+  <?php if ($tab === 'nearby' && !$hasLoc): empty_state('fa-location-arrow', 'See who is near you', 'Turn on location to find members close to you, sorted by distance.');
+  elseif (!$list): empty_state('fa-user-group', 'No one here yet', $tab === 'online' ? 'Nobody matching your filters is online right now. Check back soon.' : 'Try fewer filters, another country or a wider age range.');
+  else: ?>
+  <p class="muted small mt"><?= $tab === 'foryou' ? 'Best matches for you first · ' : '' ?><?= number_format($total) ?> member<?= $total === 1 ? '' : 's' ?></p>
+  <div class="ugrid" id="peopleGrid" data-next="<?= e(http_build_query($qs + ['p' => $pg + 1, 'frag' => 1])) ?>" data-more="<?= $more ? 1 : 0 ?>"><?php foreach ($list as $c) user_card($c, $me, '', false, true); ?></div>
+  <div class="ugrid skel-grid" id="peopleSkel"<?= $more ? '' : ' hidden' ?>><?php for ($i = 0; $i < 4; $i++): ?><div class="skel-card"></div><?php endfor; ?></div>
+  <p class="center muted mt" id="peopleEnd"<?= $more ? ' hidden' : '' ?>>You’ve seen everyone here ✨</p>
+  <?php endif; ?>
+</main>
+    <?php
+    layout_bottom('people');
+}
+
+/* This or That duel — play, wait, or see results (same as the app). */
+function page_duel()
+{
+    $me = me();
+    $d = row("SELECT * FROM duels WHERE id=? AND (a_id=? OR b_id=?)", [(int)($_GET['id'] ?? 0), $me['id'], $me['id']]);
+    if (!$d) { flash('Duel not found.', 'error'); redirect('?page=messages'); }
+    $oid = (int)$d['a_id'] === (int)$me['id'] ? (int)$d['b_id'] : (int)$d['a_id'];
+    $o = row("SELECT * FROM users WHERE id=?", [$oid]);
+    $j = duel_json($d, $me['id']); $on = $o ? $o['name'] : 'them';
+    layout_top('This or That', 'messages');
+    ?>
+<main class="container page narrow">
+  <div class="page-head"><div><h1>⚔️ This or That</h1><p>with <a href="?page=chat&id=<?= $oid ?>"><?= e($on) ?></a></p></div><a class="btn btn-ghost btn-sm" href="?page=chat&id=<?= $oid ?>"><i class="fa-solid fa-arrow-left"></i> Back to chat</a></div>
+  <?php if ($j['done']): $s = (int)$j['sync'];
+    $verdict = $s >= 80 ? 'Soulmates in the making 💞' : ($s >= 60 ? 'Great chemistry ✨' : ($s >= 40 ? 'Opposites attract 😉' : 'Plenty to talk about 😄')); ?>
+    <div class="duel-hero"><b><?= $s ?>%</b><span>in sync</span><p><?= $verdict ?></p></div>
+    <div class="duel-cols"><span>You</span><span><?= e($on) ?></span></div>
+    <?php foreach ($j['pairs'] as $i => $pr): $a = $j['mine'][$i] ?? ''; $b = $j['theirs'][$i] ?? ''; ?>
+      <div class="duel-row<?= $a === $b ? ' same' : '' ?>"><span><?= e($a === 'A' ? $pr[0] : $pr[1]) ?></span><span><?= e($b === 'A' ? $pr[0] : $pr[1]) ?></span><i class="fa-solid <?= $a === $b ? 'fa-heart' : 'fa-right-left' ?>"></i></div>
+    <?php endforeach; ?>
+    <p class="center muted mt">Talk about the ones you disagreed on — it’s the best conversation starter.</p>
+  <?php elseif ($j['mine'] !== null): ?>
+    <div class="card center"><div style="font-size:52px">⏳</div><h3>Your answers are locked in!</h3><p class="muted">We’ll let you know when <?= e($on) ?> has played. Then you’ll both see how in sync you are.</p></div>
+    <?php foreach ($j['pairs'] as $i => $pr): $a = $j['mine'][$i] ?? ''; ?><div class="duel-row"><span><?= e($a === 'A' ? $pr[0] : $pr[1]) ?></span></div><?php endforeach; ?>
+  <?php else: ?>
+    <p class="muted">Answer honestly — <?= e($on) ?> can’t see your picks until you have both played.</p>
+    <form method="post" class="duel-form"><?= csrf_field() ?><input type="hidden" name="action" value="duel_answer"><input type="hidden" name="id" value="<?= (int)$d['id'] ?>">
+      <?php foreach ($j['pairs'] as $i => $pr): ?>
+        <div class="duel-q"><small><?= $i + 1 ?> of <?= count($j['pairs']) ?></small>
+          <div class="duel-opts"><label><input type="radio" name="q<?= $i ?>" value="A" required><span><?= e($pr[0]) ?></span></label><em>or</em><label><input type="radio" name="q<?= $i ?>" value="B"><span><?= e($pr[1]) ?></span></label></div>
+        </div>
+      <?php endforeach; ?>
+      <button class="btn btn-primary btn-block btn-lg"><i class="fa-solid fa-bolt"></i> Lock in my answers</button>
+    </form>
+  <?php endif; ?>
+</main>
+    <?php
+    layout_bottom('messages');
 }
 
 function page_forgot()
@@ -2106,7 +2459,17 @@ function page_chat()
     <?php elseif ($can): ?>
     <?php if ($left > 0): ?><div class="muted small" style="text-align:center;padding:6px 0"><i class="fa-regular fa-envelope"></i> <?= $left ?> free message<?= $left === 1 ? '' : 's' ?> left · <a href="?page=premium">Go Premium</a> for unlimited chats</div><?php endif; ?>
     <?php if (!$msgs): ?><div class="icebreakers"><?php foreach (['Hi ' . $o['name'] . '! How is your day going? 😊', 'What is the best place you have ever travelled to?', 'Your profile made me smile — what are you passionate about?'] as $ib): ?><button type="button" data-ice="<?= e($ib) ?>"><?= e($ib) ?></button><?php endforeach; ?></div><?php endif; ?>
-    <form class="chat-form" id="chatForm"><textarea id="chatInput" rows="1" maxlength="2000" placeholder="Type a message…" required></textarea><button class="send-btn" title="Send"><i class="fa-solid fa-paper-plane"></i></button></form>
+    <div class="capsule-chip" id="capsuleChip" hidden>⏳ <span></span> <button type="button" id="capsuleClear" aria-label="Cancel time capsule">&times;</button></div>
+    <form class="chat-form" id="chatForm">
+      <details class="dropdown up chat-extras"><summary class="nav-ico" title="Time capsule & duel"><i class="fa-solid fa-circle-plus"></i></summary>
+        <div class="menu">
+          <div class="menu-head"><b>⏳ Time capsule</b><small>Seal your message until…</small></div>
+          <?php foreach ([1 => '1 day', 3 => '3 days', 7 => '1 week', 30 => '1 month', 365 => '1 year'] as $dd => $lbl): ?><button type="button" data-capsule="<?= $dd ?>" data-label="<?= $lbl ?>"><i class="fa-solid fa-lock"></i> In <?= $lbl ?></button><?php endforeach; ?>
+          <hr><button type="button" id="duelStart" data-to="<?= $oid ?>"><span>⚔️</span> This or That duel</button>
+        </div>
+      </details>
+      <textarea id="chatInput" rows="1" maxlength="2000" placeholder="Type a message…" required></textarea><button class="send-btn" title="Send"><i class="fa-solid fa-paper-plane"></i></button>
+    </form>
     <?php else: ?>
     <div class="chat-locked"><i class="fa-solid fa-lock"></i> <span><?= e($o['name']) ?> only accepts messages from matches. Like their profile — if they like you back, you can chat.</span><a class="btn btn-primary btn-sm" href="?page=profile&id=<?= $oid ?>">View profile</a></div>
     <?php endif; ?>
@@ -2268,6 +2631,8 @@ function page_settings()
     layout_top('Settings');
     ?>
 <main class="container page narrow">
+  <div class="card mb"><h3><i class="fa-solid fa-circle-half-stroke"></i> Appearance</h3><p class="muted small">Light, dark, or follow your device.</p>
+    <div class="row-gap"><label class="check"><input type="radio" name="zv-theme" value="system"> System</label><label class="check"><input type="radio" name="zv-theme" value="light"> Light</label><label class="check"><input type="radio" name="zv-theme" value="dark"> Dark</label></div></div>
   <div class="page-head"><div><h1>Settings & privacy</h1></div></div>
   <form method="post" class="card"><?= csrf_field() ?><input type="hidden" name="action" value="save_privacy">
     <h3><i class="fa-solid fa-user-shield"></i> Privacy</h3>
@@ -2524,7 +2889,96 @@ function page_admin()
 /* =====================================================================
  *  STYLES
  * ===================================================================== */
+/* Colours for dark mode are derived from the light theme: light tints become deep tints of the
+   same hue, dark text colours get lighter. One stylesheet, both appearances. */
+function zv_hex_rgb($h) { $h = ltrim($h, '#'); if (strlen($h) === 3) $h = $h[0] . $h[0] . $h[1] . $h[1] . $h[2] . $h[2]; return [hexdec(substr($h, 0, 2)), hexdec(substr($h, 2, 2)), hexdec(substr($h, 4, 2))]; }
+function zv_lum($rgb) { return (0.2126 * $rgb[0] + 0.7152 * $rgb[1] + 0.0722 * $rgb[2]) / 255; }
+function zv_dark_color($hex, $isText)
+{
+    $c = zv_hex_rgb($hex); $l = zv_lum($c);
+    if (!$isText && $l > 0.72) { $base = [24, 26, 34]; $a = 0.16; return sprintf('#%02x%02x%02x', $base[0] + ($c[0] - $base[0]) * $a, $base[1] + ($c[1] - $base[1]) * $a, $base[2] + ($c[2] - $base[2]) * $a); }
+    if ($isText && $l < 0.4) { $a = 0.62; return sprintf('#%02x%02x%02x', $c[0] + (255 - $c[0]) * $a, $c[1] + (255 - $c[1]) * $a, $c[2] + (255 - $c[2]) * $a); }
+    return null;
+}
+function zv_dark_css($css)
+{
+    $out = '';
+    preg_match_all('/([^{}]+)\{([^{}]*)\}/', $css, $rules, PREG_SET_ORDER);
+    foreach ($rules as $r) {
+        $sel = trim($r[1]);
+        if ($sel === '' || $sel[0] === '@' || strpos($sel, ':root') !== false || strpos($sel, '%') !== false || strpos($sel, 'from') === 0 || strpos($sel, 'to') === 0) continue;
+        $decls = [];
+        foreach (explode(';', $r[2]) as $d) {
+            if (!preg_match('/^\s*(color|background|background-color|border|border-color|border-top|border-bottom|border-left|border-right|outline)\s*:(.*)$/i', $d, $m)) continue;
+            $isText = strtolower($m[1]) === 'color';
+            $changed = false;
+            $val = preg_replace_callback('/#([0-9a-f]{6}|[0-9a-f]{3})\b/i', function ($h) use ($isText, &$changed) { $n = zv_dark_color($h[0], $isText); if ($n) { $changed = true; return $n; } return $h[0]; }, $m[2]);
+            if ($changed) $decls[] = $m[1] . ':' . trim($val);
+        }
+        if (!$decls) continue;
+        $sels = implode(',', array_map(function ($x) { return 'html[data-theme="dark"] ' . trim($x); }, explode(',', $sel)));
+        $out .= $sels . '{' . implode(';', $decls) . '}';
+    }
+    return $out;
+}
 function css()
+{
+    ob_start(); css_base(); $c = ob_get_clean();
+    $c = preg_replace('/background(-color)?:\s*(#fff|#ffffff|white)(?![0-9a-f])/i', 'background$1:var(--card)', $c);
+    $extra = <<<'CSS'
+html[data-theme="dark"]{--ink:#f2f3f7;--muted:#9ca3b4;--line:#2a2d39;--bg:#0d0e13;--card:#181a22;--sh:0 18px 40px -18px rgba(0,0,0,.7);color-scheme:dark}
+html[data-theme="dark"] input,html[data-theme="dark"] select,html[data-theme="dark"] textarea{background:var(--card);color:var(--ink);border-color:var(--line)}
+html[data-theme="dark"] .topnav,html[data-theme="dark"] .bottomnav{background:rgba(24,26,34,.94)}
+html[data-theme="dark"] .muted{color:var(--muted)}
+.theme-btn{background:none;border:0;cursor:pointer;color:inherit}
+.score-badge{position:absolute;top:10px;left:10px;background:rgba(0,0,0,.5);color:#fff;font-weight:800;font-size:11.5px;padding:5px 9px;border-radius:20px;z-index:2}
+.score-badge.hot{background:var(--grad)}
+.dist-pill{display:inline-flex;align-items:center;gap:5px;margin-top:6px;background:rgba(255,255,255,.2);color:#fff;font-weight:700;font-size:11.5px;padding:4px 9px;border-radius:20px}
+.ucard-actions{display:flex;gap:8px;padding:8px}
+.ucard-actions button,.ucard-actions a{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;height:38px;border-radius:12px;font-weight:700;font-size:13.5px;border:0;cursor:pointer;text-decoration:none}
+.ua-like{background:rgba(225,29,116,.09);color:var(--brand)}.ua-like.on{background:var(--brand);color:#fff}
+.ua-chat{background:rgba(124,58,237,.09);color:var(--brand2)}
+.people-bar{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+.people-search{position:relative}.people-search i{position:absolute;left:16px;top:50%;transform:translateY(-50%);color:var(--muted)}
+.people-search input{width:100%;padding:13px 16px 13px 42px;border-radius:30px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit}
+.people-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.people-filters label{display:flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:30px;padding:4px 6px 4px 12px;font-weight:700;font-size:13px}
+.people-filters label span{color:var(--muted)}.people-filters em{font-style:normal;color:var(--muted)}
+.people-filters select{border:0;background:transparent;font:inherit;font-weight:700;color:var(--ink);padding:4px 2px}
+.people-tabs{display:flex;gap:8px;overflow-x:auto;padding:4px 0 10px;position:sticky;top:64px;background:var(--bg);z-index:5}
+.people-tabs a{white-space:nowrap;padding:8px 14px;border-radius:30px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-weight:700;font-size:13.5px;text-decoration:none}
+.people-tabs a.active{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.loc-banner{display:flex;align-items:center;gap:12px;padding:12px 14px;margin:6px 0;border:1px solid var(--line);border-radius:16px;background:var(--card);font-weight:600;font-size:14px}
+.loc-banner i{color:var(--brand)}.loc-banner span{flex:1}
+[hidden]{display:none!important}.skel-grid{margin-top:14px}.skel-card{aspect-ratio:.62;border-radius:20px;background:var(--line);animation:skel 1s ease-in-out infinite alternate}
+@keyframes skel{from{opacity:.45}to{opacity:1}}
+.gsi-wrap{display:flex;justify-content:center;min-height:44px}
+.or-sep{display:flex;align-items:center;gap:12px;color:var(--muted);font-weight:600;margin:14px 0}.or-sep:before,.or-sep:after{content:"";flex:1;height:1px;background:var(--line)}
+.chat-form{align-items:flex-end}.chat-extras summary{font-size:22px;color:var(--brand);list-style:none;cursor:pointer}
+.chat-extras summary::-webkit-details-marker{display:none}
+.dropdown.up .menu{bottom:110%;top:auto;left:0;right:auto;min-width:240px}
+.chat-extras .menu button{width:100%;text-align:left}
+.capsule-chip{display:flex;align-items:center;gap:8px;margin:0 12px 6px;padding:7px 12px;border-radius:14px;background:rgba(124,58,237,.1);color:var(--brand2);font-weight:700;font-size:13px}
+.capsule-chip span{flex:1}.capsule-chip button{border:0;background:none;font-size:20px;line-height:1;color:inherit;cursor:pointer}
+.duel-card{display:flex;flex-direction:column;gap:6px;padding:4px 2px;min-width:200px}.duel-card span{opacity:.85}
+.duel-btn{background:#fff;color:var(--brand);align-self:flex-start;margin-top:4px}
+.duel-hero{background:linear-gradient(135deg,#1e1033,#4c1d6b,#a3165a);color:#fff;border-radius:26px;padding:28px 18px;text-align:center;margin-bottom:18px}
+.duel-hero b{display:block;font-size:56px;line-height:1}.duel-hero span{opacity:.8;font-weight:700}.duel-hero p{font-weight:800;font-size:18px;margin:10px 0 0}
+.duel-cols{display:grid;grid-template-columns:1fr 1fr 24px;gap:8px;font-weight:800;color:var(--muted);text-align:center;margin-bottom:8px}
+.duel-row{display:grid;grid-template-columns:1fr 1fr 24px;gap:8px;align-items:center;margin-bottom:10px}
+.duel-row span{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 8px;text-align:center;font-weight:700}
+.duel-row.same span{border-color:var(--brand)}.duel-row i{color:var(--muted)}.duel-row.same i{color:var(--brand)}
+.duel-q{margin:16px 0}.duel-q small{color:var(--muted);font-weight:700}
+.duel-opts{display:flex;align-items:center;gap:10px;margin-top:8px}.duel-opts em{font-style:normal;color:var(--muted);font-weight:700}
+.duel-opts label{flex:1;cursor:pointer}.duel-opts input{position:absolute;opacity:0;pointer-events:none}
+.duel-opts span{display:flex;align-items:center;justify-content:center;min-height:66px;padding:10px;border-radius:18px;border:1.5px solid var(--line);background:var(--card);font-weight:800;text-align:center}
+.duel-opts input:checked+span{background:var(--grad);color:#fff;border-color:transparent}
+.narrow{max-width:720px}
+CSS;
+    echo $c . $extra . zv_dark_css($c);
+}
+
+function css_base()
 {
     echo <<<'CSS'
 :root{--brand:#e11d74;--brand2:#7c3aed;--grad:linear-gradient(135deg,#ff4d94 0%,#e11d74 45%,#7c3aed 100%);--ink:#1c1330;--muted:#6e6585;--line:#ece5f3;--bg:#f8f5fb;--card:#fff;--ok:#16a34a;--err:#dc2626;--gold:#f59e0b;--r:20px;--sh:0 18px 40px -18px rgba(70,20,110,.35)}
@@ -3119,6 +3573,51 @@ if (deck){
   });
 }
 
+/* APPEARANCE: light / dark / follow the system */
+const applyTheme = () => { let t = 'system'; try { t = localStorage.getItem('zv-theme') || 'system'; } catch(e){}
+  const dark = t === 'dark' || (t === 'system' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  $$('.theme-btn i').forEach(i => { i.className = 'fa-solid ' + (dark ? 'fa-sun' : 'fa-moon'); });
+  $$('input[name="zv-theme"]').forEach(r => { r.checked = r.value === t; }); };
+const setTheme = t => { try { localStorage.setItem('zv-theme', t); } catch(e){} applyTheme(); };
+applyTheme();
+$$('.theme-btn').forEach(b => b.addEventListener('click', () => setTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark')));
+$$('input[name="zv-theme"]').forEach(r => r.addEventListener('change', () => setTheme(r.value)));
+if (window.matchMedia) matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+
+/* PEOPLE: one-tap like, endless scrolling, location */
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-like]'); if (!b || b.disabled) return;
+  b.disabled = true; b.classList.add('on'); b.innerHTML = '<i class="fa-solid fa-heart"></i> <span>Liked</span>';
+  zpost('like', {to: b.dataset.like, type: 'like'}).then(r => {
+    if (!r.ok){ b.disabled = false; b.classList.remove('on'); b.innerHTML = '<i class="fa-regular fa-heart"></i> <span>Like</span>'; toast(r.error); if (r.limit) setTimeout(() => location.href = '?page=premium', 2200); return; }
+    toast(r.match ? "It's a match with " + b.dataset.name + "! 💞" : 'You liked ' + b.dataset.name + ' 💗');
+  }).catch(() => { b.disabled = false; });
+});
+$$('#peopleForm [data-auto]').forEach(s => s.addEventListener('change', () => s.form.submit()));
+const grid = $('#peopleGrid'), skel = $('#peopleSkel');
+if (grid && skel && 'IntersectionObserver' in window){
+  let loading = false;
+  const io = new IntersectionObserver(ents => {
+    if (!ents[0].isIntersecting || loading || grid.dataset.more !== '1') return;
+    loading = true;
+    fetch('?' + grid.dataset.next, {credentials: 'same-origin'}).then(r => r.json()).then(r => {
+      grid.insertAdjacentHTML('beforeend', r.html || '');
+      const u = new URLSearchParams(grid.dataset.next); u.set('p', parseInt(u.get('p'), 10) + 1); grid.dataset.next = u.toString();
+      grid.dataset.more = r.more ? '1' : '0';
+      if (!r.more){ skel.hidden = true; const end = $('#peopleEnd'); if (end) end.hidden = false; io.disconnect(); }
+    }).catch(() => {}).finally(() => { loading = false; });
+  }, {rootMargin: '900px'});
+  io.observe(skel);
+}
+const ul = $('#useLoc');
+if (ul) ul.addEventListener('click', () => {
+  if (!navigator.geolocation){ toast('Location is not available in this browser.'); return; }
+  ul.disabled = true;
+  navigator.geolocation.getCurrentPosition(p => zpost('location', {lat: p.coords.latitude, lng: p.coords.longitude}).then(r => r.ok ? location.reload() : toast(r.error)),
+    () => { ul.disabled = false; toast('Allow location for this site in your browser settings.'); }, {timeout: 15000});
+});
+
 /* CHAT */
 const box = $('#chatBox');
 if (box){
@@ -3149,8 +3648,15 @@ if (box){
     form.addEventListener('submit', e => {
       e.preventDefault(); const body = input.value.trim(); if (!body || sending) return;
       sending = true; input.value = ''; grow();
-      zpost('send', {to: other, body: body}).then(r => { sending = false; if (!r.ok){ toast(r.error); input.value = body; if (r.limit) setTimeout(() => location.href = '?page=premium', 2200); return; } add(r.msg); renderSeen(); toBottom(); const ib = $('.icebreakers'); if (ib) ib.remove(); }).catch(() => { sending = false; input.value = body; toast('Message not sent — check your connection'); });
+      const payload = {to: other, body: body}; if (capsule) payload.capsule_days = capsule;
+      zpost('send', payload).then(r => { sending = false; if (!r.ok){ toast(r.error); input.value = body; if (r.limit) setTimeout(() => location.href = '?page=premium', 2200); return; } if (capsule){ toast('⏳ Time capsule sealed!'); setCapsule(0); } add(r.msg); renderSeen(); toBottom(); const ib = $('.icebreakers'); if (ib) ib.remove(); }).catch(() => { sending = false; input.value = body; toast('Message not sent — check your connection'); });
     });
+    let capsule = 0; const chip = $('#capsuleChip');
+    function setCapsule(d, label){ capsule = d; if (!chip) return; chip.hidden = !d; if (d) $('span', chip).textContent = 'Time capsule · opens in ' + label; input.placeholder = d ? 'Write the message to seal…' : 'Type a message…'; }
+    $$('[data-capsule]').forEach(b => b.addEventListener('click', () => { setCapsule(parseInt(b.dataset.capsule, 10), b.dataset.label); b.closest('details').open = false; input.focus(); }));
+    const cc = $('#capsuleClear'); if (cc) cc.addEventListener('click', () => setCapsule(0));
+    const ds = $('#duelStart');
+    if (ds) ds.addEventListener('click', () => { ds.closest('details').open = false; zpost('duel_start', {to: ds.dataset.to}).then(r => { if (r.ok) location.href = '?page=duel&id=' + r.duel; else { toast(r.error); if (r.duel) setTimeout(() => location.href = '?page=duel&id=' + r.duel, 1500); else if (r.limit) setTimeout(() => location.href = '?page=premium', 2200); } }); });
     $$('[data-ice]').forEach(b => b.addEventListener('click', () => { input.value = b.dataset.ice; grow(); input.focus(); }));
   }
   const poll = () => {

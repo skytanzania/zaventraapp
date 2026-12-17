@@ -40,6 +40,15 @@ class _ZaventraAppState extends State<ZaventraApp> with WidgetsBindingObserver {
   @override
   void didChangePlatformBrightness() => setState(() {});
 
+  // Back on screen: re-read the server settings (Google sign-in, push, limits can change any time).
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final s = context.read<AppState>();
+      s.loadConfig().then((_) => Push.init(s));
+    }
+  }
+
   /// Colours are read when widgets build, so after switching appearance every
   /// screen is rebuilt once (keeping its state and scroll position).
   void _rebuildAll() {

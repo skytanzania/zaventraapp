@@ -9,6 +9,7 @@ import '../core/api.dart';
 import '../core/app_state.dart';
 import '../core/config.dart';
 import '../core/models.dart';
+import '../ui/google_button.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'dna_screen.dart';
@@ -331,6 +332,8 @@ class _GuestMe extends StatelessWidget {
                   ]),
                 )),
             SizedBox(height: 18),
+            GoogleSignInButton(),
+            if (asStr(context.watch<AppState>().config['google_client_id']) != null) SizedBox(height: 12),
             GradientButton(label: 'Create free account', icon: Icons.favorite_rounded, onPressed: () => push(context, RegisterScreen())),
             SizedBox(height: 12),
             SizedBox(

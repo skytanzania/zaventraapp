@@ -348,6 +348,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
               physics: NeverScrollableScrollPhysics(),
               children: [
                 _stepView(0, [
+                  if (asStr(s.config['google_client_id']) != null) ...[
+                    GoogleSignInButton(onDone: () => Navigator.of(context).popUntil((r) => r.isFirst)),
+                    SizedBox(height: 14),
+                    Row(children: [
+                      Expanded(child: Divider(color: ZColors.line)),
+                      Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('or sign up with email', style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600))),
+                      Expanded(child: Divider(color: ZColors.line)),
+                    ]),
+                    SizedBox(height: 14),
+                  ],
                   TextField(controller: _name, textCapitalization: TextCapitalization.words, decoration: InputDecoration(labelText: 'First name')),
                   SizedBox(height: 14),
                   InkWell(
