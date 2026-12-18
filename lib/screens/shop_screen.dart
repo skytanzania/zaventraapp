@@ -9,6 +9,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'me_screen.dart';
 import 'premium_screen.dart';
+import '../core/i18n.dart';
 
 /// Extras: one-time purchases through Google Play — Verified badge, Profile Boosts,
 /// Super Likes and extra messages. No subscription needed.
@@ -59,11 +60,11 @@ class _ShopScreenState extends State<ShopScreen> {
   }
 
   void _buy(Map<String, dynamic> it) {
-    if (!requireAuth(context, 'Create a free account first — then pick your extras.')) return;
+    if (!requireAuth(context, tr('Create a free account first — then pick your extras.'))) return;
     final pid = asStr(it['product_id']);
     if (pid == null) return;
     if (!_billing.available) {
-      showSnack(context, 'Google Play Billing is not available on this device. Install ZAVENTRA from Google Play to buy extras.', error: true);
+      showSnack(context, tr('Google Play Billing is not available on this device. Install ZAVENTRA from Google Play to buy extras.'), error: true);
       return;
     }
     _billing.buyItem(pid, consumable: asBool(it['consumable']));
@@ -75,7 +76,7 @@ class _ShopScreenState extends State<ShopScreen> {
       final r = await Api.post('boost');
       if (!mounted) return;
       context.read<AppState>().setUser(r['user']);
-      showSnack(context, asStr(r['message']) ?? 'Boost activated! ⚡');
+      showSnack(context, asStr(r['message']) ?? tr('Boost activated! ⚡'));
       _load();
     } on ApiException catch (e) {
       if (mounted) showSnack(context, e.message, error: true);
@@ -106,7 +107,7 @@ class _ShopScreenState extends State<ShopScreen> {
     return ListenableBuilder(
       listenable: _billing,
       builder: (context, _) => Scaffold(
-        appBar: AppBar(title: Text('Extras')),
+        appBar: AppBar(title: Text(tr('Extras'))),
         body: _error != null
             ? ErrorRetry(message: _error!, onRetry: _load)
             : _d == null
@@ -128,19 +129,19 @@ class _ShopScreenState extends State<ShopScreen> {
     final boostUntil = DateTime.tryParse(asStr(s.user?['boost_until']) ?? '')?.toLocal();
     final boosting = boostUntil != null && boostUntil.isAfter(DateTime.now());
     return ListView(padding: EdgeInsets.fromLTRB(16, 6, 16, 30), children: [
-      Text('One-time purchases — no subscription needed. Paid securely through Google Play.', style: TextStyle(color: ZColors.muted, height: 1.4)),
+      Text(tr('One-time purchases — no subscription needed. Paid securely through Google Play.'), style: TextStyle(color: ZColors.muted, height: 1.4)),
       SizedBox(height: 14),
       if (s.loggedIn)
         Container(
           padding: EdgeInsets.all(14),
           decoration: BoxDecoration(color: ZColors.card, borderRadius: BorderRadius.circular(18), border: Border.all(color: ZColors.line)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('You have', style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w700, fontSize: 13)),
+            Text(tr('You have'), style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w700, fontSize: 13)),
             SizedBox(height: 8),
             Row(children: [
-              _credit(Icons.bolt_rounded, ZColors.violet, '$boosts', 'Boosts'),
-              _credit(Icons.star_rounded, ZColors.gold, '$supers', 'Super Likes'),
-              _credit(Icons.chat_bubble_rounded, ZColors.brand, '$msgs', 'Messages'),
+              _credit(Icons.bolt_rounded, ZColors.violet, '$boosts', tr('Boosts')),
+              _credit(Icons.star_rounded, ZColors.gold, '$supers', tr('Super Likes')),
+              _credit(Icons.chat_bubble_rounded, ZColors.brand, '$msgs', tr('Messages')),
             ]),
             if (boosts > 0 || s.isPremium) ...[
               SizedBox(height: 12),
@@ -149,7 +150,7 @@ class _ShopScreenState extends State<ShopScreen> {
                 child: FilledButton.icon(
                   onPressed: boosting || _boosting ? null : _useBoost,
                   icon: Icon(Icons.bolt_rounded),
-                  label: Text(boosting ? 'Boost running until ${clockTime(boostUntil.toUtc().toIso8601String())}' : 'Use a Boost now (30 min)'),
+                  label: Text(boosting ? trf('Boost running until {0}', [clockTime(boostUntil.toUtc().toIso8601String())]) : tr('Use a Boost now (30 min)')),
                 ),
               ),
             ],
@@ -185,22 +186,22 @@ class _ShopScreenState extends State<ShopScreen> {
             if (pd == null && _billing.available && !_billing.loadingProducts && !ownsVerify)
               Padding(
                 padding: EdgeInsets.only(top: 6),
-                child: Text('Not available on Google Play yet', style: TextStyle(color: ZColors.red, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                child: Text(tr('Not available on Google Play yet'), style: TextStyle(color: ZColors.red, fontSize: 12.5, fontWeight: FontWeight.w600)),
               ),
             SizedBox(height: 12),
             if (isVerify && verified)
-              Pill('✔ You are verified', color: Colors.white, bg: ZColors.blue)
+              Pill(tr('✔ You are verified'), color: Colors.white, bg: ZColors.blue)
             else if (ownsVerify)
               SizedBox(
                 width: double.infinity,
-                child: FilledButton.icon(onPressed: () => push(context, VerifyScreen()), icon: Icon(Icons.camera_alt_rounded), label: Text('Take your verification selfie')),
+                child: FilledButton.icon(onPressed: () => push(context, VerifyScreen()), icon: Icon(Icons.camera_alt_rounded), label: Text(tr('Take your verification selfie'))),
               )
             else
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton(
                   onPressed: _billing.busy ? null : () => _buy(it),
-                  child: _billing.busy ? SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.2)) : Text('Buy for $price'),
+                  child: _billing.busy ? SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.2)) : Text(trf('Buy for {0}', [price])),
                 ),
               ),
           ]),
@@ -212,13 +213,13 @@ class _ShopScreenState extends State<ShopScreen> {
         child: Row(children: [
           Icon(Icons.workspace_premium_rounded, color: ZColors.gold),
           SizedBox(width: 12),
-          Expanded(child: Text('Want it all? Premium includes unlimited messages, 5 Super Likes a day, a daily Boost and free verification.', style: TextStyle(fontWeight: FontWeight.w600, height: 1.35))),
+          Expanded(child: Text(tr('Want it all? Premium includes unlimited messages, 5 Super Likes a day, a daily Boost and free verification.'), style: TextStyle(fontWeight: FontWeight.w600, height: 1.35))),
           Icon(Icons.chevron_right),
         ]),
       ),
       Padding(
         padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Text('Payments are charged to your Google Play account. Extras are added to your ZAVENTRA account as soon as Google Play confirms the payment.',
+        child: Text(tr('Payments are charged to your Google Play account. Extras are added to your ZAVENTRA account as soon as Google Play confirms the payment.'),
             textAlign: TextAlign.center, style: TextStyle(color: ZColors.muted, fontSize: 11.5, height: 1.4)),
       ),
     ]);

@@ -5,6 +5,7 @@ import '../core/api.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../core/i18n.dart';
 
 /// This or That duel: both people pick one side of 5 quick pairs, without seeing
 /// each other's answers, then see how in sync they are. Returns the updated duel.
@@ -59,7 +60,7 @@ class _DuelScreenState extends State<DuelScreen> {
 
   Future<void> _submit() async {
     if (_picks.any((p) => p == null)) {
-      showSnack(context, 'Pick one side for every question.', error: true);
+      showSnack(context, tr('Pick one side for every question.'), error: true);
       return;
     }
     setState(() => _busy = true);
@@ -83,7 +84,7 @@ class _DuelScreenState extends State<DuelScreen> {
         if (!didPop) Navigator.of(context).pop(_duel);
       },
       child: Scaffold(
-        appBar: AppBar(title: const Text('⚔️ This or That')),
+        appBar: AppBar(title: Text(tr('⚔️ This or That'))),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
             : _error != null
@@ -105,9 +106,9 @@ class _DuelScreenState extends State<DuelScreen> {
     final pairs = _pairs;
     final answered = _picks.where((p) => p != null).length;
     return ListView(padding: const EdgeInsets.fromLTRB(18, 6, 18, 28), children: [
-      Text('Pick your side', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: ZColors.ink)),
+      Text(tr('Pick your side'), style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: ZColors.ink)),
       const SizedBox(height: 4),
-      Text('Answer honestly — $_name can’t see your picks until you have both played.', style: TextStyle(color: ZColors.muted, height: 1.35)),
+      Text(trf('Answer honestly — {0} can’t see your picks until you have both played.', [_name]), style: TextStyle(color: ZColors.muted, height: 1.35)),
       const SizedBox(height: 18),
       for (var i = 0; i < pairs.length; i++) ...[
         Text('${i + 1} of ${pairs.length}', style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w700, fontSize: 12.5)),
@@ -123,7 +124,7 @@ class _DuelScreenState extends State<DuelScreen> {
         const SizedBox(height: 18),
       ],
       GradientButton(
-        label: answered < pairs.length ? '$answered of ${pairs.length} picked' : 'Lock in my answers',
+        label: answered < pairs.length ? trf('{0} of {1} picked', [answered, pairs.length]) : tr('Lock in my answers'),
         icon: Icons.bolt_rounded,
         loading: _busy,
         onPressed: _submit,
@@ -162,9 +163,9 @@ class _DuelScreenState extends State<DuelScreen> {
     return ListView(padding: const EdgeInsets.fromLTRB(18, 20, 18, 28), children: [
       const Center(child: Text('⏳', style: TextStyle(fontSize: 56))),
       const SizedBox(height: 10),
-      Text('Your answers are locked in!', textAlign: TextAlign.center, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: ZColors.ink)),
+      Text(tr('Your answers are locked in!'), textAlign: TextAlign.center, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: ZColors.ink)),
       const SizedBox(height: 6),
-      Text('We’ll let you know when $_name has played. Then you’ll both see how in sync you are.',
+      Text(trf('We’ll let you know when {0} has played. Then you’ll both see how in sync you are.', [_name]),
           textAlign: TextAlign.center, style: TextStyle(color: ZColors.muted, height: 1.4)),
       const SizedBox(height: 22),
       for (var i = 0; i < pairs.length && i < mine.length; i++) _row(pairs[i], mine[i], null),
@@ -177,32 +178,32 @@ class _DuelScreenState extends State<DuelScreen> {
     final theirs = asStr(d['theirs']) ?? '';
     final sync = asInt(d['sync']) ?? 0;
     final verdict = sync >= 80
-        ? 'Soulmates in the making 💞'
+        ? tr('Soulmates in the making 💞')
         : sync >= 60
-            ? 'Great chemistry ✨'
+            ? tr('Great chemistry ✨')
             : sync >= 40
-                ? 'Opposites attract 😉'
-                : 'Plenty to talk about 😄';
+                ? tr('Opposites attract 😉')
+                : tr('Plenty to talk about 😄');
     return ListView(padding: const EdgeInsets.fromLTRB(18, 10, 18, 28), children: [
       Container(
         padding: const EdgeInsets.symmetric(vertical: 26, horizontal: 18),
         decoration: BoxDecoration(gradient: zNightGradient, borderRadius: BorderRadius.circular(26)),
         child: Column(children: [
           Text('$sync%', style: const TextStyle(color: Colors.white, fontSize: 56, fontWeight: FontWeight.w900, letterSpacing: -1)),
-          const Text('in sync', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w700, fontSize: 15)),
+          Text(tr('in sync'), style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w700, fontSize: 15)),
           const SizedBox(height: 10),
           Text(verdict, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 18)),
         ]),
       ),
       const SizedBox(height: 20),
       Row(children: [
-        Expanded(child: Text('You', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w800, color: ZColors.muted))),
-        Expanded(child: Text(_other?.name ?? 'Them', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w800, color: ZColors.muted))),
+        Expanded(child: Text(tr('You'), textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w800, color: ZColors.muted))),
+        Expanded(child: Text(_other?.name ?? tr('Them'), textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w800, color: ZColors.muted))),
       ]),
       const SizedBox(height: 8),
       for (var i = 0; i < pairs.length && i < mine.length && i < theirs.length; i++) _row(pairs[i], mine[i], theirs[i]),
       const SizedBox(height: 10),
-      Text('Talk about the ones you disagreed on — it’s the best conversation starter.', textAlign: TextAlign.center, style: TextStyle(color: ZColors.muted)),
+      Text(tr('Talk about the ones you disagreed on — it’s the best conversation starter.'), textAlign: TextAlign.center, style: TextStyle(color: ZColors.muted)),
     ]);
   }
 

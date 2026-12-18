@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/i18n.dart';
 import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
@@ -42,7 +43,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _like(String type) async {
     if (_acting) return;
-    if (!requireAuth(context, 'Create a free account to like ${_u?['name'] ?? 'members'} — if they like you back, it’s a match!')) return;
+    if (!requireAuth(context, trf('Create a free account to like {0} — if they like you back, it’s a match!', [_u?['name'] ?? 'members']))) return;
     final fromDeck = widget.preview != null && !(asBool(_u?['liked']) || asBool(_u?['matched']));
     setState(() => _acting = true);
     try {
@@ -51,7 +52,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (r['match'] == true) {
         await showMatchDialog(context, Member.from(r['user']));
       } else if (type != 'pass') {
-        showSnack(context, type == 'super' ? 'Super Like sent ⭐' : 'Like sent ❤');
+        showSnack(context, type == 'super' ? tr('Super Like sent ⭐') : tr('Like sent ❤'));
       }
       if (!mounted) return;
       if (fromDeck) {
@@ -72,12 +73,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _fav() async {
-    if (!requireAuth(context, 'Create a free account to save favorites.')) return;
+    if (!requireAuth(context, tr('Create a free account to save favorites.'))) return;
     try {
       final r = await Api.post('fav', {'id': widget.userId});
       if (!mounted) return;
       setState(() => _u!['favorite'] = r['favorite'] == true);
-      showSnack(context, r['favorite'] == true ? 'Saved to favorites' : 'Removed from favorites');
+      showSnack(context, r['favorite'] == true ? tr('Saved to favorites') : tr('Removed from favorites'));
     } on ApiException catch (e) {
       if (mounted) showSnack(context, e.message, error: true);
     }
@@ -87,11 +88,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text('Block $name?'),
-        content: Text('They will not be able to see your profile or message you. You can unblock them in Settings.'),
+        title: Text(trf('Block {0}?', [name])),
+        content: Text(tr('They will not be able to see your profile or message you. You can unblock them in Settings.')),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text('Block')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Block'))),
         ],
       ),
     );
@@ -99,7 +100,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     try {
       await Api.post('block', {'id': widget.userId});
       if (!mounted) return;
-      showSnack(context, '$name has been blocked.');
+      showSnack(context, trf('{0} has been blocked.', [name]));
       Navigator.pop(context, 'done');
     } on ApiException catch (e) {
       if (mounted) showSnack(context, e.message, error: true);
@@ -110,7 +111,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     try {
       await Api.post('unmatch', {'id': widget.userId});
       if (!mounted) return;
-      showSnack(context, 'You unmatched $name.');
+      showSnack(context, trf('You unmatched {0}.', [name]));
       _load();
     } on ApiException catch (e) {
       if (mounted) showSnack(context, e.message, error: true);
@@ -166,10 +167,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       if (v == 'date') push(context, SafeDateFormScreen(withMember: m));
                     },
                     itemBuilder: (_) => [
-                      PopupMenuItem(value: 'date', child: Text('Plan a Safe Date')),
-                      if (asBool(u['matched'])) PopupMenuItem(value: 'unmatch', child: Text('Unmatch')),
-                      PopupMenuItem(value: 'report', child: Text('Report')),
-                      PopupMenuItem(value: 'block', child: Text('Block')),
+                      PopupMenuItem(value: 'date', child: Text(tr('Plan a Safe Date'))),
+                      if (asBool(u['matched'])) PopupMenuItem(value: 'unmatch', child: Text(tr('Unmatch'))),
+                      PopupMenuItem(value: 'report', child: Text(tr('Report'))),
+                      PopupMenuItem(value: 'block', child: Text(tr('Block'))),
                     ],
                   ),
                 ),
@@ -209,7 +210,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   left: 20,
                   right: 20,
                   child: Center(
-                    child: Pill('🔒 Soul First: photos unlock after you both send 3 messages', color: Colors.white, bg: Colors.black.withValues(alpha: .5)),
+                    child: Pill(tr('🔒 Soul First: photos unlock after you both send 3 messages'), color: Colors.white, bg: Colors.black.withValues(alpha: .5)),
                   ),
                 ),
             ]),
@@ -229,7 +230,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 Text(m.flag, style: TextStyle(fontSize: 18)),
                 SizedBox(width: 6),
                 Flexible(
-                  child: Text(m.place.isEmpty ? 'Somewhere on Earth' : m.place,
+                  child: Text(m.place.isEmpty ? tr('Somewhere on Earth') : m.place,
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: ZColors.ink, fontWeight: FontWeight.w600, fontSize: 15)),
                 ),
               ]),
@@ -250,9 +251,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ]),
               SizedBox(height: 12),
               Wrap(spacing: 8, runSpacing: 8, children: [
-                if (m.score != null && !isMe) Pill('✨ ${m.score}% match', color: Colors.white, bg: ZColors.brand),
-                if (asBool(kind['badge'])) Pill('💚 Kind Replier', color: ZColors.greenText, bg: ZColors.tint(Color(0xFFE7F8EE))),
-                if (asInt(kind['reply_rate']) != null) Pill('Replies to ${asInt(kind['reply_rate'])}% of first messages', icon: Icons.reply_rounded),
+                if (m.score != null && !isMe) Pill(trf('✨ {0}% match', [m.score]), color: Colors.white, bg: ZColors.brand),
+                if (asBool(kind['badge'])) Pill(tr('💚 Kind Replier'), color: ZColors.greenText, bg: ZColors.tint(Color(0xFFE7F8EE))),
+                if (asInt(kind['reply_rate']) != null) Pill(trf('Replies to {0}% of first messages', [asInt(kind['reply_rate'])]), icon: Icons.reply_rounded),
                 if (m.vibeLabel != null) Pill(m.vibeLabel!, bg: ZColors.tint(Color(0xFFFFF3DC)), color: ZColors.amberText),
                 if (m.goal != null) Pill('💞 ${m.goal}'),
               ]),
@@ -267,28 +268,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ZCard(
                   gradient: zGradient,
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text("TODAY'S SPARK ✨", style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w800, fontSize: 12, letterSpacing: 1)),
+                    Text(tr("TODAY'S SPARK ✨"), style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w800, fontSize: 12, letterSpacing: 1)),
                     SizedBox(height: 6),
                     Text(asStr(u['spark_answer'])!, style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)),
                   ]),
                 ),
               if (asStr(u['bio']) != null)
                 ZCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  SectionTitle(isMe ? 'About me' : 'About ${m.name}', icon: Icons.person_outline),
+                  SectionTitle(isMe ? tr('About me') : trf('About {0}', [m.name]), icon: Icons.person_outline),
                   Text(asStr(u['bio'])!, style: TextStyle(fontSize: 15, height: 1.5, color: Color(0xFF3A3150))),
                 ])),
               if (m.interests.isNotEmpty)
                 ZCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  SectionTitle('Interests', icon: Icons.interests_outlined),
+                  SectionTitle(tr('Interests'), icon: Icons.interests_outlined),
                   Wrap(spacing: 8, runSpacing: 8, children: m.interests.map((t) => Pill(t)).toList()),
                 ])),
               if (details.isNotEmpty || asStrList(u['languages']).isNotEmpty)
                 ZCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  SectionTitle('Details', icon: Icons.list_alt_rounded),
-                  if (asStr(u['gender_label']) != null) _detail(Icons.wc_rounded, 'Gender', asStr(u['gender_label'])!),
-                  if (asStr(u['looking_for_label']) != null) _detail(Icons.favorite_border, 'Interested in', asStr(u['looking_for_label'])!),
+                  SectionTitle(tr('Details'), icon: Icons.list_alt_rounded),
+                  if (asStr(u['gender_label']) != null) _detail(Icons.wc_rounded, tr('Gender'), asStr(u['gender_label'])!),
+                  if (asStr(u['looking_for_label']) != null) _detail(Icons.favorite_border, tr('Interested in'), asStr(u['looking_for_label'])!),
                   ...details.map((d) => _detail(_icon(asStr(d['icon']) ?? ''), asStr(d['label']) ?? '', asStr(d['value']) ?? '')),
-                  if (asStrList(u['languages']).isNotEmpty) _detail(Icons.translate_rounded, 'Languages', asStrList(u['languages']).join(', ')),
+                  if (asStrList(u['languages']).isNotEmpty) _detail(Icons.translate_rounded, tr('Languages'), asStrList(u['languages']).join(', ')),
                 ])),
             ]),
           ),
@@ -308,7 +309,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           SizedBox(width: 12),
           Expanded(
             child: Text(
-              myDna == null || !myDna.contains(RegExp('[1-4]')) ? 'Take the 1-minute Values DNA quiz to see how much you share with ${m.name}.' : '${m.name} hasn’t taken the Values DNA quiz yet.',
+              myDna == null || !myDna.contains(RegExp('[1-4]')) ? trf('Take the 1-minute Values DNA quiz to see how much you share with {0}.', [m.name]) : trf('{0} hasn’t taken the Values DNA quiz yet.', [m.name]),
               style: TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
@@ -321,7 +322,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         Row(children: [
           Text('🧬', style: TextStyle(fontSize: 26)),
           SizedBox(width: 10),
-          Expanded(child: Text('Values DNA match', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+          Expanded(child: Text(tr('Values DNA match'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
           Text('$match%', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: ZColors.brand)),
         ]),
         SizedBox(height: 10),
@@ -330,7 +331,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           child: LinearProgressIndicator(value: match / 100, minHeight: 10, backgroundColor: ZColors.line, color: ZColors.brand),
         ),
         SizedBox(height: 8),
-        Text(match >= 80 ? 'You see life in a very similar way.' : match >= 60 ? 'Plenty in common — and enough to talk about.' : 'Opposites attract? Worth a conversation.',
+        Text(match >= 80 ? tr('You see life in a very similar way.') : match >= 60 ? tr('Plenty in common — and enough to talk about.') : tr('Opposites attract? Worth a conversation.'),
             style: TextStyle(color: ZColors.muted)),
       ]),
     );
@@ -340,11 +341,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return ZCard(
       color: ZColors.tint(Color(0xFFFFF8EB)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        SectionTitle('Golden Hours', icon: Icons.wb_sunny_rounded),
-        Text("It's ${gh.theirTime} for $name now · ${gh.diffText}", style: TextStyle(fontWeight: FontWeight.w700)),
+        SectionTitle(tr('Golden Hours'), icon: Icons.wb_sunny_rounded),
+        Text(trf("It's {0} for {1} now · {2}", [gh.theirTime, name, gh.diffText]), style: TextStyle(fontWeight: FontWeight.w700)),
         SizedBox(height: 6),
         Text(
-          gh.hours > 0 ? 'You are both usually awake ${gh.hours.toStringAsFixed(gh.hours % 1 == 0 ? 0 : 1)} h a day: ${gh.rangesText} (your time). Best time to chat!' : 'Your waking hours barely overlap — leave a message and they’ll see it in the morning.',
+          gh.hours > 0 ? trf('You are both usually awake {0} h a day: {1} (your time). Best time to chat!', [gh.hours.toStringAsFixed(gh.hours % 1 == 0 ? 0 : 1), gh.rangesText]) : tr('Your waking hours barely overlap — leave a message and they’ll see it in the morning.'),
           style: TextStyle(color: ZColors.amberText, height: 1.4),
         ),
       ]),
@@ -363,8 +364,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
           SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(label, style: TextStyle(color: ZColors.muted, fontSize: 12, fontWeight: FontWeight.w600)),
-              Text(value, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+              Text(tr(label), style: TextStyle(color: ZColors.muted, fontSize: 12, fontWeight: FontWeight.w600)),
+              Text(tr(value), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
             ]),
           ),
         ]),
@@ -396,9 +397,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   void _message(Map<String, dynamic> u, Member m) {
-    if (!requireAuth(context, 'Create a free account to chat with ${m.name}.')) return;
+    if (!requireAuth(context, trf('Create a free account to chat with {0}.', [m.name]))) return;
     if (!asBool(u['can_message'])) {
-      showSnack(context, asStr(u['msg_privacy']) == 'matches' ? '${m.name} only accepts messages from matches. Like them — if they like you back, you can chat.' : 'You cannot message ${m.name}.', error: true);
+      showSnack(context, asStr(u['msg_privacy']) == 'matches' ? trf('{0} only accepts messages from matches. Like them — if they like you back, you can chat.', [m.name]) : trf('You cannot message {0}.', [m.name]), error: true);
       return;
     }
     push(context, ChatScreen(userId: m.id, preview: m));
@@ -421,11 +422,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
           SizedBox(width: 8),
           IconButton.outlined(onPressed: () => _message(u, m), icon: Icon(Icons.chat_bubble_rounded, color: ZColors.violet)),
           SizedBox(width: 8),
-          Expanded(child: GradientButton(label: 'Like', icon: Icons.favorite_rounded, height: 48, loading: _acting, onPressed: () => _like('like'))),
+          Expanded(child: GradientButton(label: tr('Like'), icon: Icons.favorite_rounded, height: 48, loading: _acting, onPressed: () => _like('like'))),
         ] else
           Expanded(
             child: GradientButton(
-              label: matched ? 'Message' : 'Send a message',
+              label: matched ? tr('Message') : tr('Send a message'),
               icon: Icons.chat_bubble_rounded,
               height: 48,
               onPressed: () => _message(u, m),
@@ -444,41 +445,41 @@ Future<void> showReportSheet(BuildContext context, int userId, String name) {
   return showModalBottomSheet(
     context: context,
     isScrollControlled: true,
-    backgroundColor: ZColors.card,
+    backgroundColor: ZColors.sheet,
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => Padding(
         padding: EdgeInsets.fromLTRB(20, 20, 20, 16 + MediaQuery.of(ctx).viewInsets.bottom),
         child: SingleChildScrollView(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            Text('Report $name', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+            Text(trf('Report {0}', [name]), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
             SizedBox(height: 4),
-            Text('Reports are confidential. $name won’t know it was you.', style: TextStyle(color: ZColors.muted)),
+            Text(trf('Reports are confidential. {0} won’t know it was you.', [name]), style: TextStyle(color: ZColors.muted)),
             SizedBox(height: 10),
             ...reasons.map((r) => RadioListTile<String>(
                   value: r,
                   groupValue: reason,
                   onChanged: (v) => set(() => reason = v),
-                  title: Text(r),
+                  title: Text(tr(r)),
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                 )),
-            TextField(controller: details, maxLines: 3, decoration: InputDecoration(hintText: 'What happened? (optional)')),
-            CheckboxListTile(value: block, onChanged: (v) => set(() => block = v ?? true), title: Text('Also block this member'), contentPadding: EdgeInsets.zero),
+            TextField(controller: details, maxLines: 3, decoration: InputDecoration(hintText: tr('What happened? (optional)'))),
+            CheckboxListTile(value: block, onChanged: (v) => set(() => block = v ?? true), title: Text(tr('Also block this member')), contentPadding: EdgeInsets.zero),
             SizedBox(height: 8),
             GradientButton(
-              label: 'Send report',
+              label: tr('Send report'),
               icon: Icons.flag_rounded,
               onPressed: () async {
                 if (reason == null) {
-                  showSnack(ctx, 'Please choose a reason.', error: true);
+                  showSnack(ctx, tr('Please choose a reason.'), error: true);
                   return;
                 }
                 try {
                   final r = await Api.post('report', {'id': userId, 'reason': reason, 'details': details.text, 'block': block});
                   if (!ctx.mounted) return;
                   Navigator.pop(ctx);
-                  showSnack(context, r['message']?.toString() ?? 'Thank you.');
+                  showSnack(context, r['message']?.toString() ?? tr('Thank you.'));
                 } on ApiException catch (e) {
                   if (ctx.mounted) showSnack(ctx, e.message, error: true);
                 }

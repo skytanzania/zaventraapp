@@ -21,6 +21,9 @@ import 'safe_date_screen.dart';
 import 'spark_screen.dart';
 import 'auth_screens.dart';
 import 'settings_screen.dart';
+import 'call_history_screen.dart';
+import 'language_screen.dart';
+import '../core/i18n.dart';
 import 'shop_screen.dart';
 
 class MeScreen extends StatelessWidget {
@@ -41,7 +44,7 @@ class MeScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('My ZAVENTRA'),
+        title: Text(tr('My ZAVENTRA')),
         actions: [IconButton(icon: Icon(Icons.settings_outlined), onPressed: () => push(context, SettingsScreen()))],
       ),
       body: RefreshIndicator(
@@ -64,23 +67,23 @@ class MeScreen extends StatelessWidget {
                 if (s.isPremium) Padding(padding: EdgeInsets.only(left: 8), child: PremiumBadge()),
               ]),
               SizedBox(height: 4),
-              Text('Profile $completeness% complete · ${asInt(u['profile_views']) ?? 0} views', style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600)),
+              Text(trf('Profile {0}% complete · {1} views', [completeness, asInt(u['profile_views']) ?? 0]), style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600)),
               SizedBox(height: 14),
               Row(children: [
-                Expanded(child: OutlinedButton.icon(onPressed: () => push(context, ProfileScreen(userId: s.myId)), icon: Icon(Icons.visibility_outlined), label: Text('Preview'))),
+                Expanded(child: OutlinedButton.icon(onPressed: () => push(context, ProfileScreen(userId: s.myId)), icon: Icon(Icons.visibility_outlined), label: Text(tr('Preview')))),
                 SizedBox(width: 10),
-                Expanded(child: FilledButton.icon(onPressed: () => push(context, EditProfileScreen()), icon: Icon(Icons.edit_outlined), label: Text('Edit profile'))),
+                Expanded(child: FilledButton.icon(onPressed: () => push(context, EditProfileScreen()), icon: Icon(Icons.edit_outlined), label: Text(tr('Edit profile')))),
               ]),
             ]),
           ),
           ZCard(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              SectionTitle("Today's vibe", icon: Icons.mood_rounded),
-              Text('Tell people what you are up for. Lasts 24 hours — others can filter Discover by vibe.', style: TextStyle(color: ZColors.muted, fontSize: 13)),
+              SectionTitle(tr("Today's vibe"), icon: Icons.mood_rounded),
+              Text(tr('Tell people what you are up for. Lasts 24 hours — others can filter Discover by vibe.'), style: TextStyle(color: ZColors.muted, fontSize: 13)),
               SizedBox(height: 12),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 ...s.vibes.entries.map((e) => ChoiceChip(
-                      label: Text(e.value),
+                      label: Text(tr(e.value)),
                       selected: vibe == e.key,
                       onSelected: (_) => _setVibe(context, vibe == e.key ? 'none' : e.key),
                     )),
@@ -97,31 +100,33 @@ class MeScreen extends StatelessWidget {
                 Expanded(
                   child: Text(
                     asBool(kind['badge'])
-                        ? 'You have the Kind Replier badge! You reply to ${asInt(kind['reply_rate'])}% of first messages.'
-                        : 'You reply to ${asInt(kind['reply_rate'])}% of first messages. Reach 70% to earn the Kind Replier badge.',
+                        ? trf('You have the Kind Replier badge! You reply to {0}% of first messages.', [asInt(kind['reply_rate'])])
+                        : trf('You reply to {0}% of first messages. Reach 70% to earn the Kind Replier badge.', [asInt(kind['reply_rate'])]),
                     style: TextStyle(fontWeight: FontWeight.w600, color: ZColors.greenText),
                   ),
                 ),
               ]),
             ),
-          _tile(context, Icons.science_rounded, 'Values DNA', dnaDone == 0 ? 'Take the 1-minute quiz to unlock match %' : '$dnaDone of ${s.dnaQuestions.isEmpty ? 12 : s.dnaQuestions.length} answered',
+          _tile(context, Icons.science_rounded, tr('Values DNA'), dnaDone == 0 ? tr('Take the 1-minute quiz to unlock match %') : trf('{0} of {1} answered', [dnaDone, s.dnaQuestions.isEmpty ? 12 : s.dnaQuestions.length]),
               () => push(context, DnaScreen())),
-          _tile(context, Icons.shopping_bag_rounded, 'Extras', 'Verified badge, Boosts, Super Likes and message packs', () => push(context, ShopScreen()), color: ZColors.violet),
-          _tile(context, Icons.bolt_rounded, 'Daily Spark', 'Answer today’s question and see everyone else’s', () => push(context, SparkScreen()), color: ZColors.gold),
-          _tile(context, Icons.workspace_premium_rounded, 'Premium',
+          _tile(context, Icons.shopping_bag_rounded, tr('Extras'), tr('Verified badge, Boosts, Super Likes and message packs'), () => push(context, ShopScreen()), color: ZColors.violet),
+          _tile(context, Icons.bolt_rounded, tr('Daily Spark'), tr('Answer today’s question and see everyone else’s'), () => push(context, SparkScreen()), color: ZColors.gold),
+          _tile(context, Icons.workspace_premium_rounded, tr('Premium'),
               s.isPremium
-                  ? 'Active until ${_date(u['premium_until'])}'
+                  ? trf('Active until {0}', [_date(u['premium_until'])])
                   : s.messagesLeft >= 0
-                      ? '${s.messagesLeft} of ${s.freeMessageLimit} free messages left · unlimited chats with Premium'
-                      : 'Unlimited messages, see who likes you & more',
+                      ? trf('{0} of {1} free messages left · unlimited chats with Premium', [s.messagesLeft, s.freeMessageLimit])
+                      : tr('Unlimited messages, see who likes you & more'),
               () => push(context, PremiumScreen()), color: ZColors.gold),
-          _tile(context, Icons.verified_rounded, 'Get verified', verified ? 'Verified ✓' : verification == 'pending' ? 'Your selfie is being reviewed' : 'Earn the blue badge with a quick selfie',
+          _tile(context, Icons.verified_rounded, tr('Get verified'), verified ? tr('Verified ✓') : verification == 'pending' ? tr('Your selfie is being reviewed') : tr('Earn the blue badge with a quick selfie'),
               verified ? null : () => push(context, VerifyScreen()), color: ZColors.blue),
-          _tile(context, Icons.shield_moon_rounded, 'Safe Date', 'Share your date plans with someone you trust', () => push(context, SafeDatesScreen()), color: ZColors.ok),
-          _tile(context, Icons.notifications_none_rounded, 'Notifications', s.unreadNotifications > 0 ? '${s.unreadNotifications} new' : 'Likes, matches and visitors',
+          _tile(context, Icons.shield_moon_rounded, tr('Safe Date'), tr('Share your date plans with someone you trust'), () => push(context, SafeDatesScreen()), color: ZColors.ok),
+          _tile(context, Icons.notifications_none_rounded, tr('Notifications'), s.unreadNotifications > 0 ? '${s.unreadNotifications} new' : tr('Likes, matches and visitors'),
               () => push(context, NotificationsScreen())),
-          _tile(context, Icons.health_and_safety_outlined, 'Safety tips', 'How to date safely online', () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=safety'), mode: LaunchMode.externalApplication)),
-          _tile(context, Icons.settings_outlined, 'Settings & privacy', 'Soul First, incognito, password, blocked members', () => push(context, SettingsScreen())),
+          _tile(context, Icons.health_and_safety_outlined, tr('Safety tips'), tr('How to date safely online'), () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=safety'), mode: LaunchMode.externalApplication)),
+          _tile(context, Icons.call_rounded, tr('Call history'), tr('Voice and video calls with your matches'), () => push(context, CallHistoryScreen())),
+          _tile(context, Icons.translate_rounded, tr('Language'), I18n.nameOf(I18n.lang), () => push(context, LanguageScreen())),
+          _tile(context, Icons.settings_outlined, tr('Settings & privacy'), tr('Soul First, incognito, password, blocked members'), () => push(context, SettingsScreen())),
         ]),
       ),
     );
@@ -137,7 +142,7 @@ class MeScreen extends StatelessWidget {
       final r = await Api.post('me/vibe', {'vibe': key});
       if (!context.mounted) return;
       context.read<AppState>().setUser(r['user']);
-      showSnack(context, key == 'none' ? 'Vibe cleared' : 'Vibe set for 24 hours ✨');
+      showSnack(context, key == 'none' ? tr('Vibe cleared') : tr('Vibe set for 24 hours ✨'));
     } on ApiException catch (e) {
       if (context.mounted) showSnack(context, e.message, error: true);
     }
@@ -186,7 +191,7 @@ class _VerifyScreenState extends State<VerifyScreen> {
       final r = await Api.upload('me/verify', 'selfie', File(x.path));
       if (!mounted) return;
       context.read<AppState>().setUser(r['user']);
-      showSnack(context, r['message']?.toString() ?? 'Sent!');
+      showSnack(context, r['message']?.toString() ?? tr('Sent!'));
       Navigator.pop(context);
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -200,7 +205,7 @@ class _VerifyScreenState extends State<VerifyScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('Get verified')),
+      appBar: AppBar(title: Text(tr('Get verified'))),
       body: ListView(padding: EdgeInsets.all(22), children: [
         Center(
           child: Container(
@@ -211,10 +216,10 @@ class _VerifyScreenState extends State<VerifyScreen> {
           ),
         ),
         SizedBox(height: 22),
-        Text('Show us it’s really you', textAlign: TextAlign.center, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
+        Text(tr('Show us it’s really you'), textAlign: TextAlign.center, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
         SizedBox(height: 10),
         Text(
-          'Take a selfie while showing two fingers (✌️) next to your face. A moderator compares it with your profile photos. The selfie is never shown on your profile and is deleted after review.',
+          tr('Take a selfie while showing two fingers (✌️) next to your face. A moderator compares it with your profile photos. The selfie is never shown on your profile and is deleted after review.'),
           textAlign: TextAlign.center,
           style: TextStyle(color: ZColors.muted, height: 1.45),
         ),
@@ -223,13 +228,13 @@ class _VerifyScreenState extends State<VerifyScreen> {
           Container(
             padding: EdgeInsets.all(14),
             decoration: BoxDecoration(color: ZColors.blue.withValues(alpha: .08), borderRadius: BorderRadius.circular(16)),
-            child: Text('Verification is part of the Verified badge — a one-time payment, or free with Premium. Get it first, then take your selfie.',
+            child: Text(tr('Verification is part of the Verified badge — a one-time payment, or free with Premium. Get it first, then take your selfie.'),
                 textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w600, height: 1.4)),
           ),
           SizedBox(height: 14),
-          GradientButton(label: 'Get the Verified badge', icon: Icons.verified_rounded, onPressed: () => push(context, ShopScreen())),
+          GradientButton(label: tr('Get the Verified badge'), icon: Icons.verified_rounded, onPressed: () => push(context, ShopScreen())),
         ] else
-          GradientButton(label: 'Take my selfie', icon: Icons.camera_alt_rounded, loading: _busy, onPressed: _take),
+          GradientButton(label: tr('Take my selfie'), icon: Icons.camera_alt_rounded, loading: _busy, onPressed: _take),
       ]),
     );
   }
@@ -254,7 +259,7 @@ class _AutoMatchCardState extends State<_AutoMatchCard> {
       if (enabled) {
         final ok = await s.updateLocation(prompt: true);
         if (!ok) {
-          if (mounted) showSnack(context, 'Turn on location so we can find people near you.', error: true);
+          if (mounted) showSnack(context, tr('Turn on location so we can find people near you.'), error: true);
           return;
         }
       }
@@ -262,7 +267,7 @@ class _AutoMatchCardState extends State<_AutoMatchCard> {
       if (!mounted) return;
       s.setUser(r['user']);
       s.addAutoMatches(r['auto_matches']);
-      showSnack(context, enabled ? '📍 Auto-match is on — we will match you with people nearby who fit your preferences.' : 'Auto-match turned off');
+      showSnack(context, enabled ? tr('📍 Auto-match is on — we will match you with people nearby who fit your preferences.') : tr('Auto-match turned off'));
     } on ApiException catch (e) {
       if (mounted) showSnack(context, e.message, error: true);
     } finally {
@@ -280,15 +285,15 @@ class _AutoMatchCardState extends State<_AutoMatchCard> {
         Row(children: [
           Text('📍', style: TextStyle(fontSize: 24)),
           SizedBox(width: 10),
-          Expanded(child: Text('Auto-match nearby', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5))),
+          Expanded(child: Text(tr('Auto-match nearby'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5))),
           if (_busy) SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
           Switch(value: on, onChanged: _busy ? null : (v) => _save(v, km)),
         ]),
-        Text('When someone near you also has this on and you fit each other’s age, gender and country preferences, we match you automatically — no swiping needed.',
+        Text(tr('When someone near you also has this on and you fit each other’s age, gender and country preferences, we match you automatically — no swiping needed.'),
             style: TextStyle(color: ZColors.muted, fontSize: 13, height: 1.35)),
         if (on) ...[
           SizedBox(height: 8),
-          Text('Within ${km.round()} km', style: TextStyle(fontWeight: FontWeight.w700)),
+          Text(trf('Within {0} km', [km.round()]), style: TextStyle(fontWeight: FontWeight.w700)),
           Slider(
             value: km,
             min: 1,
@@ -309,12 +314,12 @@ class _GuestMe extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const features = [
-      ['📍', 'Auto-match nearby', 'Get matched automatically with compatible people close to you.'],
-      ['💬', 'Chat with anyone', 'Message any member — no need to wait for a match.'],
-      ['✨', 'Daily Spark', 'One question a day for the whole world. Answer to unlock everyone else’s.'],
-      ['🧬', 'Values DNA', 'See how much you really have in common before you say hello.'],
-      ['🛡', 'Safe & screened', 'Every photo is checked — nudity never gets through. Scam Shield watches chats.'],
+    final features = [
+      ['📍', tr('Auto-match nearby'), tr('Get matched automatically with compatible people close to you.')],
+      ['💬', tr('Chat with anyone'), tr('Message any member — no need to wait for a match.')],
+      ['✨', tr('Daily Spark'), tr('One question a day for the whole world. Answer to unlock everyone else’s.')],
+      ['🧬', tr('Values DNA'), tr('See how much you really have in common before you say hello.')],
+      ['🛡', tr('Safe & screened'), tr('Every photo is checked — nudity never gets through. Scam Shield watches chats.')],
     ];
     return Scaffold(
       body: Container(
@@ -324,12 +329,12 @@ class _GuestMe extends StatelessWidget {
             Row(children: [
               ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.asset('assets/images/logo.png', width: 46, height: 46)),
               SizedBox(width: 12),
-              Text('ZAVENTRA', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 3)),
+              Text(tr('ZAVENTRA'), style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 3)),
             ]),
             SizedBox(height: 30),
-            Text('Meet someone\nworth meeting.', style: TextStyle(color: Colors.white, fontSize: 36, height: 1.1, fontWeight: FontWeight.w900)),
+            Text(tr('Meet someone\nworth meeting.'), style: TextStyle(color: Colors.white, fontSize: 36, height: 1.1, fontWeight: FontWeight.w900)),
             SizedBox(height: 12),
-            Text('Create your free profile to like, match and chat with real people around the world.',
+            Text(tr('Create your free profile to like, match and chat with real people around the world.'),
                 style: TextStyle(color: Colors.white.withValues(alpha: .85), fontSize: 15.5, height: 1.45)),
             SizedBox(height: 26),
             ...features.map((f) => Padding(
@@ -348,22 +353,22 @@ class _GuestMe extends StatelessWidget {
             SizedBox(height: 18),
             GoogleSignInButton(),
             if (asStr(context.watch<AppState>().config['google_client_id']) != null) SizedBox(height: 12),
-            GradientButton(label: 'Create free account', icon: Icons.favorite_rounded, onPressed: () => push(context, RegisterScreen())),
+            GradientButton(label: tr('Create free account'), icon: Icons.favorite_rounded, onPressed: () => push(context, RegisterScreen())),
             SizedBox(height: 12),
             SizedBox(
               height: 54,
               child: OutlinedButton(
                 style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: BorderSide(color: Colors.white.withValues(alpha: .5), width: 1.5)),
                 onPressed: () => push(context, LoginScreen()),
-                child: Text('Log in'),
+                child: Text(tr('Log in')),
               ),
             ),
             SizedBox(height: 16),
             Wrap(alignment: WrapAlignment.center, spacing: 6, children: [
-              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=safety'), mode: LaunchMode.externalApplication), child: Text('Safety tips', style: TextStyle(color: Colors.white70))),
-              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=terms'), mode: LaunchMode.externalApplication), child: Text('Terms', style: TextStyle(color: Colors.white70))),
-              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=child_safety'), mode: LaunchMode.externalApplication), child: Text('Child safety', style: TextStyle(color: Colors.white70))),
-              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=privacy'), mode: LaunchMode.externalApplication), child: Text('Privacy', style: TextStyle(color: Colors.white70))),
+              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=safety'), mode: LaunchMode.externalApplication), child: Text(tr('Safety tips'), style: TextStyle(color: Colors.white70))),
+              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=terms'), mode: LaunchMode.externalApplication), child: Text(tr('Terms'), style: TextStyle(color: Colors.white70))),
+              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=child_safety'), mode: LaunchMode.externalApplication), child: Text(tr('Child safety'), style: TextStyle(color: Colors.white70))),
+              TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=privacy'), mode: LaunchMode.externalApplication), child: Text(tr('Privacy'), style: TextStyle(color: Colors.white70))),
             ]),
           ]),
         ),

@@ -1,6 +1,7 @@
 import 'package:google_sign_in/google_sign_in.dart';
 
 import 'api.dart';
+import 'i18n.dart';
 
 /// "Continue with Google" — gets a Google ID token that the server verifies.
 /// The server's web client ID comes from api.php → config (GOOGLE_WEB_CLIENT_ID).
@@ -14,7 +15,7 @@ class GoogleAuth {
       await g.initialize(serverClientId: serverClientId);
       _initialized = true;
     }
-    if (!g.supportsAuthenticate()) throw ApiException('Google sign-in is not available on this device.');
+    if (!g.supportsAuthenticate()) throw ApiException(tr('Google sign-in is not available on this device.'));
     try {
       // Sign out first so the account chooser always appears.
       await g.signOut();
@@ -22,13 +23,13 @@ class GoogleAuth {
     try {
       final account = await g.authenticate();
       final t = account.authentication.idToken;
-      if (t == null || t.isEmpty) throw ApiException('Google did not return a sign-in token. Please try again.');
+      if (t == null || t.isEmpty) throw ApiException(tr('Google did not return a sign-in token. Please try again.'));
       return t;
     } on GoogleSignInException catch (e) {
       if (e.code == GoogleSignInExceptionCode.canceled || e.code == GoogleSignInExceptionCode.interrupted) return null;
       throw ApiException(e.code == GoogleSignInExceptionCode.clientConfigurationError || e.code == GoogleSignInExceptionCode.providerConfigurationError
-          ? 'Google sign-in is not fully set up for this app yet. Please use email for now.'
-          : 'Google sign-in failed. Please try again.');
+          ? tr('Google sign-in is not fully set up for this app yet. Please use email for now.')
+          : tr('Google sign-in failed. Please try again.'));
     }
   }
 }

@@ -14,7 +14,9 @@ if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
 foreach (['DB_HOST' => 'localhost', 'DB_NAME' => '', 'DB_USER' => '', 'DB_PASS' => '', 'SITE_URL' => '', 'MODERATION_PROVIDER' => 'none',
              'SIGHTENGINE_USER' => '', 'SIGHTENGINE_SECRET' => '', 'SAFETY_CONTACT_EMAIL' => '', 'OPENAI_API_KEY' => '', 'MODERATION_STRICT' => true,
              'GOOGLE_SERVICE_ACCOUNT_FILE' => '', 'GP_OAUTH_URL' => 'https://oauth2.googleapis.com/token', 'FIREBASE_PROJECT_ID' => '', 'FIREBASE_SERVICE_ACCOUNT_FILE' => '',
-             'FCM_API_BASE' => 'https://fcm.googleapis.com/v1', 'GOOGLE_WEB_CLIENT_ID' => '', 'GOOGLE_TOKENINFO_URL' => 'https://oauth2.googleapis.com/tokeninfo'] as $k => $v) {
+             'FCM_API_BASE' => 'https://fcm.googleapis.com/v1', 'GOOGLE_WEB_CLIENT_ID' => '', 'GOOGLE_TOKENINFO_URL' => 'https://oauth2.googleapis.com/tokeninfo',
+             'GOOGLE_TRANSLATE_API_KEY' => '', 'GOOGLE_CLOUD_PROJECT' => '', 'GOOGLE_TRANSLATE_URL' => 'https://translation.googleapis.com/language/translate/v2',
+             'GOOGLE_TRANSLATE_V3_BASE' => 'https://translation.googleapis.com/v3'] as $k => $v) {
     if (!defined($k)) define($k, $v);
 }
 define('APP_NAME', 'ZAVENTRA');
@@ -22,7 +24,7 @@ define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('UPLOAD_URL', 'uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 8);
-define('SCHEMA_REV', '2.3.0');
+define('SCHEMA_REV', '2.4.0');
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
 
 @ini_set('memory_limit', '256M');
@@ -91,7 +93,7 @@ function schema()
             'auto_match' => "TINYINT(1) NOT NULL DEFAULT 0", 'auto_km' => "SMALLINT UNSIGNED NOT NULL DEFAULT 25",
             'msg_privacy' => "VARCHAR(10) NOT NULL DEFAULT 'everyone'", 'public_profile' => "TINYINT(1) NOT NULL DEFAULT 1",
             'google_sub' => "VARCHAR(64) NULL", 'push_enabled' => "TINYINT(1) NOT NULL DEFAULT 1",
-            'credit_boosts' => "INT NOT NULL DEFAULT 0", 'credit_supers' => "INT NOT NULL DEFAULT 0", 'credit_messages' => "INT NOT NULL DEFAULT 0", 'verify_paid' => "TINYINT(1) NOT NULL DEFAULT 0",
+            'credit_boosts' => "INT NOT NULL DEFAULT 0", 'credit_supers' => "INT NOT NULL DEFAULT 0", 'credit_messages' => "INT NOT NULL DEFAULT 0", 'verify_paid' => "TINYINT(1) NOT NULL DEFAULT 0", 'lang' => "VARCHAR(12) NULL",
         ], 'idx' => ['UNIQUE KEY uq_email (email)', 'KEY k_status_active (status, last_active)', 'KEY k_gender (gender, looking_for)', 'KEY k_country (country)', 'KEY k_reset (reset_token)', 'KEY k_geo (lat, lng)', 'KEY k_created (created_at)', 'UNIQUE KEY uq_google (google_sub)']],
         'photos' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NOT NULL", 'created_at' => $ts,
             'status' => "VARCHAR(12) NOT NULL DEFAULT 'approved'", 'mod_score' => "DECIMAL(5,3) NULL", 'mod_note' => "VARCHAR(160) NULL"],
@@ -126,6 +128,18 @@ function schema()
             'idx' => ['UNIQUE KEY uq_gp_token (token_hash)', 'KEY k_gp_user (user_id)']],
         'push_tokens' => ['cols' => ['id' => $id, 'user_id' => $uid, 'token' => "VARCHAR(255) NOT NULL", 'platform' => "VARCHAR(20) NULL", 'created_at' => $ts, 'updated_at' => "DATETIME NULL"],
             'idx' => ['UNIQUE KEY uq_push_token (token)', 'KEY k_push_user (user_id)']],
+        'calls' => ['cols' => ['id' => $id, 'caller_id' => $uid, 'callee_id' => $uid, 'type' => "VARCHAR(5) NOT NULL DEFAULT 'voice'", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'ringing'",
+            'created_at' => $ts, 'answered_at' => "DATETIME NULL", 'ended_at' => "DATETIME NULL", 'duration' => "INT NOT NULL DEFAULT 0", 'ended_by' => "INT UNSIGNED NULL"],
+            'idx' => ['KEY k_call_callee (callee_id, status)', 'KEY k_call_caller (caller_id, status)', 'KEY k_call_created (created_at)']],
+        'call_signals' => ['cols' => ['id' => $id, 'call_id' => "INT UNSIGNED NOT NULL", 'from_id' => $uid, 'kind' => "VARCHAR(10) NOT NULL", 'payload' => "MEDIUMTEXT NOT NULL", 'created_at' => $ts],
+            'idx' => ['KEY k_sig (call_id, id)']],
+        'i18n' => ['cols' => ['id' => $id, 'lang' => "VARCHAR(12) NOT NULL", 'src_hash' => "CHAR(40) NOT NULL", 'src' => "TEXT NOT NULL", 'txt' => "TEXT NOT NULL", 'created_at' => $ts],
+            'idx' => ['UNIQUE KEY uq_i18n (lang, src_hash)']],
+        'app_events' => ['cols' => ['id' => $id, 'user_id' => "INT UNSIGNED NULL", 'device' => "VARCHAR(64) NULL", 'name' => "VARCHAR(60) NOT NULL", 'props' => "VARCHAR(500) NULL", 'created_at' => $ts],
+            'idx' => ['KEY k_ev_name (name, created_at)', 'KEY k_ev_created (created_at)', 'KEY k_ev_user (user_id, created_at)']],
+        'app_errors' => ['cols' => ['id' => $id, 'hash' => "CHAR(40) NOT NULL", 'kind' => "VARCHAR(20) NOT NULL", 'message' => "VARCHAR(500) NOT NULL", 'stack' => "TEXT NULL",
+            'app_version' => "VARCHAR(20) NULL", 'os' => "VARCHAR(40) NULL", 'device' => "VARCHAR(80) NULL", 'user_id' => "INT UNSIGNED NULL", 'count' => "INT NOT NULL DEFAULT 1",
+            'first_seen' => $ts, 'last_seen' => "DATETIME NULL"], 'idx' => ['UNIQUE KEY uq_err (hash)', 'KEY k_err_last (last_seen)']],
         'duels' => ['cols' => ['id' => $id, 'a_id' => $uid, 'b_id' => $uid, 'qs' => "VARCHAR(60) NOT NULL", 'a_ans' => "VARCHAR(10) NULL", 'b_ans' => "VARCHAR(10) NULL",
             'created_at' => $ts, 'done_at' => "DATETIME NULL"], 'idx' => ['KEY k_duel_a (a_id, b_id)', 'KEY k_duel_b (b_id)']],
     ];
@@ -189,8 +203,8 @@ function ensure_upload_dir()
 {
     if (!is_dir(UPLOAD_DIR)) @mkdir(UPLOAD_DIR, 0755, true);
     $ht = UPLOAD_DIR . '.htaccess';
-    if (is_dir(UPLOAD_DIR) && !is_file($ht)) {
-        @file_put_contents($ht, "Options -Indexes\n<FilesMatch \"\\.(php|php\\d|phtml|phar|pl|py|cgi|sh|htaccess)$\">\n  <IfModule mod_authz_core.c>\n    Require all denied\n  </IfModule>\n  <IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n  </IfModule>\n</FilesMatch>\n");
+    if (is_dir(UPLOAD_DIR) && (!is_file($ht) || strpos((string)@file_get_contents($ht), 'zv-uploads-v2') === false)) {
+        @file_put_contents($ht, "# zv-uploads-v2\nOptions -Indexes -ExecCGI\nRemoveHandler .php .phtml .php3 .php4 .php5 .php7 .php8 .phar .pl .py .cgi .sh\n<IfModule mod_php.c>\n  php_flag engine off\n</IfModule>\n<FilesMatch \"\\.(php|php\\d|phtml|phar|pl|py|cgi|sh|htaccess|html?|svg|js)$\">\n  <IfModule mod_authz_core.c>\n    Require all denied\n  </IfModule>\n  <IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n  </IfModule>\n</FilesMatch>\n<IfModule mod_headers.c>\n  Header set X-Content-Type-Options nosniff\n  Header set Cache-Control \"public, max-age=31536000, immutable\"\n</IfModule>\n<IfModule mod_expires.c>\n  ExpiresActive On\n  ExpiresByType image/jpeg \"access plus 1 year\"\n</IfModule>\n");
         @file_put_contents(UPLOAD_DIR . 'index.html', '');
     }
 }
@@ -258,7 +272,7 @@ function messages_left($u)
 {
     if (!$u || premium($u)) return -1;
     $lim = (int)setting('free_message_limit', 4);
-    return $lim > 0 ? max(0, $lim + (int)($u['credit_messages'] ?? 0) - (int)val("SELECT COUNT(*) FROM messages WHERE sender_id=?", [$u['id']])) : -1;
+    return $lim > 0 ? max(0, $lim + (int)($u['credit_messages'] ?? 0) - (int)val("SELECT COUNT(*) FROM messages WHERE sender_id=? AND (kind IS NULL OR kind<>'call')", [$u['id']])) : -1;
 }
 function age($dob) { if (!$dob) return null; try { return (new DateTime($dob))->diff(new DateTime('today'))->y; } catch (Exception $e) { return null; } }
 function online($u) { return !empty($u['last_active']) && strtotime($u['last_active']) > time() - 300; }
@@ -371,11 +385,14 @@ function push_flush()
     try { $tok = fcm_access_token(); } catch (Throwable $e) { error_log('ZAVENTRA push: ' . $e->getMessage()); return; }
     foreach ($ZPUSH as $p) {
         list($uid, $title, $body, $data) = $p;
-        $devices = rows("SELECT t.id, t.token FROM push_tokens t JOIN users u ON u.id=t.user_id WHERE t.user_id=? AND u.push_enabled=1 AND u.status='active' ORDER BY t.id DESC LIMIT 5", [$uid]);
+        $devices = rows("SELECT t.id, t.token, u.lang FROM push_tokens t JOIN users u ON u.id=t.user_id WHERE t.user_id=? AND u.push_enabled=1 AND u.status='active' ORDER BY t.id DESC LIMIT 5", [$uid]);
+        $isCall = ($data['type'] ?? '') === 'call';
         foreach ($devices as $d) {
-            $msg = ['message' => ['token' => $d['token'], 'notification' => ['title' => $title, 'body' => $body],
-                'data' => array_map('strval', $data + ['title' => $title, 'body' => $body]),
-                'android' => ['priority' => 'high', 'notification' => ['channel_id' => 'zaventra_main', 'sound' => 'default', 'tag' => (string)($data['type'] ?? 'zaventra') . (string)($data['from'] ?? '')]]]];
+            $lt = $d['lang'] ? tr_text($title, $d['lang']) : $title; $lb = $d['lang'] ? tr_text($body, $d['lang']) : $body;
+            $an = ['priority' => 'high', 'notification' => ['channel_id' => $isCall ? 'zaventra_calls' : 'zaventra_main', 'sound' => 'default', 'tag' => (string)($data['type'] ?? 'zaventra') . (string)($data['from'] ?? '')]];
+            if ($isCall) $an['ttl'] = '40s';
+            $msg = ['message' => ['token' => $d['token'], 'notification' => ['title' => $lt, 'body' => $lb],
+                'data' => array_map('strval', $data + ['title' => $lt, 'body' => $lb]), 'android' => $an]];
             try {
                 list($code, $r) = fcm_http('POST', FCM_API_BASE . '/projects/' . FIREBASE_PROJECT_ID . '/messages:send', ['Authorization: Bearer ' . $tok, 'Content-Type: application/json'], json_encode($msg));
                 $st = $r['error']['status'] ?? '';
@@ -401,7 +418,8 @@ function push_for_notify($uid, $type, $from, $data)
         'capsule' => ['⏳ A time capsule just opened', "Your message from $n is ready to read."],
         'duel' => ['⚔️ This or That challenge', "$n challenged you. Play now!"],
         'duel_done' => ['⚔️ Duel results are in', "See how in sync you are with $n."],
-        'purchase' => ['✅ Your purchase is ready', ($data !== '' ? $data : 'Your extra') . ' has been added to your account.']][$type] ?? null;
+        'purchase' => ['✅ Your purchase is ready', ($data !== '' ? $data : 'Your extra') . ' has been added to your account.'],
+        'missed_call' => ['📞 Missed ' . ($data === 'video' ? 'video' : 'voice') . ' call', "You missed a call from $n. Call back?"]][$type] ?? null;
     if ($t) push_user($uid, $t[0], $t[1], ['type' => $type, 'from' => (string)(int)$from]);
 }
 
@@ -446,6 +464,57 @@ function use_boost($u)
     if ($u['boost_until'] && strtotime($u['boost_until']) > time()) return [false, 'Your Boost is already running.'];
     q("UPDATE users SET boost_until=DATE_ADD(NOW(), INTERVAL 30 MINUTE)" . ($daily ? '' : ', credit_boosts=credit_boosts-1') . " WHERE id=?", [$u['id']]);
     return [true, 'Boost activated! You are shown first for 30 minutes ⚡'];
+}
+
+/* ---------------- TRANSLATIONS (Google Cloud Translation, cached forever in the i18n table) ---------------- */
+function tr_configured() { return function_exists('curl_init') && (GOOGLE_TRANSLATE_API_KEY !== '' || ((GOOGLE_CLOUD_PROJECT !== '' || FIREBASE_PROJECT_ID !== '') && fcm_sa_file() !== '')); }
+function tr_lang_ok($l) { return is_string($l) && preg_match('/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/', $l); }
+function tr_token()
+{
+    $tok = val("SELECT v FROM settings WHERE k='tr_token'"); $exp = (int)val("SELECT v FROM settings WHERE k='tr_token_exp'");
+    if ($tok && $exp > time() + 120) return $tok;
+    $sa = json_decode((string)file_get_contents(fcm_sa_file()), true);
+    $now = time();
+    $jwt = fcm_b64(json_encode(['alg' => 'RS256', 'typ' => 'JWT'])) . '.' . fcm_b64(json_encode(['iss' => $sa['client_email'], 'scope' => 'https://www.googleapis.com/auth/cloud-translation', 'aud' => GP_OAUTH_URL, 'iat' => $now, 'exp' => $now + 3600]));
+    if (!openssl_sign($jwt, $sig, $sa['private_key'], OPENSSL_ALGO_SHA256)) throw new Exception('Could not sign translation JWT');
+    list($code, $r) = fcm_http('POST', GP_OAUTH_URL, ['Content-Type: application/x-www-form-urlencoded'], http_build_query(['grant_type' => 'urn:ietf:params:oauth:grant-type:jwt-bearer', 'assertion' => $jwt . '.' . fcm_b64($sig)]));
+    if ($code !== 200 || empty($r['access_token'])) throw new Exception('Translation OAuth failed');
+    q("REPLACE INTO settings (k, v) VALUES ('tr_token', ?), ('tr_token_exp', ?)", [$r['access_token'], (string)($now + (int)($r['expires_in'] ?? 3600))]);
+    return $r['access_token'];
+}
+// Placeholders like {name} must survive translation untouched.
+function tr_protect($s) { return preg_replace('/\{(\w+)\}/', '<span translate="no">{$1}</span>', htmlspecialchars($s, ENT_NOQUOTES, 'UTF-8')); }
+function tr_unprotect($s) { return html_entity_decode(preg_replace('#<span translate="no">\s*(\{\w+\})\s*</span>#', '$1', $s), ENT_QUOTES | ENT_HTML5, 'UTF-8'); }
+/* Translate a list of English strings; returns [src => translation] for those that worked. */
+function tr_batch($strings, $lang)
+{
+    if (!$strings || !tr_configured()) return [];
+    $target = $lang === 'zh' ? 'zh-CN' : $lang;
+    $in = array_map('tr_protect', array_values($strings));
+    if (GOOGLE_TRANSLATE_API_KEY !== '') {
+        list($code, $r) = fcm_http('POST', GOOGLE_TRANSLATE_URL . '?key=' . urlencode(GOOGLE_TRANSLATE_API_KEY), ['Content-Type: application/json'],
+            json_encode(['q' => $in, 'source' => 'en', 'target' => $target, 'format' => 'html']));
+        $outs = ($code === 200 && isset($r['data']['translations'])) ? array_column($r['data']['translations'], 'translatedText') : [];
+    } else {
+        list($code, $r) = fcm_http('POST', GOOGLE_TRANSLATE_V3_BASE . '/projects/' . (GOOGLE_CLOUD_PROJECT !== '' ? GOOGLE_CLOUD_PROJECT : FIREBASE_PROJECT_ID) . '/locations/global:translateText', ['Authorization: Bearer ' . tr_token(), 'Content-Type: application/json'],
+            json_encode(['contents' => $in, 'sourceLanguageCode' => 'en', 'targetLanguageCode' => $target, 'mimeType' => 'text/html']));
+        $outs = ($code === 200 && isset($r['translations'])) ? array_column($r['translations'], 'translatedText') : [];
+    }
+    if ($code !== 200) error_log('ZAVENTRA translate ' . $code . ' ' . json_encode($r));
+    $res = []; $src = array_values($strings);
+    foreach ($outs as $i => $t) if (isset($src[$i]) && is_string($t) && $t !== '') {
+        $res[$src[$i]] = tr_unprotect($t);
+        q("INSERT IGNORE INTO i18n (lang, src_hash, src, txt) VALUES (?,?,?,?)", [$lang, sha1($src[$i]), $src[$i], $res[$src[$i]]]);
+    }
+    return $res;
+}
+// One string (used for push notifications): cache first, then Google; English if anything fails.
+function tr_text($s, $lang)
+{
+    if ($s === '' || !tr_lang_ok($lang) || $lang === 'en' || strpos($lang, 'en-') === 0) return $s;
+    $t = val("SELECT txt FROM i18n WHERE lang=? AND src_hash=?", [$lang, sha1($s)]);
+    if ($t !== false && $t !== null) return $t;
+    try { $r = tr_batch([$s], $lang); return $r[$s] ?? $s; } catch (Throwable $e) { return $s; }
 }
 
 /* ---------------- THIS OR THAT DUEL ---------------- */
@@ -774,6 +843,7 @@ function json_out($d) { header('Content-Type: application/json; charset=utf-8');
 function msg_json($m, $meId)
 {
     if (msg_sealed($m, $meId)) $html = '<b>⏳ Time capsule</b><br>Sealed until ' . e(date('M j, Y H:i', strtotime($m['unlock_at']))) . '. No peeking!';
+    elseif (($m['kind'] ?? '') === 'call') $html = '<span class="call-line">' . e($m['body']) . '</span>';
     elseif (($m['kind'] ?? '') === 'duel') {
         $d = row("SELECT * FROM duels WHERE id=?", [(int)$m['ref_id']]);
         $on = $d ? (string)val("SELECT name FROM users WHERE id=?", [(int)$d['a_id'] === (int)$meId ? $d['b_id'] : $d['a_id']]) : '';
@@ -1396,6 +1466,14 @@ function act_admin_plan_save($u)
     back('?page=admin&tab=plans');
 }
 function act_admin_plan_delete($u) { q("DELETE FROM plans WHERE id=?", [(int)($_POST['id'] ?? 0)]); flash('Plan deleted.'); back('?page=admin&tab=plans'); }
+function act_admin_errors($u)
+{
+    if (($_POST['op'] ?? '') === 'clear') q("DELETE FROM app_errors");
+    else q("DELETE FROM app_errors WHERE id=?", [(int)($_POST['id'] ?? 0)]);
+    q("DELETE FROM app_events WHERE created_at < NOW() - INTERVAL 180 DAY");
+    flash('Done.');
+    back('?page=admin&tab=insights');
+}
 function act_admin_settings($u)
 {
     $keys = ['site_name', 'tagline', 'currency', 'free_daily_likes', 'free_daily_supers', 'premium_daily_supers', 'free_daily_new_chats', 'free_message_limit', 'auto_match_daily_limit', 'contact_email', 'payment_methods', 'payment_instructions',
@@ -1452,7 +1530,7 @@ function layout_top($title, $active = '')
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
-<script>(function(){try{var t=localStorage.getItem('zv-theme')||'light';var d=t==='dark'||(t==='system'&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');}catch(e){}})();</script>
+<script>(function(){try{var t=localStorage.getItem('zv-theme')||'light';var d=t==='dark'||t==='glow'||(t==='system'&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');if(t==='glow')document.documentElement.setAttribute('data-glow','1');}catch(e){}})();</script>
 <style><?php css(); ?></style>
 </head>
 <body class="<?= $u ? 'app' : 'public' ?>">
@@ -2735,7 +2813,7 @@ function page_settings()
     ?>
 <main class="container page narrow">
   <div class="card mb"><h3><i class="fa-solid fa-circle-half-stroke"></i> Appearance</h3><p class="muted small">Light, dark, or follow your device.</p>
-    <div class="row-gap"><label class="check"><input type="radio" name="zv-theme" value="system"> System</label><label class="check"><input type="radio" name="zv-theme" value="light"> Light</label><label class="check"><input type="radio" name="zv-theme" value="dark"> Dark</label></div></div>
+    <div class="row-gap"><label class="check"><input type="radio" name="zv-theme" value="system"> System</label><label class="check"><input type="radio" name="zv-theme" value="light"> Light</label><label class="check"><input type="radio" name="zv-theme" value="dark"> Dark</label><label class="check"><input type="radio" name="zv-theme" value="glow"> ✨ Glow</label></div></div>
   <div class="page-head"><div><h1>Settings & privacy</h1></div></div>
   <form method="post" class="card"><?= csrf_field() ?><input type="hidden" name="action" value="save_privacy">
     <h3><i class="fa-solid fa-user-shield"></i> Privacy</h3>
@@ -2789,14 +2867,15 @@ function page_settings()
  * ===================================================================== */
 function page_admin()
 {
-    $tab = in_array($_GET['tab'] ?? '', ['dashboard', 'users', 'reports', 'verifications', 'payments', 'photos', 'plans', 'settings'], true) ? $_GET['tab'] : 'dashboard';
+    $tab = in_array($_GET['tab'] ?? '', ['dashboard', 'users', 'reports', 'verifications', 'payments', 'photos', 'plans', 'insights', 'settings'], true) ? $_GET['tab'] : 'dashboard';
     $cnt = [
         'reports' => (int)val("SELECT COUNT(*) FROM reports WHERE status='open'"),
         'verifications' => (int)val("SELECT COUNT(*) FROM verifications WHERE status='pending'"),
         'payments' => (int)val("SELECT COUNT(*) FROM payments WHERE status='pending'"),
         'photos' => (int)val("SELECT COUNT(*) FROM photos WHERE status='pending'"),
     ];
-    $tabs = ['dashboard' => ['fa-gauge-high', 'Dashboard'], 'users' => ['fa-users', 'Members'], 'reports' => ['fa-flag', 'Reports'], 'verifications' => ['fa-circle-check', 'Verifications'], 'payments' => ['fa-money-bill-wave', 'Payments'], 'photos' => ['fa-images', 'Photos'], 'plans' => ['fa-crown', 'Plans'], 'settings' => ['fa-gear', 'Settings']];
+    $tabs = ['dashboard' => ['fa-gauge-high', 'Dashboard'], 'users' => ['fa-users', 'Members'], 'reports' => ['fa-flag', 'Reports'], 'verifications' => ['fa-circle-check', 'Verifications'], 'payments' => ['fa-money-bill-wave', 'Payments'], 'photos' => ['fa-images', 'Photos'], 'plans' => ['fa-crown', 'Plans'], 'insights' => ['fa-chart-line', 'Insights'], 'settings' => ['fa-gear', 'Settings']];
+    $cnt['insights'] = (int)val("SELECT COUNT(*) FROM app_errors WHERE last_seen > NOW() - INTERVAL 1 DAY");
     layout_top('Admin');
     $btn = function ($action, $id, $op, $label, $cls = 'btn-ghost', $confirm = '', $extra = '') {
         return '<form method="post" class="inline"' . ($confirm ? ' data-confirm="' . e($confirm) . '"' : '') . '>' . csrf_field() . '<input type="hidden" name="action" value="' . $action . '"><input type="hidden" name="id" value="' . (int)$id . '"><input type="hidden" name="op" value="' . $op . '">' . $extra . '<button class="btn btn-sm ' . $cls . '">' . $label . '</button></form>';
@@ -2942,6 +3021,46 @@ function page_admin()
   <?php foreach ($plans as $p) if ($p['id']) echo ''; ?>
   <div class="card mt"><h3>Delete a plan</h3><div class="row-gap"><?php foreach ($plans as $p) if ($p['id']) echo $btn('admin_plan_delete', $p['id'], 'x', '<i class="fa-solid fa-trash"></i> ' . e($p['name']), 'btn-danger', 'Delete plan ' . $p['name'] . '?'); ?></div></div>
 <?php
+    } elseif ($tab === 'insights') {
+        $d = max(1, min(90, (int)($_GET['days'] ?? 7)));
+        $since = "NOW() - INTERVAL $d DAY";
+        $calls = row("SELECT COUNT(*) total, SUM(status='ended' AND duration>0) answered, SUM(status IN ('missed','cancelled')) missed, SUM(status='rejected') rejected,
+            SUM(type='video') video, COALESCE(SUM(duration),0) secs, COALESCE(AVG(NULLIF(duration,0)),0) avgsecs FROM calls WHERE status<>'busy' AND created_at > $since");
+        $dau = (int)val("SELECT COUNT(DISTINCT COALESCE(user_id, device)) FROM app_events WHERE created_at > NOW() - INTERVAL 1 DAY");
+        $active = (int)val("SELECT COUNT(DISTINCT COALESCE(user_id, device)) FROM app_events WHERE created_at > $since");
+        $evs = rows("SELECT name, COUNT(*) c, COUNT(DISTINCT COALESCE(user_id, device)) u FROM app_events WHERE created_at > $since GROUP BY name ORDER BY c DESC LIMIT 25");
+        $daily = rows("SELECT DATE(created_at) d, COUNT(DISTINCT COALESCE(user_id, device)) u FROM app_events WHERE created_at > $since GROUP BY DATE(created_at) ORDER BY d");
+        $errs = rows("SELECT * FROM app_errors ORDER BY last_seen DESC LIMIT 40");
+        $langs = rows("SELECT lang, COUNT(*) c FROM users WHERE lang IS NOT NULL GROUP BY lang ORDER BY c DESC LIMIT 12");
+        $trCount = (int)val("SELECT COUNT(DISTINCT lang) FROM i18n");
+        $maxU = max(1, max(array_merge([1], array_map(function ($x) { return (int)$x['u']; }, $daily))));
+        $fmt = function ($s) { $s = (int)$s; return $s >= 3600 ? floor($s / 3600) . 'h ' . floor($s % 3600 / 60) . 'm' : floor($s / 60) . 'm ' . ($s % 60) . 's'; };
+        ?>
+  <p class="mb">Period: <?php foreach ([1 => 'Today', 7 => '7 days', 30 => '30 days', 90 => '90 days'] as $k => $l): ?><a href="?page=admin&tab=insights&days=<?= $k ?>" class="<?= $d === $k ? 'btn btn-sm' : '' ?>"><?= $l ?></a> · <?php endforeach; ?></p>
+  <div class="stat-grid">
+    <div class="stat"><i class="fa-solid fa-mobile-screen"></i><div><b><?= number_format($dau) ?></b><span>App users today</span></div></div>
+    <div class="stat"><i class="fa-solid fa-users"></i><div><b><?= number_format($active) ?></b><span>App users (<?= $d ?> d)</span></div></div>
+    <div class="stat"><i class="fa-solid fa-phone"></i><div><b><?= number_format((int)$calls['total']) ?></b><span>Calls · <?= (int)$calls['video'] ?> video</span></div></div>
+    <div class="stat"><i class="fa-solid fa-phone-volume"></i><div><b><?= (int)$calls['total'] ? round(100 * (int)$calls['answered'] / (int)$calls['total']) : 0 ?>%</b><span>Answered · <?= (int)$calls['missed'] ?> missed · <?= (int)$calls['rejected'] ?> declined</span></div></div>
+    <div class="stat"><i class="fa-solid fa-stopwatch"></i><div><b><?= $fmt($calls['secs']) ?></b><span>Talk time · avg <?= $fmt($calls['avgsecs']) ?></span></div></div>
+    <div class="stat"><i class="fa-solid fa-bug"></i><div><b><?= (int)val("SELECT COALESCE(SUM(count),0) FROM app_errors WHERE last_seen > $since") ?></b><span>Errors (<?= $d ?> d)</span></div></div>
+    <div class="stat"><i class="fa-solid fa-language"></i><div><b><?= $trCount ?></b><span>Languages translated</span></div></div>
+  </div>
+  <div class="grid g2 mt">
+    <div class="card"><h3><i class="fa-solid fa-chart-column"></i> Daily app users</h3><?php if (!$daily) echo '<p class="muted">No app activity yet.</p>'; foreach ($daily as $x): ?>
+      <div class="bar-row"><span><?= e(date('D j M', strtotime($x['d']))) ?></span><span style="flex:1;margin:0 10px;height:8px;border-radius:8px;background:var(--line);overflow:hidden"><i style="display:block;height:100%;width:<?= round(100 * (int)$x['u'] / $maxU) ?>%;background:var(--grad)"></i></span><b><?= (int)$x['u'] ?></b></div><?php endforeach; ?></div>
+    <div class="card"><h3><i class="fa-solid fa-hand-pointer"></i> Top actions & screens</h3><?php if (!$evs) echo '<p class="muted">No events yet.</p>'; foreach ($evs as $x): ?>
+      <div class="bar-row"><span><?= e(str_replace('_', ' ', $x['name'])) ?></span><b><?= number_format((int)$x['c']) ?> <span class="muted small">· <?= (int)$x['u'] ?> users</span></b></div><?php endforeach; ?></div>
+  </div>
+  <div class="card mt"><h3><i class="fa-solid fa-language"></i> Member languages</h3><?php if (!$langs) echo '<p class="muted">Everyone uses English so far.</p>'; foreach ($langs as $x): ?><div class="bar-row"><span><?= e(strtoupper($x['lang'])) ?></span><b><?= (int)$x['c'] ?></b></div><?php endforeach; ?>
+    <p class="small muted mt-sm">App texts are translated by Google Cloud Translation on first use of each language and cached. <?= tr_configured() ? '<b style="color:var(--ok)">Translation is set up.</b>' : '<b style="color:var(--err)">Translation is not set up yet</b> — add GOOGLE_TRANSLATE_API_KEY (or enable the Cloud Translation API for the service account) in config.php.' ?></p></div>
+  <div class="card mt"><div class="row-between"><h3><i class="fa-solid fa-bug"></i> Crashes & errors</h3><?php if ($errs): ?><?= $btn('admin_errors', 0, 'clear', '<i class="fa-solid fa-broom"></i> Clear all', 'btn-ghost', 'Clear all error reports?') ?><?php endif; ?></div>
+    <?php if (!$errs) echo '<p class="muted">No errors reported. 🎉</p>'; foreach ($errs as $x): ?>
+    <details class="mt-sm"><summary><b><?= e($x['message']) ?></b> <span class="badge"><?= (int)$x['count'] ?>×</span> <span class="small muted"><?= e($x['kind']) ?> · v<?= e($x['app_version'] ?: '?') ?> · <?= e($x['os'] ?: '') ?> <?= e($x['device'] ?: '') ?> · last <?= e(ago($x['last_seen'] ?: $x['first_seen'])) ?></span></summary>
+      <pre style="white-space:pre-wrap;font-size:12px;max-height:260px;overflow:auto;background:var(--bg);padding:10px;border-radius:12px"><?= e($x['stack']) ?></pre>
+      <?= $btn('admin_errors', $x['id'], 'resolve', 'Mark fixed', 'btn-ghost') ?></details>
+    <?php endforeach; ?></div>
+<?php
     } elseif ($tab === 'settings') { ?>
   <div class="grid g2">
     <form method="post" class="card"><?= csrf_field() ?><input type="hidden" name="action" value="admin_settings">
@@ -3036,6 +3155,25 @@ html[data-theme="dark"] input,html[data-theme="dark"] select,html[data-theme="da
 html[data-theme="dark"] .topnav,html[data-theme="dark"] .bottomnav{background:rgba(24,26,34,.94)}
 html[data-theme="dark"] .muted{color:var(--muted)}
 .theme-btn{background:none;border:0;cursor:pointer;color:inherit}
+/* ✨ GLOW THEME — purple gradient with frosted-glass cards */
+html[data-glow]{--ink:#fff;--muted:rgba(255,255,255,.74);--line:rgba(255,255,255,.16);--bg:transparent;--card:rgba(255,255,255,.10);--grad:linear-gradient(135deg,#ff5fa2 0%,#c026d3 50%,#7c3aed 100%);--sh:0 20px 45px -20px rgba(20,0,40,.65)}
+html[data-glow] body{background:radial-gradient(1200px 700px at 15% -10%,#d946ef55,transparent 60%),radial-gradient(900px 600px at 110% 20%,#ec489955,transparent 60%),linear-gradient(160deg,#1e0638 0%,#4a0e78 45%,#86198f 100%) fixed;color:#fff}
+html[data-glow] .card,html[data-glow] .ucard,html[data-glow] .modal-box,html[data-glow] .chat-shell,html[data-glow] .plan,html[data-glow] .perk,html[data-glow] .stat,html[data-glow] .auth-card,html[data-glow] .dropdown .menu,html[data-glow] .pager a,html[data-glow] .deck-empty,html[data-glow] .feature,html[data-glow] .how,html[data-glow] .act{background:rgba(255,255,255,.10)!important;border:1px solid rgba(255,255,255,.18)!important;-webkit-backdrop-filter:blur(18px) saturate(140%);backdrop-filter:blur(18px) saturate(140%);color:#fff}
+html[data-glow] .topnav,html[data-glow] .bottomnav{background:rgba(40,8,70,.55)!important;-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);border-color:rgba(255,255,255,.12)!important}
+html[data-glow] input,html[data-glow] select,html[data-glow] textarea{background:rgba(255,255,255,.12)!important;color:#fff!important;border:1px solid rgba(255,255,255,.22)!important;border-radius:999px}
+html[data-glow] textarea{border-radius:18px}
+html[data-glow] select option{background:#4a0e78;color:#fff}
+html[data-glow] input::placeholder,html[data-glow] textarea::placeholder{color:rgba(255,255,255,.6)}
+html[data-glow] .btn-ghost,html[data-glow] .btn-white{background:rgba(255,255,255,.14)!important;color:#fff!important;border:1px solid rgba(255,255,255,.24)!important;border-radius:999px}
+html[data-glow] .btn{border-radius:999px}
+html[data-glow] .msg.them .bubble{background:rgba(255,255,255,.16)!important;color:#fff;border:1px solid rgba(255,255,255,.14)}
+html[data-glow] .msg.me .bubble{background:linear-gradient(135deg,#ec4899,#a855f7)!important;color:#fff}
+html[data-glow] .muted,html[data-glow] .small{color:rgba(255,255,255,.74)}
+html[data-glow] a{color:#ffd1ec}
+html[data-glow] .btn,html[data-glow] .nav-ico,html[data-glow] .tabs a{color:#fff}
+html[data-glow] .tabs a.active{background:rgba(255,255,255,.18);border-radius:999px}
+.call-line{display:inline-flex;gap:6px;align-items:center;font-weight:700;opacity:.9}
+
 .score-badge{position:absolute;top:10px;left:10px;background:rgba(0,0,0,.5);color:#fff;font-weight:800;font-size:11.5px;padding:5px 9px;border-radius:20px;z-index:2}
 .score-badge.hot{background:var(--grad)}
 .dist-pill{display:inline-flex;align-items:center;gap:5px;margin-top:6px;background:rgba(255,255,255,.2);color:#fff;font-weight:700;font-size:11.5px;padding:4px 9px;border-radius:20px}
@@ -3684,8 +3822,9 @@ if (deck){
 
 /* APPEARANCE: light / dark / follow the system */
 const applyTheme = () => { let t = 'light'; try { t = localStorage.getItem('zv-theme') || 'light'; } catch(e){}
-  const dark = t === 'dark' || (t === 'system' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+  const dark = t === 'dark' || t === 'glow' || (t === 'system' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  if (t === 'glow') document.documentElement.setAttribute('data-glow', '1'); else document.documentElement.removeAttribute('data-glow');
   $$('.theme-btn i').forEach(i => { i.className = 'fa-solid ' + (dark ? 'fa-sun' : 'fa-moon'); });
   $$('input[name="zv-theme"]').forEach(r => { r.checked = r.value === t; }); };
 const setTheme = t => { try { localStorage.setItem('zv-theme', t); } catch(e){} applyTheme(); };

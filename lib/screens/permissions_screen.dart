@@ -6,6 +6,7 @@ import '../core/app_state.dart';
 import '../core/push.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../core/i18n.dart';
 
 /// Shown once, the first time the app opens: asks for location and notifications,
 /// explaining why each helps. Either can be skipped and turned on later.
@@ -81,7 +82,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
         const SizedBox(width: 8),
         done
             ? const Padding(padding: EdgeInsets.only(top: 10), child: Icon(Icons.check_circle_rounded, color: ZColors.ok, size: 28))
-            : TextButton(onPressed: onAllow, child: const Text('Allow')),
+            : TextButton(onPressed: onAllow, child: Text(tr('Allow'))),
       ]),
     );
   }
@@ -94,30 +95,30 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
         child: ListView(padding: const EdgeInsets.fromLTRB(22, 26, 22, 22), children: [
           Center(child: ClipRRect(borderRadius: BorderRadius.circular(24), child: Image.asset('assets/images/logo.png', width: 84, height: 84))),
           const SizedBox(height: 18),
-          Text('Welcome to ZAVENTRA', textAlign: TextAlign.center, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: ZColors.ink, letterSpacing: -.4)),
+          Text(tr('Welcome to ZAVENTRA'), textAlign: TextAlign.center, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: ZColors.ink, letterSpacing: -.4)),
           const SizedBox(height: 8),
-          Text('Two quick permissions help ZAVENTRA work at its best. You can change them any time in your phone settings.',
+          Text(tr('Two quick permissions help ZAVENTRA work at its best. You can change them any time in your phone settings.'),
               textAlign: TextAlign.center, style: TextStyle(color: ZColors.muted, height: 1.4)),
           const SizedBox(height: 26),
           _tile(
             icon: Icons.near_me_rounded,
             color: ZColors.brand,
-            title: 'Location',
-            text: 'See how far away people are, find matches near you and get auto-matched with people close by. Your exact location is never shown.',
+            title: tr('Location'),
+            text: tr('See how far away people are, find matches near you and get auto-matched with people close by. Your exact location is never shown.'),
             done: _loc,
             onAllow: _askLocation,
           ),
           _tile(
             icon: Icons.notifications_active_rounded,
             color: ZColors.violet,
-            title: 'Notifications',
-            text: 'Know the moment you get a message, a like or a match — plus when a time capsule opens or someone challenges you to a duel.',
+            title: tr('Notifications'),
+            text: tr('Know the moment you get a message, a like or a match — plus when a time capsule opens or someone challenges you to a duel.'),
             done: _notif,
             onAllow: _askNotifications,
           ),
           const SizedBox(height: 12),
           GradientButton(
-            label: allDone ? 'Continue' : 'Allow & continue',
+            label: allDone ? tr('Continue') : tr('Allow & continue'),
             icon: allDone ? Icons.arrow_forward_rounded : Icons.check_rounded,
             loading: _busy,
             onPressed: _allowAll,
@@ -127,7 +128,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
             Center(
               child: TextButton(
                 onPressed: () => context.read<AppState>().finishPermissions(),
-                child: Text('Not now', style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600)),
+                child: Text(tr('Not now'), style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600)),
               ),
             ),
         ]),

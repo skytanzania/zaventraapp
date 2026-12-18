@@ -7,8 +7,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
 import 'billing.dart';
 import 'cache.dart';
+import 'calls.dart';
+import 'i18n.dart';
 import 'push.dart';
 import 'models.dart';
+import 'i18n.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
@@ -17,7 +20,7 @@ class AppState extends ChangeNotifier {
   static const _kTheme = 'zaventra_theme';
   static const _kPerm = 'zaventra_permissions_done';
 
-  /// Appearance: 'system', 'light' or 'dark'.
+  /// Appearance: 'system', 'light', 'dark' or 'glow'.
   String themeMode = 'light';
 
   /// False until the first-launch screen asking for location and notifications has been shown.
@@ -44,6 +47,9 @@ class AppState extends ChangeNotifier {
   final List<Member> pendingAutoMatches = [];
 
   bool get loggedIn => user != null;
+
+  /// Redraws everything that depends on the app state (e.g. after choosing a language).
+  void refresh() => notifyListeners();
   bool get isPremium => asBool(user?['premium']);
   int get myId => asInt(user?['id']) ?? 0;
   String? get myPhoto => asStr(user?['photo']);
@@ -134,13 +140,14 @@ class AppState extends ChangeNotifier {
   Future<void> loadConfig() async {
     try {
       config = await Api.get('config');
+      I18n.addServerStrings(config['strings']);
       notifyListeners();
     } catch (_) {}
   }
 
   Future<void> _onAuth(Map<String, dynamic> r) async {
     final t = asStr(r['token']);
-    if (t == null) throw ApiException('Login failed. Please try again.');
+    if (t == null) throw ApiException(tr('Login failed. Please try again.'));
     Api.token = t;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kToken, t);
@@ -152,6 +159,7 @@ class AppState extends ChangeNotifier {
     unawaited(_restoreOnce());
     if (lat != null) unawaited(_sendLocation());
     unawaited(Push.init(this));
+    unawaited(I18n.syncWithServer());
   }
 
   Future<void> login(String email, String password) async {
@@ -238,7 +246,7 @@ class AppState extends ChangeNotifier {
   void _startPolling() {
     _timer?.cancel();
     refreshCounts();
-    _timer = Timer.periodic(Duration(seconds: 25), (_) => refreshCounts());
+    _timer = Timer.periodic(Duration(seconds: 20), (_) => refreshCounts());
   }
 
   Future<void> refreshCounts() async {
@@ -248,6 +256,10 @@ class AppState extends ChangeNotifier {
       unreadMessages = asInt(r['messages']) ?? 0;
       unreadNotifications = asInt(r['notifications']) ?? 0;
       newLikes = asInt(r['likes']) ?? 0;
+      // Backup for a slow or missing push: a call is ringing for me.
+      final ic = asMap(r['incoming_call']);
+      final callId = asInt(ic['id']);
+      if (callId != null) unawaited(Calls.incoming(callId));
       notifyListeners();
     } catch (_) {}
   }
@@ -286,9 +298,9 @@ class AppState extends ChangeNotifier {
   // ---- option lists from the server (with offline fallbacks) ----
   Map<String, String> assocOption(String key) {
     final o = asMap(config['options'])[key];
-    if (o is Map) return o.map((k, v) => MapEntry(k.toString(), v.toString()));
-    if (key == 'gender') return {'male': 'Man', 'female': 'Woman', 'other': 'Non-binary'};
-    if (key == 'looking_for') return {'female': 'Women', 'male': 'Men', 'everyone': 'Everyone'};
+    if (o is Map) return o.map((k, v) => MapEntry(k.toString(), tr(v.toString())));
+    if (key == 'gender') return {'male': tr('Man'), 'female': tr('Woman'), 'other': tr('Non-binary')};
+    if (key == 'looking_for') return {'female': tr('Women'), 'male': tr('Men'), 'everyone': tr('Everyone')};
     return {};
   }
 
@@ -296,14 +308,14 @@ class AppState extends ChangeNotifier {
     final o = asMap(config['options'])[key];
     if (o is List) return o.map((e) => e.toString()).toList();
     if (key == 'report_reason') {
-      return ['Fake profile or scam', 'Asking for money', 'Inappropriate photos', 'Harassment or abusive messages', 'Appears to be under 18', 'Spam or advertising', 'Other'];
+      return ['Fake profile or scam', 'Asking for money', 'Inappropriate photos', 'Harassment or abusive messages', 'Appears to be under 18', 'Spam or advertising', 'Other']; // i18n-skip (values are sent to the server)
     }
     return [];
   }
 
   List<String> get countries {
     final c = asStrList(config['countries']);
-    return c.isNotEmpty ? c : ['Kenya', 'Nigeria', 'South Africa', 'Tanzania', 'Uganda', 'United Kingdom', 'United States'];
+    return c.isNotEmpty ? c : ['Kenya', 'Nigeria', 'South Africa', 'Tanzania', 'Uganda', 'United Kingdom', 'United States']; // i18n-skip
   }
 
   Map<String, String> get vibes {

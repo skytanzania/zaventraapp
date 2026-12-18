@@ -6,8 +6,10 @@ import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'call_history_screen.dart';
 import 'chat_screen.dart';
 import 'search_screen.dart';
+import '../core/i18n.dart';
 
 class ChatsScreen extends StatefulWidget {
   const ChatsScreen({super.key});
@@ -22,6 +24,8 @@ class _ChatsScreenState extends State<ChatsScreen> {
   String? _error;
   int _lastUnread = -1;
   bool _requested = false;
+  bool _hasMore = false;
+  bool _loadingMore = false;
 
   @override
   void initState() {
@@ -39,6 +43,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
       if (!mounted) return;
       setState(() {
         _convs = asMapList(r['conversations']);
+        _hasMore = asBool(r['has_more']);
         _new = asMapList(r['new_matches']).map((e) => Member(e)).toList();
         _loading = false;
         _error = null;
@@ -51,6 +56,22 @@ class _ChatsScreenState extends State<ChatsScreen> {
         });
       }
     }
+  }
+
+  /// Next page of conversations (50 at a time) when scrolling near the end.
+  Future<void> _loadMore() async {
+    if (!_hasMore || _loadingMore) return;
+    _loadingMore = true;
+    try {
+      final r = await Api.get('conversations', {'offset': _convs.length});
+      if (mounted) {
+        setState(() {
+          _convs.addAll(asMapList(r['conversations']));
+          _hasMore = asBool(r['has_more']);
+        });
+      }
+    } catch (_) {}
+    _loadingMore = false;
   }
 
   Future<void> _open(Member m) async {
@@ -67,8 +88,8 @@ class _ChatsScreenState extends State<ChatsScreen> {
       _new = [];
       _loading = true;
       return Scaffold(
-        appBar: AppBar(title: Text('Chats')),
-        body: GuestPrompt(icon: Icons.chat_bubble_outline_rounded, title: 'Chat with anyone', text: 'Create a free account to message any member, see your matches and keep your conversations.'),
+        appBar: AppBar(title: Text(tr('Chats'))),
+        body: GuestPrompt(icon: Icons.chat_bubble_outline_rounded, title: tr('Chat with anyone'), text: tr('Create a free account to message any member, see your matches and keep your conversations.')),
       );
     }
     if (_loading && _error == null && _convs.isEmpty && _new.isEmpty && !_requested) {
@@ -81,13 +102,15 @@ class _ChatsScreenState extends State<ChatsScreen> {
       _lastUnread = unread;
     }
     return Scaffold(
-      appBar: AppBar(title: Text('Chats')),
+      appBar: AppBar(title: Text(tr('Chats')), actions: [
+        IconButton(tooltip: tr('Call history'), icon: Icon(Icons.call_rounded), onPressed: () => push(context, CallHistoryScreen())),
+      ]),
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: ZColors.brand,
         foregroundColor: Colors.white,
         onPressed: () => push(context, SearchScreen(pickForChat: true)).then((_) => _load()),
         icon: Icon(Icons.edit_square),
-        label: Text('New chat'),
+        label: Text(tr('New chat')),
       ),
       body: _loading
           ? Loading()
@@ -98,11 +121,16 @@ class _ChatsScreenState extends State<ChatsScreen> {
                   child: (_convs.isEmpty && _new.isEmpty)
                       ? ListView(children: [
                           SizedBox(height: 80),
-                          EmptyState(icon: Icons.chat_bubble_outline_rounded, title: 'No conversations yet', text: 'Tap “New chat” to message anyone — or break the ice with one of your matches.'),
+                          EmptyState(icon: Icons.chat_bubble_outline_rounded, title: tr('No conversations yet'), text: tr('Tap “New chat” to message anyone — or break the ice with one of your matches.')),
                         ])
-                      : ListView(padding: EdgeInsets.only(bottom: 20), children: [
+                      : NotificationListener<ScrollNotification>(
+                          onNotification: (n) {
+                            if (n.metrics.pixels > n.metrics.maxScrollExtent - 500) _loadMore();
+                            return false;
+                          },
+                          child: ListView(padding: EdgeInsets.only(bottom: 20), children: [
                           if (_new.isNotEmpty) ...[
-                            Padding(padding: EdgeInsets.fromLTRB(18, 4, 18, 10), child: Text('New matches', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+                            Padding(padding: EdgeInsets.fromLTRB(18, 4, 18, 10), child: Text(tr('New matches'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
                             SizedBox(
                               height: 108,
                               child: ListView.separated(
@@ -127,7 +155,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
                               ),
                             ),
                           ],
-                          if (_convs.isNotEmpty) Padding(padding: EdgeInsets.fromLTRB(18, 10, 18, 6), child: Text('Messages', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+                          if (_convs.isNotEmpty) Padding(padding: EdgeInsets.fromLTRB(18, 10, 18, 6), child: Text(tr('Messages'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
                           ..._convs.map((c) {
                             final m = Member.from(c['user']);
                             final last = asMap(c['last']);
@@ -156,6 +184,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
                             );
                           }),
                         ]),
+                        ),
                 ),
     );
   }

@@ -7,7 +7,10 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'api.dart';
 import 'app_state.dart';
+import 'calls.dart';
+import 'i18n.dart';
 import 'models.dart';
+import 'i18n.dart';
 
 /// Shows in-app banners for notifications that arrive while the app is open.
 final GlobalKey<ScaffoldMessengerState> messengerKey = GlobalKey<ScaffoldMessengerState>();
@@ -25,7 +28,7 @@ class Push {
   static int? openChatWith;
 
   /// Called when a notification is tapped: (type, id of the member it is about).
-  static void Function(String type, int? from)? onOpen;
+  static void Function(String type, int? from, Map<String, dynamic> data)? onOpen;
   static Map<String, dynamic>? _pendingOpen;
 
   static Future<bool> isPermitted() async {
@@ -97,16 +100,22 @@ class Push {
 
   static void _foreground(RemoteMessage m) {
     unawaited(_state?.refreshCounts());
-    final title = m.notification?.title ?? asStr(m.data['title']) ?? 'ZAVENTRA';
+    final title = m.notification?.title ?? asStr(m.data['title']) ?? tr('ZAVENTRA');
     final body = m.notification?.body ?? asStr(m.data['body']) ?? '';
     final type = asStr(m.data['type']) ?? '';
     final from = asInt(m.data['from']);
+    // Incoming call while the app is open: show the call screen right away.
+    if (type == 'call') {
+      final id = asInt(m.data['call_id']);
+      if (id != null) unawaited(Calls.incoming(id));
+      return;
+    }
     if (type == 'message' && from != null && openChatWith == from) return;
     messengerKey.currentState
       ?..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
         content: Text(body.isEmpty ? title : '$title — $body', maxLines: 2, overflow: TextOverflow.ellipsis),
-        action: SnackBarAction(label: 'Open', onPressed: () => _open(m.data)),
+        action: SnackBarAction(label: tr('Open'), onPressed: () => _open(m.data)),
         duration: const Duration(seconds: 5),
       ));
   }
@@ -117,7 +126,7 @@ class Push {
       _pendingOpen = data; // the home screen is not ready yet; it picks this up
       return;
     }
-    handler(asStr(data['type']) ?? '', asInt(data['from']));
+    handler(asStr(data['type']) ?? '', asInt(data['from']), data);
   }
 
   /// Called by the home screen once it can navigate.

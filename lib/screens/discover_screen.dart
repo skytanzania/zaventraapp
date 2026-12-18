@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/i18n.dart';
 import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
@@ -113,12 +114,12 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
       final ok = await s.updateLocation(prompt: true);
       if (!mounted) return;
       if (!ok) {
-        showSnack(context, 'Turn on location so we can show people near you.', error: true);
+        showSnack(context, tr('Turn on location so we can show people near you.'), error: true);
         return;
       }
       final r = await showModalBottomSheet<double>(
         context: context,
-        backgroundColor: ZColors.card,
+        backgroundColor: ZColors.sheet,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
         builder: (ctx) => _RadiusSheet(initial: _radius),
       );
@@ -130,7 +131,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
   }
 
   void _message(Member m) {
-    if (!requireAuth(context, 'Create a free account to chat with ${m.name}.')) return;
+    if (!requireAuth(context, trf('Create a free account to chat with {0}.', [m.name]))) return;
     push(context, ChatScreen(userId: m.id, preview: m));
   }
 
@@ -169,7 +170,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
     final guest = !context.read<AppState>().loggedIn;
     if (guest && type != 'pass') {
       _snapBack();
-      requireAuth(context, type == 'super' ? 'Create a free account to send a Super Like.' : 'Create a free account to like ${_cards.first.name} — if they like you back, it’s a match!');
+      requireAuth(context, type == 'super' ? tr('Create a free account to send a Super Like.') : trf('Create a free account to like {0} — if they like you back, it’s a match!', [_cards.first.name]));
       return;
     }
     _busy = true;
@@ -204,7 +205,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
         HapticFeedback.mediumImpact();
         showMatchDialog(context, Member.from(r['user']));
       } else if (type == 'super') {
-        showSnack(context, 'Super Like sent to ${m.name} ⭐');
+        showSnack(context, trf('Super Like sent to {0} ⭐', [m.name]));
       }
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -236,7 +237,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
           if (_likesLeft >= 0)
             Padding(
               padding: EdgeInsets.only(bottom: 6),
-              child: Text('$_likesLeft free likes left today', style: TextStyle(color: ZColors.muted, fontSize: 12.5, fontWeight: FontWeight.w600)),
+              child: Text(trf('{0} free likes left today', [_likesLeft]), style: TextStyle(color: ZColors.muted, fontSize: 12.5, fontWeight: FontWeight.w600)),
             ),
         ]),
       ),
@@ -249,20 +250,20 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
       child: Row(children: [
         ClipRRect(borderRadius: BorderRadius.circular(11), child: Image.asset('assets/images/logo.png', width: 36, height: 36)),
         SizedBox(width: 10),
-        Text('ZAVENTRA', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: 2.2, color: ZColors.ink)),
+        Text(tr('ZAVENTRA'), style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: 2.2, color: ZColors.ink)),
         Spacer(),
-        IconButton(tooltip: 'Daily Spark', icon: Icon(Icons.bolt_rounded, size: 28, color: ZColors.gold), onPressed: () => push(context, SparkScreen())),
-        IconButton(tooltip: 'Search', icon: Icon(Icons.search_rounded, size: 28), onPressed: () => push(context, SearchScreen())),
+        IconButton(tooltip: tr('Daily Spark'), icon: Icon(Icons.bolt_rounded, size: 28, color: ZColors.gold), onPressed: () => push(context, SparkScreen())),
+        IconButton(tooltip: tr('Search'), icon: Icon(Icons.search_rounded, size: 28), onPressed: () => push(context, SearchScreen())),
         if (s.loggedIn)
           IconButton(
-            tooltip: 'Notifications',
+            tooltip: tr('Notifications'),
             icon: Badge(isLabelVisible: s.unreadNotifications > 0, label: Text('${s.unreadNotifications}'), child: Icon(Icons.notifications_none_rounded, size: 28)),
             onPressed: () => push(context, NotificationsScreen()),
           )
         else
           Padding(
             padding: EdgeInsets.only(right: 6),
-            child: FilledButton(onPressed: () => showAuthSheet(context, 'Create a free account to like, match and chat.'), child: Text('Sign in')),
+            child: FilledButton(onPressed: () => showAuthSheet(context, tr('Create a free account to like, match and chat.')), child: Text(tr('Sign in'))),
           ),
       ]),
     );
@@ -279,7 +280,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
           Padding(
             padding: EdgeInsets.only(right: 8),
             child: FilterChip(
-              label: Text(_nearby ? '📍 Within ${_radius.round()} km' : '📍 Nearby'),
+              label: Text(_nearby ? trf('📍 Within {0} km', [_radius.round()]) : tr('📍 Nearby')),
               selected: _nearby,
               onSelected: _toggleNearby,
             ),
@@ -288,7 +289,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
             ...s.assocOption('looking_for').entries.map((e) => Padding(
                   padding: EdgeInsets.only(right: 8),
                   child: ChoiceChip(
-                    label: Text(e.value),
+                    label: Text(tr(e.value)),
                     selected: s.guestLookingFor == e.key,
                     onSelected: (_) {
                       s.setGuestLookingFor(e.key);
@@ -300,7 +301,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
           Padding(
             padding: EdgeInsets.only(right: 8),
             child: FilterChip(
-              label: Text('🧬 Values first'),
+              label: Text(tr('🧬 Values first')),
               selected: _dnaSort,
               onSelected: (v) {
                 setState(() => _dnaSort = v);
@@ -311,7 +312,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
           Padding(
             padding: EdgeInsets.only(right: 8),
             child: ChoiceChip(
-              label: Text('All vibes'),
+              label: Text(tr('All vibes')),
               selected: _vibe == null,
               onSelected: (_) {
                 setState(() => _vibe = null);
@@ -322,7 +323,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
           ...vibes.entries.map((e) => Padding(
                 padding: EdgeInsets.only(right: 8),
                 child: ChoiceChip(
-                  label: Text(e.value),
+                  label: Text(tr(e.value)),
                   selected: _vibe == e.key,
                   onSelected: (_) {
                     setState(() => _vibe = _vibe == e.key ? null : e.key);
@@ -341,16 +342,16 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
     if (_cards.isEmpty) {
       return EmptyState(
         icon: Icons.public_rounded,
-        title: "You've seen everyone for now",
+        title: tr("You've seen everyone for now"),
         text: _nearby
-            ? 'No one new within ${_radius.round()} km right now. Try a bigger distance.'
+            ? trf('No one new within {0} km right now. Try a bigger distance.', [_radius.round()])
             : _vibe != null
-                ? 'No one has this vibe right now. Try all vibes.'
-                : 'Widen your age range or country — new members join every day.',
+                ? tr('No one has this vibe right now. Try all vibes.')
+                : tr('Widen your age range or country — new members join every day.'),
         action: Wrap(spacing: 10, runSpacing: 10, alignment: WrapAlignment.center, children: [
-          if (_nearby) FilledButton(onPressed: () => _toggleNearby(true), child: Text('Change distance'))
-          else if (context.read<AppState>().loggedIn) FilledButton(onPressed: () => push(context, EditProfileScreen(focusPrefs: true)).then((_) => _load()), child: Text('Adjust preferences')),
-          OutlinedButton(onPressed: _load, child: Text('Refresh')),
+          if (_nearby) FilledButton(onPressed: () => _toggleNearby(true), child: Text(tr('Change distance')))
+          else if (context.read<AppState>().loggedIn) FilledButton(onPressed: () => push(context, EditProfileScreen(focusPrefs: true)).then((_) => _load()), child: Text(tr('Adjust preferences'))),
+          OutlinedButton(onPressed: _load, child: Text(tr('Refresh'))),
         ]),
       );
     }
@@ -453,11 +454,11 @@ class _SwipeCard extends StatelessWidget {
     final superO = offset.dx.abs() < 80 ? (-offset.dy / 140).clamp(0.0, 1.0).toDouble() : 0.0;
     final gh = goldenHours(myTzOffset(), m.tz);
     final chips = <Widget>[
-      if (m.score != null) _chip('✨ ${m.score}% match'),
-      if (m.match != null) _chip('🧬 ${m.match}% values match'),
+      if (m.score != null) _chip(trf('✨ {0}% match', [m.score])),
+      if (m.match != null) _chip(trf('🧬 {0}% values match', [m.match])),
       if (m.vibeLabel != null) _chip(m.vibeLabel!),
       if (m.goal != null) _chip('💞 ${m.goal}'),
-      if (gh != null && gh.diffHours != 0) _chip('🕰 ${gh.theirTime} for ${m.name}'),
+      if (gh != null && gh.diffHours != 0) _chip(trf('🕰 {0} for {1}', [gh.theirTime, m.name])),
       if (m.occupation != null) _chip('💼 ${m.occupation}'),
     ];
     return Container(
@@ -483,14 +484,14 @@ class _SwipeCard extends StatelessWidget {
               top: 70,
               left: 20,
               right: 20,
-              child: Center(child: Pill('🔒 Soul First — photos unlock as you chat', color: Colors.white, bg: Colors.black.withValues(alpha: .45))),
+              child: Center(child: Pill(tr('🔒 Soul First — photos unlock as you chat'), color: Colors.white, bg: Colors.black.withValues(alpha: .45))),
             ),
           Positioned(
             top: 16,
             left: 16,
             child: Row(children: [
-              if (m.boosted) Padding(padding: EdgeInsets.only(right: 6), child: Pill('⚡ Boosted', color: Colors.white, bg: ZColors.gold.withValues(alpha: .9))),
-              if (m.online) Pill('Online', icon: Icons.circle, color: Colors.white, bg: Color(0xFF16A34A).withValues(alpha: .9), fontSize: 11.5),
+              if (m.boosted) Padding(padding: EdgeInsets.only(right: 6), child: Pill(tr('⚡ Boosted'), color: Colors.white, bg: ZColors.gold.withValues(alpha: .9))),
+              if (m.online) Pill(tr('Online'), icon: Icons.circle, color: Colors.white, bg: Color(0xFF16A34A).withValues(alpha: .9), fontSize: 11.5),
             ]),
           ),
           Positioned(
@@ -520,7 +521,7 @@ class _SwipeCard extends StatelessWidget {
                 Text(m.flag, style: TextStyle(fontSize: 16)),
                 SizedBox(width: 6),
                 Flexible(
-                  child: Text(m.place + (m.distanceText != null ? ' · ${m.distanceText} away' : ''),
+                  child: Text(m.place + (m.distanceText != null ? trf(' · {0} away', [m.distanceText]) : ''),
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white, fontSize: 14.5)),
                 ),
               ]),
@@ -570,14 +571,14 @@ class _RadiusSheetState extends State<_RadiusSheet> {
       child: Padding(
         padding: EdgeInsets.fromLTRB(24, 24, 24, 12),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('📍 People near you', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+          Text(tr('📍 People near you'), style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
           SizedBox(height: 6),
-          Text('Nearest people are always shown first. Choose how far to look:', style: TextStyle(color: ZColors.muted)),
+          Text(tr('Nearest people are always shown first. Choose how far to look:'), style: TextStyle(color: ZColors.muted)),
           SizedBox(height: 16),
-          Text('Within ${_v.round()} km', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          Text(trf('Within {0} km', [_v.round()]), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
           Slider(value: _v, min: 2, max: 300, divisions: 149, label: '${_v.round()} km', onChanged: (x) => setState(() => _v = x)),
           SizedBox(height: 8),
-          GradientButton(label: 'Show people nearby', icon: Icons.near_me_rounded, onPressed: () => Navigator.pop(context, _v)),
+          GradientButton(label: tr('Show people nearby'), icon: Icons.near_me_rounded, onPressed: () => Navigator.pop(context, _v)),
         ]),
       ),
     );

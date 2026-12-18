@@ -8,6 +8,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'chat_screen.dart';
 import 'profile_screen.dart';
+import '../core/i18n.dart';
 
 class SearchScreen extends StatefulWidget {
   /// When true, tapping a member opens a chat with them right away.
@@ -105,7 +106,7 @@ class _SearchScreenState extends State<SearchScreen> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: ZColors.card,
+      backgroundColor: ZColors.sheet,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) {
@@ -118,50 +119,50 @@ class _SearchScreenState extends State<SearchScreen> {
             padding: EdgeInsets.fromLTRB(20, 20, 20, 16 + MediaQuery.of(ctx).viewInsets.bottom),
             child: SingleChildScrollView(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text('Filters', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+                Text(tr('Filters'), style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
                 SizedBox(height: 14),
                 Wrap(
                   spacing: 8,
                   children: s.assocOption('looking_for').entries.map((e) => ChoiceChip(label: Text(e.value), selected: _gender == e.key, onSelected: (_) => upd(() => _gender = e.key))).toList(),
                 ),
                 SizedBox(height: 14),
-                Text('Age ${_ages.start.round()} – ${_ages.end.round()}', style: TextStyle(fontWeight: FontWeight.w700)),
+                Text(trf('Age {0} – {1}', [_ages.start.round(), _ages.end.round()]), style: TextStyle(fontWeight: FontWeight.w700)),
                 RangeSlider(values: _ages, min: 18, max: 99, divisions: 81, onChanged: (v) => upd(() => _ages = v)),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(Icons.public),
-                  title: Text(_country ?? 'Anywhere in the world'),
+                  title: Text(_country ?? tr('Anywhere in the world')),
                   trailing: Icon(Icons.chevron_right),
                   onTap: () async {
-                    final c = await pickFromList(ctx, 'Country', s.countries, current: _country, clearLabel: 'Anywhere');
+                    final c = await pickFromList(ctx, tr('Country'), s.countries, current: _country, clearLabel: tr('Anywhere'));
                     if (c != null) upd(() => _country = c.isEmpty ? null : c);
                   },
                 ),
                 DropdownButtonFormField<String>(
                   value: _goal,
                   isExpanded: true,
-                  decoration: InputDecoration(labelText: 'Looking for'),
+                  decoration: InputDecoration(labelText: tr('Looking for')),
                   items: [
-                    DropdownMenuItem<String>(value: null, child: Text('Any')),
+                    DropdownMenuItem<String>(value: null, child: Text(tr('Any'))),
                     ...s.listOption('relationship_goal').map((g) => DropdownMenuItem<String>(value: g, child: Text(g))),
                   ],
                   onChanged: (v) => upd(() => _goal = v),
                 ),
                 SizedBox(height: 10),
                 Wrap(spacing: 8, children: [
-                  FilterChip(label: Text('Online now'), selected: _online, onSelected: (v) => upd(() => _online = v)),
-                  FilterChip(label: Text('With photo'), selected: _photo, onSelected: (v) => upd(() => _photo = v)),
-                  FilterChip(label: Text('Verified'), selected: _verified, onSelected: (v) => upd(() => _verified = v)),
+                  FilterChip(label: Text(tr('Online now')), selected: _online, onSelected: (v) => upd(() => _online = v)),
+                  FilterChip(label: Text(tr('With photo')), selected: _photo, onSelected: (v) => upd(() => _photo = v)),
+                  FilterChip(label: Text(tr('Verified')), selected: _verified, onSelected: (v) => upd(() => _verified = v)),
                 ]),
                 SizedBox(height: 10),
                 Wrap(spacing: 8, children: [
-                  ChoiceChip(label: Text('Recently active'), selected: _sort == 'active', onSelected: (_) => upd(() => _sort = 'active')),
-                  ChoiceChip(label: Text('Newest'), selected: _sort == 'new', onSelected: (_) => upd(() => _sort = 'new')),
-                  ChoiceChip(label: Text('Nearest'), selected: _sort == 'distance', onSelected: (_) => upd(() => _sort = 'distance')),
+                  ChoiceChip(label: Text(tr('Recently active')), selected: _sort == 'active', onSelected: (_) => upd(() => _sort = 'active')),
+                  ChoiceChip(label: Text(tr('Newest')), selected: _sort == 'new', onSelected: (_) => upd(() => _sort = 'new')),
+                  ChoiceChip(label: Text(tr('Nearest')), selected: _sort == 'distance', onSelected: (_) => upd(() => _sort = 'distance')),
                 ]),
                 SizedBox(height: 18),
                 GradientButton(
-                    label: 'Show results',
+                    label: tr('Show results'),
                     onPressed: () {
                       Navigator.pop(ctx);
                       _search();
@@ -183,7 +184,7 @@ class _SearchScreenState extends State<SearchScreen> {
           textInputAction: TextInputAction.search,
           onSubmitted: (_) => _search(),
           decoration: InputDecoration(
-            hintText: widget.pickForChat ? 'Who do you want to chat with?' : 'Name, interest, job…',
+            hintText: widget.pickForChat ? tr('Who do you want to chat with?') : tr('Name, interest, job…'),
             prefixIcon: Icon(Icons.search),
             contentPadding: EdgeInsets.symmetric(vertical: 10),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: BorderSide(color: ZColors.line)),
@@ -199,15 +200,15 @@ class _SearchScreenState extends State<SearchScreen> {
               : _list.isEmpty
                   ? EmptyState(
                       icon: Icons.person_search_rounded,
-                      title: 'No members found',
-                      text: 'Try a wider age range, another country or fewer filters.',
-                      action: FilledButton(onPressed: _filters, child: Text('Change filters')),
+                      title: tr('No members found'),
+                      text: tr('Try a wider age range, another country or fewer filters.'),
+                      action: FilledButton(onPressed: _filters, child: Text(tr('Change filters'))),
                     )
                   : CustomScrollView(slivers: [
                       SliverToBoxAdapter(
                         child: Padding(
                           padding: EdgeInsets.fromLTRB(18, 4, 18, 0),
-                          child: Text('$_total member${_total == 1 ? '' : 's'} found', style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600)),
+                          child: Text(trf('{0} member{1} found', [_total, _total == 1 ? '' : 's']), style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600)),
                         ),
                       ),
                       SliverPadding(
@@ -226,7 +227,7 @@ class _SearchScreenState extends State<SearchScreen> {
                           ),
                         ),
                       ),
-                      if (_more) SliverToBoxAdapter(child: Center(child: TextButton(onPressed: _loadMore, child: Text('Load more')))),
+                      if (_more) SliverToBoxAdapter(child: Center(child: TextButton(onPressed: _loadMore, child: Text(tr('Load more'))))),
                       SliverToBoxAdapter(child: SizedBox(height: 30)),
                     ]),
     );

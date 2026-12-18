@@ -1,9 +1,12 @@
+import 'dart:ui' as ui;
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/i18n.dart';
 import '../core/app_state.dart';
 import '../core/models.dart';
 import '../screens/auth_screens.dart';
@@ -23,7 +26,16 @@ void showSnack(BuildContext context, String msg, {bool error = false}) {
   ));
 }
 
-Future<T?> push<T>(BuildContext context, Widget page) => Navigator.of(context).push<T>(MaterialPageRoute(builder: (_) => page));
+Future<T?> push<T>(BuildContext context, Widget page) =>
+    Navigator.of(context).push<T>(MaterialPageRoute(settings: RouteSettings(name: _screenName(page)), builder: (_) => page));
+
+/// "ChatScreen" → "chat" (used for screen-view analytics).
+String _screenName(Widget w) => w.runtimeType
+    .toString()
+    .replaceAll(RegExp(r'Screen$'), '')
+    .replaceAllMapped(RegExp(r'(?<=[a-z0-9])([A-Z])'), (m) => '_${m[1]}')
+    .toLowerCase()
+    .replaceAll(RegExp(r'[^a-z0-9_]'), '');
 
 class GradientButton extends StatelessWidget {
   final String label;
@@ -193,7 +205,7 @@ class PremiumBadge extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(gradient: zGoldGradient, borderRadius: BorderRadius.circular(20)),
-        child: Text('PREMIUM', style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w900, letterSpacing: .5)),
+        child: Text(tr('PREMIUM'), style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w900, letterSpacing: .5)),
       );
 }
 
@@ -208,25 +220,30 @@ class ZCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: margin,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(22),
-          onTap: onTap,
-          child: Ink(
-            decoration: BoxDecoration(
-              color: gradient == null ? (color ?? ZColors.card) : null,
-              gradient: gradient,
-              borderRadius: BorderRadius.circular(22),
-              border: gradient == null ? Border.all(color: ZColors.line) : null,
-            ),
-            child: Padding(padding: padding, child: child),
+    Widget body = Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: onTap,
+        child: Ink(
+          decoration: BoxDecoration(
+            color: gradient == null ? (color ?? ZColors.card) : null,
+            gradient: gradient,
+            borderRadius: BorderRadius.circular(22),
+            border: gradient == null ? Border.all(color: ZColors.line) : null,
           ),
+          child: Padding(padding: padding, child: child),
         ),
       ),
     );
+    // Glow appearance: frosted glass.
+    if (ZColors.glow && gradient == null) {
+      body = ClipRRect(
+        borderRadius: BorderRadius.circular(22),
+        child: BackdropFilter(filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16), child: body),
+      );
+    }
+    return Padding(padding: margin, child: body);
   }
 }
 
@@ -283,9 +300,9 @@ class ErrorRetry extends StatelessWidget {
   @override
   Widget build(BuildContext context) => EmptyState(
         icon: Icons.wifi_off_rounded,
-        title: 'Something went wrong',
+        title: tr('Something went wrong'),
         text: message,
-        action: FilledButton.icon(onPressed: onRetry, icon: Icon(Icons.refresh), label: Text('Try again')),
+        action: FilledButton.icon(onPressed: onRetry, icon: Icon(Icons.refresh), label: Text(tr('Try again'))),
       );
 }
 
@@ -354,13 +371,13 @@ class MemberCard extends StatelessWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                   Row(children: [
                     Flexible(
-                      child: Text(m.gated ? 'Someone special' : m.nameAge,
+                      child: Text(m.gated ? tr('Someone special') : m.nameAge,
                           maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16, letterSpacing: -.2)),
                     ),
                     if (m.verified && !m.gated) Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.verified_rounded, color: Color(0xFF60B8FF), size: 16)),
                   ]),
                   SizedBox(height: 3),
-                  Text(m.gated ? 'Premium to reveal' : '${m.flag}  ${place.isEmpty ? 'Somewhere on Earth' : place}',
+                  Text(m.gated ? tr('Premium to reveal') : '${m.flag}  ${place.isEmpty ? 'Somewhere on Earth' : place}',
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white.withValues(alpha: .92), fontSize: 12.5, fontWeight: FontWeight.w500)),
                   if (!m.gated && m.distanceText != null) ...[
                     SizedBox(height: 6),
@@ -379,14 +396,14 @@ class MemberCard extends StatelessWidget {
                   Expanded(
                     child: _CardAction(
                       icon: m.liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                      label: m.liked ? 'Liked' : 'Like',
+                      label: m.liked ? tr('Liked') : tr('Like'),
                       color: ZColors.brand,
                       filled: m.liked,
                       onTap: m.liked ? null : onLike,
                     ),
                   ),
                 if (onLike != null && onMessage != null) SizedBox(width: 8),
-                if (onMessage != null) Expanded(child: _CardAction(icon: Icons.chat_bubble_outline_rounded, label: 'Chat', color: ZColors.violet, onTap: onMessage)),
+                if (onMessage != null) Expanded(child: _CardAction(icon: Icons.chat_bubble_outline_rounded, label: tr('Chat'), color: ZColors.violet, onTap: onMessage)),
               ]),
             ),
           if (footer != null) footer!,
@@ -442,7 +459,7 @@ class ScoreBadge extends StatelessWidget {
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 13),
         SizedBox(width: 4),
-        Text('$score% match', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 11.5)),
+        Text(trf('{0}% match', [score]), style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 11.5)),
       ]),
     );
   }
@@ -461,6 +478,23 @@ class GlassPill extends StatelessWidget {
           Icon(icon, color: Colors.white, size: 12),
           SizedBox(width: 4),
           Flexible(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 11.5))),
+        ]),
+      );
+}
+
+/// A larger frosted label used on the call screen.
+class GlassChip extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  const GlassChip({super.key, required this.icon, required this.text});
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        decoration: BoxDecoration(color: Colors.white.withValues(alpha: .16), borderRadius: BorderRadius.circular(30), border: Border.all(color: Colors.white24)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, color: Colors.white, size: 18),
+          const SizedBox(width: 8),
+          Flexible(child: Text(text, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14))),
         ]),
       );
 }
@@ -503,7 +537,7 @@ class _SliverSkeletonGridState extends State<SliverSkeletonGrid> with SingleTick
 
 /// One-tap Like from a grid card. [refresh] redraws the card.
 Future<void> likeMember(BuildContext context, Member m, VoidCallback refresh) async {
-  if (!requireAuth(context, 'Create a free account to like ${m.name} — if they like you back, it’s a match!')) return;
+  if (!requireAuth(context, trf('Create a free account to like {0} — if they like you back, it’s a match!', [m.name]))) return;
   if (m.liked) return;
   m.liked = true;
   refresh();
@@ -515,7 +549,7 @@ Future<void> likeMember(BuildContext context, Member m, VoidCallback refresh) as
       HapticFeedback.mediumImpact();
       showMatchDialog(context, Member.from(r['user']));
     } else {
-      showSnack(context, 'You liked ${m.name} 💗');
+      showSnack(context, trf('You liked {0} 💗', [m.name]));
     }
   } on ApiException catch (e) {
     m.liked = false;
@@ -531,7 +565,7 @@ Future<void> likeMember(BuildContext context, Member m, VoidCallback refresh) as
 
 /// Opens a chat with [m] (asks guests to sign up first).
 void openChat(BuildContext context, Member m) {
-  if (!requireAuth(context, 'Create a free account to chat with ${m.name}.')) return;
+  if (!requireAuth(context, trf('Create a free account to chat with {0}.', [m.name]))) return;
   push(context, ChatScreen(userId: m.id, preview: m));
 }
 
@@ -547,9 +581,9 @@ Future<void> showMatchDialog(BuildContext context, Member other) {
         padding: EdgeInsets.fromLTRB(22, 30, 22, 18),
         decoration: BoxDecoration(gradient: zGradient, borderRadius: BorderRadius.circular(30)),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text("It's a Match!", style: TextStyle(color: Colors.white, fontSize: 36, fontWeight: FontWeight.w900, fontStyle: FontStyle.italic)),
+          Text(tr("It's a Match!"), style: TextStyle(color: Colors.white, fontSize: 36, fontWeight: FontWeight.w900, fontStyle: FontStyle.italic)),
           SizedBox(height: 6),
-          Text('You and ${other.name} like each other.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 15)),
+          Text(trf('You and {0} like each other.', [other.name]), textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 15)),
           SizedBox(height: 24),
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             Container(
@@ -579,10 +613,10 @@ Future<void> showMatchDialog(BuildContext context, Member other) {
                 push(context, ChatScreen(userId: other.id, preview: other));
               },
               icon: Icon(Icons.chat_bubble_rounded),
-              label: Text('Send a message'),
+              label: Text(tr('Send a message')),
             ),
           ),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Keep exploring', style: TextStyle(color: Colors.white))),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Keep exploring'), style: TextStyle(color: Colors.white))),
         ]),
       ),
     ),
@@ -593,7 +627,7 @@ Future<void> showMatchDialog(BuildContext context, Member other) {
 Future<void> showPremiumUpsell(BuildContext context, String message) {
   return showModalBottomSheet(
     context: context,
-    backgroundColor: ZColors.card,
+    backgroundColor: ZColors.sheet,
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
     builder: (ctx) => SafeArea(
       child: Padding(
@@ -605,12 +639,12 @@ Future<void> showPremiumUpsell(BuildContext context, String message) {
               decoration: BoxDecoration(gradient: zGoldGradient, borderRadius: BorderRadius.circular(22)),
               child: Icon(Icons.workspace_premium_rounded, color: Colors.white, size: 38)),
           SizedBox(height: 16),
-          Text('Go further with Premium', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+          Text(tr('Go further with Premium'), style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
           SizedBox(height: 8),
           Text(message, textAlign: TextAlign.center, style: TextStyle(color: ZColors.muted, height: 1.4)),
           SizedBox(height: 20),
           GradientButton(
-              label: 'See Premium plans',
+              label: tr('See Premium plans'),
               icon: Icons.workspace_premium_rounded,
               gradient: zGoldGradient,
               onPressed: () {
@@ -624,8 +658,8 @@ Future<void> showPremiumUpsell(BuildContext context, String message) {
                 push(context, ShopScreen());
               },
               icon: Icon(Icons.shopping_bag_rounded),
-              label: Text('Or buy just what you need in Extras')),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Maybe later')),
+              label: Text(tr('Or buy just what you need in Extras'))),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Maybe later'))),
         ]),
       ),
     ),
@@ -637,7 +671,7 @@ Future<String?> pickFromList(BuildContext context, String title, List<String> it
   return showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: ZColors.card,
+    backgroundColor: ZColors.sheet,
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
     builder: (ctx) => _SearchList(title: title, items: items, current: current, clearLabel: clearLabel),
   );
@@ -669,7 +703,7 @@ class _SearchListState extends State<_SearchList> {
           padding: EdgeInsets.symmetric(horizontal: 16, vertical: 6),
           child: TextField(
             autofocus: false,
-            decoration: InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search'),
+            decoration: InputDecoration(prefixIcon: Icon(Icons.search), hintText: tr('Search')),
             onChanged: (v) => setState(() => q = v),
           ),
         ),
@@ -679,7 +713,7 @@ class _SearchListState extends State<_SearchList> {
           child: ListView.builder(
             itemCount: list.length,
             itemBuilder: (_, i) => ListTile(
-              title: Text(list[i]),
+              title: Text(tr(list[i])),
               trailing: list[i] == widget.current ? Icon(Icons.check_circle, color: ZColors.brand) : null,
               onTap: () => Navigator.pop(context, list[i]),
             ),
@@ -691,7 +725,7 @@ class _SearchListState extends State<_SearchList> {
 }
 
 /// Returns true when signed in; otherwise shows the "join or log in" sheet.
-bool requireAuth(BuildContext context, [String reason = 'Create a free account or log in to continue.']) {
+bool requireAuth(BuildContext context, [String reason = tr('Create a free account or log in to continue.')]) {
   if (context.read<AppState>().loggedIn) return true;
   showAuthSheet(context, reason);
   return false;
@@ -700,7 +734,7 @@ bool requireAuth(BuildContext context, [String reason = 'Create a free account o
 Future<void> showAuthSheet(BuildContext context, String reason) {
   return showModalBottomSheet(
     context: context,
-    backgroundColor: ZColors.card,
+    backgroundColor: ZColors.sheet,
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
     builder: (ctx) => SafeArea(
       child: Padding(
@@ -708,14 +742,14 @@ Future<void> showAuthSheet(BuildContext context, String reason) {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ClipRRect(borderRadius: BorderRadius.circular(20), child: Image.asset('assets/images/logo.png', width: 68, height: 68)),
           SizedBox(height: 14),
-          Text('Join ZAVENTRA', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w900)),
+          Text(tr('Join ZAVENTRA'), style: TextStyle(fontSize: 23, fontWeight: FontWeight.w900)),
           SizedBox(height: 8),
           Text(reason, textAlign: TextAlign.center, style: TextStyle(color: ZColors.muted, height: 1.4)),
           SizedBox(height: 22),
           GoogleSignInButton(onDone: () => Navigator.of(context).popUntil((r) => r.isFirst)),
           if (asStr(context.read<AppState>().config['google_client_id']) != null) SizedBox(height: 10),
           GradientButton(
-            label: 'Create free account',
+            label: tr('Create free account'),
             icon: Icons.favorite_rounded,
             onPressed: () {
               Navigator.pop(ctx);
@@ -731,11 +765,11 @@ Future<void> showAuthSheet(BuildContext context, String reason) {
                 Navigator.pop(ctx);
                 push(context, LoginScreen());
               },
-              child: Text('I already have an account'),
+              child: Text(tr('I already have an account')),
             ),
           ),
           SizedBox(height: 6),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Keep browsing')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Keep browsing'))),
         ]),
       ),
     ),
@@ -756,9 +790,9 @@ class GuestPrompt extends StatelessWidget {
       title: title,
       text: text,
       action: Column(mainAxisSize: MainAxisSize.min, children: [
-        SizedBox(width: 260, child: GradientButton(label: 'Create free account', onPressed: () => push(context, RegisterScreen()))),
+        SizedBox(width: 260, child: GradientButton(label: tr('Create free account'), onPressed: () => push(context, RegisterScreen()))),
         SizedBox(height: 8),
-        TextButton(onPressed: () => push(context, LoginScreen()), child: Text('Log in')),
+        TextButton(onPressed: () => push(context, LoginScreen()), child: Text(tr('Log in'))),
       ]),
     );
   }

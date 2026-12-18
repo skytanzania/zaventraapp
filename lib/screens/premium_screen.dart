@@ -10,6 +10,7 @@ import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'shop_screen.dart';
+import '../core/i18n.dart';
 
 /// Premium is sold as Google Play subscriptions. Prices come from Google Play
 /// (in the buyer's currency); every purchase is verified on our server.
@@ -61,7 +62,7 @@ class _PremiumScreenState extends State<PremiumScreen> {
       final r = await Api.post('boost');
       if (!mounted) return;
       context.read<AppState>().setUser(r['user']);
-      showSnack(context, r['message']?.toString() ?? 'Boosted!');
+      showSnack(context, r['message']?.toString() ?? tr('Boosted!'));
     } on ApiException catch (e) {
       if (mounted) showSnack(context, e.message, error: true);
     } finally {
@@ -70,13 +71,13 @@ class _PremiumScreenState extends State<PremiumScreen> {
   }
 
   void _buy(String? productId) {
-    if (!requireAuth(context, 'Create a free account first — then upgrade to Premium.')) return;
+    if (!requireAuth(context, tr('Create a free account first — then upgrade to Premium.'))) return;
     if (productId == null) {
-      showSnack(context, 'This plan is not available in the app yet.', error: true);
+      showSnack(context, tr('This plan is not available in the app yet.'), error: true);
       return;
     }
     if (!_billing.available) {
-      showSnack(context, 'Google Play Billing is not available on this device. Install ZAVENTRA from Google Play to subscribe.', error: true);
+      showSnack(context, tr('Google Play Billing is not available on this device. Install ZAVENTRA from Google Play to subscribe.'), error: true);
       return;
     }
     _billing.buy(productId);
@@ -93,7 +94,7 @@ class _PremiumScreenState extends State<PremiumScreen> {
     return ListenableBuilder(
       listenable: _billing,
       builder: (context, _) => Scaffold(
-        appBar: AppBar(title: Text('Premium')),
+        appBar: AppBar(title: Text(tr('Premium'))),
         body: _error != null
             ? ErrorRetry(message: _error!, onRetry: () {
                 setState(() => _error = null);
@@ -118,15 +119,15 @@ class _PremiumScreenState extends State<PremiumScreen> {
     final plans = asMapList(d['plans']);
     final pays = asMapList(d['payments']);
     final until = parseTs(d['premium_until']) ?? parseTs(s.user?['premium_until']);
-    const perks = [
-      [Icons.forum_rounded, 'Unlimited messages'],
-      [Icons.all_inclusive_rounded, 'Unlimited likes'],
-      [Icons.visibility_rounded, 'See who liked you'],
-      [Icons.person_search_rounded, 'See your visitors'],
-      [Icons.star_rounded, '5 Super Likes a day'],
-      [Icons.bolt_rounded, 'Daily Boost'],
-      [Icons.visibility_off_rounded, 'Incognito browsing'],
-      [Icons.workspace_premium_rounded, 'Premium badge'],
+    final perks = [
+      [Icons.forum_rounded, tr('Unlimited messages')],
+      [Icons.all_inclusive_rounded, tr('Unlimited likes')],
+      [Icons.visibility_rounded, tr('See who liked you')],
+      [Icons.person_search_rounded, tr('See your visitors')],
+      [Icons.star_rounded, tr('5 Super Likes a day')],
+      [Icons.bolt_rounded, tr('Daily Boost')],
+      [Icons.visibility_off_rounded, tr('Incognito browsing')],
+      [Icons.workspace_premium_rounded, tr('Premium badge')],
     ];
     return ListView(padding: EdgeInsets.fromLTRB(16, 4, 16, 30), children: [
       ZCard(
@@ -135,16 +136,16 @@ class _PremiumScreenState extends State<PremiumScreen> {
         child: Column(children: [
           Icon(Icons.workspace_premium_rounded, color: Color(0xFFFBBF24), size: 52),
           SizedBox(height: 10),
-          Text('ZAVENTRA Premium', style: TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w900)),
+          Text(tr('ZAVENTRA Premium'), style: TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w900)),
           SizedBox(height: 6),
           Text(
-            prem && until != null ? 'Active until ${until.day}/${until.month}/${until.year} 👑' : 'Get noticed, see who likes you and connect without limits.',
+            prem && until != null ? trf('Active until {0}/{1}/{2} 👑', [until.day, until.month, until.year]) : tr('Get noticed, see who likes you and connect without limits.'),
             textAlign: TextAlign.center,
             style: TextStyle(color: Colors.white.withValues(alpha: .85)),
           ),
           if (prem) ...[
             SizedBox(height: 16),
-            GradientButton(label: 'Boost me for 30 minutes', icon: Icons.bolt_rounded, gradient: zGoldGradient, loading: _boosting, onPressed: _boost),
+            GradientButton(label: tr('Boost me for 30 minutes'), icon: Icons.bolt_rounded, gradient: zGoldGradient, loading: _boosting, onPressed: _boost),
           ],
         ]),
       ),
@@ -170,11 +171,11 @@ class _PremiumScreenState extends State<PremiumScreen> {
       SizedBox(height: 18),
       if (!s.loggedIn)
         ZCard(
-          onTap: () => requireAuth(context, 'Create a free account first — then upgrade to Premium.'),
+          onTap: () => requireAuth(context, tr('Create a free account first — then upgrade to Premium.')),
           child: Row(children: [
             Icon(Icons.person_add_alt_1_rounded, color: ZColors.brand),
             SizedBox(width: 12),
-            Expanded(child: Text('Create a free account or log in to subscribe.', style: TextStyle(fontWeight: FontWeight.w700))),
+            Expanded(child: Text(tr('Create a free account or log in to subscribe.'), style: TextStyle(fontWeight: FontWeight.w700))),
             Icon(Icons.chevron_right),
           ]),
         )
@@ -182,7 +183,7 @@ class _PremiumScreenState extends State<PremiumScreen> {
         ZCard(
           color: ZColors.tint(Color(0xFFFFF8EB)),
           child: Text(
-            'Google Play Billing is not available on this device. Install ZAVENTRA from the Google Play Store and sign in with your Google account to subscribe.',
+            tr('Google Play Billing is not available on this device. Install ZAVENTRA from the Google Play Store and sign in with your Google account to subscribe.'),
             style: TextStyle(color: ZColors.amberText, fontWeight: FontWeight.w600, height: 1.4),
           ),
         ),
@@ -211,12 +212,12 @@ class _PremiumScreenState extends State<PremiumScreen> {
             Row(children: [
               Text(asStr(p['name']) ?? '', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
               Spacer(),
-              if (popular) Pill('Best value', color: Colors.white, bg: ZColors.brand),
+              if (popular) Pill(tr('Best value'), color: Colors.white, bg: ZColors.brand),
             ]),
             SizedBox(height: 6),
             Text(priceText, style: TextStyle(fontSize: 30, fontWeight: FontWeight.w900)),
-            Text('$days days · $perMonth', style: TextStyle(color: ZColors.ink, fontWeight: FontWeight.w700, fontSize: 14)),
-            Text('Renews automatically · cancel anytime in Google Play', style: TextStyle(color: ZColors.muted, fontSize: 12.5)),
+            Text(trf('{0} days · {1}', [days, perMonth]), style: TextStyle(color: ZColors.ink, fontWeight: FontWeight.w700, fontSize: 14)),
+            Text(tr('Renews automatically · cancel anytime in Google Play'), style: TextStyle(color: ZColors.muted, fontSize: 12.5)),
             if (features.isNotEmpty) ...[
               SizedBox(height: 12),
               ...features.map((f) => Padding(
@@ -231,11 +232,11 @@ class _PremiumScreenState extends State<PremiumScreen> {
             if (pd == null && _billing.available && !_billing.loadingProducts)
               Padding(
                 padding: EdgeInsets.only(top: 6),
-                child: Text('Not available on Google Play yet', style: TextStyle(color: ZColors.red, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                child: Text(tr('Not available on Google Play yet'), style: TextStyle(color: ZColors.red, fontSize: 12.5, fontWeight: FontWeight.w600)),
               ),
             SizedBox(height: 14),
             GradientButton(
-              label: prem ? 'Switch to ${asStr(p['name'])}' : 'Subscribe',
+              label: prem ? trf('Switch to {0}', [asStr(p['name'])]) : tr('Subscribe'),
               icon: Icons.shop_rounded,
               gradient: popular ? zGradient : zGoldGradient,
               height: 50,
@@ -257,8 +258,8 @@ class _PremiumScreenState extends State<PremiumScreen> {
           SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Extras', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-              Text('Verified badge, Boosts, Super Likes and message packs — one-time, no subscription', style: TextStyle(color: ZColors.muted, fontSize: 12.5)),
+              Text(tr('Extras'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+              Text(tr('Verified badge, Boosts, Super Likes and message packs — one-time, no subscription'), style: TextStyle(color: ZColors.muted, fontSize: 12.5)),
             ]),
           ),
           Icon(Icons.chevron_right),
@@ -269,24 +270,24 @@ class _PremiumScreenState extends State<PremiumScreen> {
           TextButton.icon(
             onPressed: () {
               _billing.restore();
-              showSnack(context, 'Checking Google Play for your subscription…');
+              showSnack(context, tr('Checking Google Play for your subscription…'));
             },
             icon: Icon(Icons.restore),
-            label: Text('Restore purchase'),
+            label: Text(tr('Restore purchase')),
           ),
-          TextButton.icon(onPressed: _manage, icon: Icon(Icons.open_in_new), label: Text('Manage subscription')),
+          TextButton.icon(onPressed: _manage, icon: Icon(Icons.open_in_new), label: Text(tr('Manage subscription'))),
         ]),
       Padding(
         padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Text(
-          'Payment is charged to your Google Play account. Subscriptions renew automatically unless cancelled at least 24 hours before the end of the period. Manage or cancel anytime in Google Play → Subscriptions.',
+          tr('Payment is charged to your Google Play account. Subscriptions renew automatically unless cancelled at least 24 hours before the end of the period. Manage or cancel anytime in Google Play → Subscriptions.'),
           textAlign: TextAlign.center,
           style: TextStyle(color: ZColors.muted, fontSize: 11.5, height: 1.4),
         ),
       ),
       if (pays.isNotEmpty) ...[
         SizedBox(height: 12),
-        SectionTitle('Your payments', icon: Icons.receipt_long_rounded),
+        SectionTitle(tr('Your payments'), icon: Icons.receipt_long_rounded),
         ...pays.map((p) {
           final st = asStr(p['status']) ?? 'pending';
           final color = st == 'approved' ? ZColors.ok : (st == 'rejected' ? ZColors.red : ZColors.gold);
@@ -296,7 +297,7 @@ class _PremiumScreenState extends State<PremiumScreen> {
             child: Row(children: [
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(asStr(p['plan']) ?? 'Premium', style: TextStyle(fontWeight: FontWeight.w800)),
+                  Text(asStr(p['plan']) ?? tr('Premium'), style: TextStyle(fontWeight: FontWeight.w800)),
                   Text('${asStr(p['method']) ?? ''} · ${clockTime(p['ts'])}', style: TextStyle(color: ZColors.muted, fontSize: 12.5)),
                 ]),
               ),

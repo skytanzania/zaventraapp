@@ -9,6 +9,7 @@ import '../ui/widgets.dart';
 import 'edit_profile_screen.dart';
 import 'premium_screen.dart';
 import 'profile_screen.dart';
+import '../core/i18n.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
@@ -82,7 +83,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Widget build(BuildContext context) {
     final l = _list;
     return Scaffold(
-      appBar: AppBar(title: Text('Notifications')),
+      appBar: AppBar(title: Text(tr('Notifications'))),
       body: _error != null
           ? ErrorRetry(message: _error!, onRetry: () {
               setState(() => _error = null);
@@ -91,7 +92,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           : l == null
               ? Loading()
               : l.isEmpty
-                  ? EmptyState(icon: Icons.notifications_none_rounded, title: "You're all caught up", text: 'Likes, matches and visitors will show up here.')
+                  ? EmptyState(icon: Icons.notifications_none_rounded, title: tr("You're all caught up"), text: tr('Likes, matches and visitors will show up here.'))
                   : RefreshIndicator(
                       onRefresh: _load,
                       child: ListView.separated(

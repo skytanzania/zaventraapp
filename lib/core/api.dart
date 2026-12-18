@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 
 import 'config.dart';
+import 'i18n.dart';
+import 'i18n.dart';
 
 class ApiException implements Exception {
   final String message;
@@ -26,9 +28,11 @@ class Api {
   static Map<String, String> _headers({bool json = true}) {
     final h = <String, String>{'Accept': 'application/json'};
     if (json) h['Content-Type'] = 'application/json';
+    // Server messages (errors) come back in the member's language.
+    if (I18n.lang != 'en') h['X-Lang'] = I18n.lang;
     final t = token;
     if (t != null) {
-      h['Authorization'] = 'Bearer $t';
+      h['Authorization'] = trf('Bearer {0}', [t]);
       h['X-Auth-Token'] = t;
     }
     return h;
@@ -42,8 +46,33 @@ class Api {
     return Uri.parse(AppConfig.apiUrl).replace(queryParameters: q);
   }
 
+  /// Identical GET requests already on their way share one network call.
+  static final Map<String, Future<Map<String, dynamic>>> _inflight = {};
+
+  /// Last reply + ETag per URL: when nothing changed the server answers "304 Not Modified"
+  /// with no body, and the saved reply is reused (saves data and time).
+  static final Map<String, (String, String)> _etags = {};
+
   static Future<Map<String, dynamic>> get(String route, [Map<String, dynamic>? query]) {
-    return _handle(() => _client.get(_uri(route, query), headers: _headers(json: false)));
+    final uri = _uri(route, query);
+    final key = '${token ?? ''}|$uri';
+    final running = _inflight[key];
+    if (running != null) return running;
+    final f = _handle(() async {
+      final h = _headers(json: false);
+      final saved = _etags[key];
+      if (saved != null) h['If-None-Match'] = saved.$1;
+      final res = await _client.get(uri, headers: h);
+      if (res.statusCode == 304 && saved != null) return http.Response(saved.$2, 200, headers: {'content-type': tr('application/json; charset=utf-8')});
+      final tag = res.headers['etag'];
+      if (res.statusCode == 200 && tag != null && res.body.length < 400000) {
+        if (_etags.length > 60) _etags.remove(_etags.keys.first);
+        _etags[key] = (tag, res.body);
+      }
+      return res;
+    }).whenComplete(() => _inflight.remove(key));
+    _inflight[key] = f;
+    return f;
   }
 
   static Future<Map<String, dynamic>> post(String route, [Map<String, dynamic>? body]) {
@@ -65,20 +94,20 @@ class Api {
     try {
       res = await fn().timeout(Duration(seconds: timeout));
     } on SocketException {
-      throw ApiException('No internet connection. Please check your network and try again.');
+      throw ApiException(tr('No internet connection. Please check your network and try again.'));
     } on TimeoutException {
-      throw ApiException('The server is taking too long. Please try again.');
+      throw ApiException(tr('The server is taking too long. Please try again.'));
     } on HandshakeException {
-      throw ApiException('Secure connection failed. Please try again.');
+      throw ApiException(tr('Secure connection failed. Please try again.'));
     } catch (_) {
-      throw ApiException('Could not reach ZAVENTRA. Please try again.');
+      throw ApiException(tr('Could not reach ZAVENTRA. Please try again.'));
     }
     Map<String, dynamic> data;
     try {
       final decoded = jsonDecode(res.body);
       data = Map<String, dynamic>.from(decoded as Map);
     } catch (_) {
-      throw ApiException('Unexpected server response (${res.statusCode}).', status: res.statusCode);
+      throw ApiException(trf('Unexpected server response ({0}).', [res.statusCode]), status: res.statusCode);
     }
     if (data['ok'] == true) return data;
     final code = data['code']?.toString();
@@ -86,6 +115,6 @@ class Api {
       final cb = onUnauthorized;
       if (cb != null) cb();
     }
-    throw ApiException(data['error']?.toString() ?? 'Something went wrong.', status: res.statusCode, code: code);
+    throw ApiException(data['error']?.toString() ?? tr('Something went wrong.'), status: res.statusCode, code: code);
   }
 }

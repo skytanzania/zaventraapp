@@ -8,6 +8,7 @@ import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'profile_screen.dart';
+import '../core/i18n.dart';
 
 /// Daily Spark: one global question a day. Answer it to unlock everyone else's answers,
 /// then reply to the answers that make you smile — a like with a message attached.
@@ -73,16 +74,16 @@ class _SparkScreenState extends State<SparkScreen> {
   }
 
   Future<void> _submit() async {
-    if (!requireAuth(context, 'Create a free account to share your answer and unlock everyone else’s.')) return;
+    if (!requireAuth(context, tr('Create a free account to share your answer and unlock everyone else’s.'))) return;
     if (_answer.text.trim().length < 2) {
-      showSnack(context, 'Write a short answer first.', error: true);
+      showSnack(context, tr('Write a short answer first.'), error: true);
       return;
     }
     setState(() => _posting = true);
     try {
       final r = await Api.post('spark/answer', {'answer': _answer.text.trim()});
       if (!mounted) return;
-      showSnack(context, r['message']?.toString() ?? 'Shared!');
+      showSnack(context, r['message']?.toString() ?? tr('Shared!'));
       _editing = false;
       await _load();
     } on ApiException catch (e) {
@@ -98,18 +99,18 @@ class _SparkScreenState extends State<SparkScreen> {
     final note = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: ZColors.card,
+      backgroundColor: ZColors.sheet,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (ctx) => Padding(
         padding: EdgeInsets.fromLTRB(20, 22, 20, 16 + MediaQuery.of(ctx).viewInsets.bottom),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Reply to ${m.name}', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+          Text(trf('Reply to {0}', [m.name]), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
           SizedBox(height: 8),
           Text('“${asStr(a['answer']) ?? ''}”', style: TextStyle(fontStyle: FontStyle.italic, color: ZColors.muted)),
           SizedBox(height: 14),
-          TextField(controller: ctrl, autofocus: true, maxLength: 200, maxLines: 3, decoration: InputDecoration(hintText: 'Say something about their answer…')),
+          TextField(controller: ctrl, autofocus: true, maxLength: 200, maxLines: 3, decoration: InputDecoration(hintText: tr('Say something about their answer…'))),
           SizedBox(height: 8),
-          GradientButton(label: 'Send reply & like', icon: Icons.bolt_rounded, onPressed: () => Navigator.pop(ctx, ctrl.text.trim())),
+          GradientButton(label: tr('Send reply & like'), icon: Icons.bolt_rounded, onPressed: () => Navigator.pop(ctx, ctrl.text.trim())),
         ]),
       ),
     );
@@ -121,7 +122,7 @@ class _SparkScreenState extends State<SparkScreen> {
       if (r['match'] == true) {
         showMatchDialog(context, Member.from(r['user']));
       } else {
-        showSnack(context, 'Reply sent to ${m.name} ✨');
+        showSnack(context, trf('Reply sent to {0} ✨', [m.name]));
       }
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -143,7 +144,7 @@ class _SparkScreenState extends State<SparkScreen> {
     }
     _wasLoggedIn = logged;
     return Scaffold(
-      appBar: AppBar(title: Text('Daily Spark ✨')),
+      appBar: AppBar(title: Text(tr('Daily Spark ✨'))),
       body: _loading
           ? Loading()
           : _error != null
@@ -163,20 +164,20 @@ class _SparkScreenState extends State<SparkScreen> {
         padding: EdgeInsets.all(22),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            Text("TODAY'S QUESTION", style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w900, fontSize: 12, letterSpacing: 1.2)),
+            Text(tr("TODAY'S QUESTION"), style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w900, fontSize: 12, letterSpacing: 1.2)),
             Spacer(),
             Pill('$total answered', color: Colors.white, bg: Colors.white.withValues(alpha: .15)),
           ]),
           SizedBox(height: 12),
           Text(asStr(d['question']) ?? '', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w900, height: 1.25)),
           SizedBox(height: 10),
-          Text('Same question for everyone on Earth today. New one at midnight UTC.', style: TextStyle(color: Colors.white.withValues(alpha: .7), fontSize: 13)),
+          Text(tr('Same question for everyone on Earth today. New one at midnight UTC.'), style: TextStyle(color: Colors.white.withValues(alpha: .7), fontSize: 13)),
         ]),
       ),
       if (locked || _editing) ...[
-        TextField(controller: _answer, maxLength: 300, maxLines: 4, minLines: 2, decoration: InputDecoration(hintText: 'Your answer…')),
+        TextField(controller: _answer, maxLength: 300, maxLines: 4, minLines: 2, decoration: InputDecoration(hintText: tr('Your answer…'))),
         SizedBox(height: 6),
-        GradientButton(label: locked ? 'Share my answer' : 'Update my answer', icon: Icons.bolt_rounded, loading: _posting, onPressed: _submit),
+        GradientButton(label: locked ? tr('Share my answer') : tr('Update my answer'), icon: Icons.bolt_rounded, loading: _posting, onPressed: _submit),
         if (locked) ...[
           SizedBox(height: 18),
           ZCard(
@@ -185,7 +186,7 @@ class _SparkScreenState extends State<SparkScreen> {
               SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  total > 0 ? '$total ${total == 1 ? 'person has' : 'people have'} answered. Share yours to unlock their answers and reply to the ones you love.' : 'Be the first to answer today — others will see your answer when they unlock theirs.',
+                  total > 0 ? trf('{0} {1} answered. Share yours to unlock their answers and reply to the ones you love.', [total, total == 1 ? 'person has' : 'people have']) : tr('Be the first to answer today — others will see your answer when they unlock theirs.'),
                   style: TextStyle(fontWeight: FontWeight.w600, height: 1.4),
                 ),
               ),
@@ -199,7 +200,7 @@ class _SparkScreenState extends State<SparkScreen> {
             SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('Your Spark', style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w700, fontSize: 12.5)),
+                Text(tr('Your Spark'), style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w700, fontSize: 12.5)),
                 Text(mine ?? '', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
               ]),
             ),
@@ -209,10 +210,10 @@ class _SparkScreenState extends State<SparkScreen> {
         if (_answers.isEmpty)
           Padding(
             padding: EdgeInsets.only(top: 30),
-            child: EmptyState(icon: Icons.bolt_rounded, title: 'You are early!', text: 'No one you can match with has answered yet. Check back later today.'),
+            child: EmptyState(icon: Icons.bolt_rounded, title: tr('You are early!'), text: tr('No one you can match with has answered yet. Check back later today.')),
           ),
         ..._answers.map(_answerCard),
-        if (_more) TextButton(onPressed: _loadMore, child: Text('Load more answers')),
+        if (_more) TextButton(onPressed: _loadMore, child: Text(tr('Load more answers'))),
       ],
     ]);
   }
@@ -246,8 +247,8 @@ class _SparkScreenState extends State<SparkScreen> {
           Text(timeAgo(a['ts']), style: TextStyle(color: ZColors.muted, fontSize: 12)),
           Spacer(),
           liked
-              ? Pill('Replied ✓', color: ZColors.ok, bg: ZColors.tint(Color(0xFFE7F8EE)))
-              : FilledButton.icon(onPressed: () => _reply(a), icon: Icon(Icons.bolt_rounded, size: 18), label: Text('Reply')),
+              ? Pill(tr('Replied ✓'), color: ZColors.ok, bg: ZColors.tint(Color(0xFFE7F8EE)))
+              : FilledButton.icon(onPressed: () => _reply(a), icon: Icon(Icons.bolt_rounded, size: 18), label: Text(tr('Reply'))),
         ]),
       ]),
     );

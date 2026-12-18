@@ -1,6 +1,7 @@
 import 'package:intl/intl.dart';
 
 import 'flags.dart';
+import 'i18n.dart';
 
 int? asInt(dynamic v) {
   if (v == null) return null;
@@ -123,13 +124,13 @@ class GoldenHours {
         asDouble(m['diff_hours']) ?? 0,
       );
 
-  String get rangesText => ranges.isEmpty ? 'no overlap' : ranges.map((r) => '${r[0]}–${r[1]}').join(', ');
+  String get rangesText => ranges.isEmpty ? tr('no overlap') : ranges.map((r) => '${r[0]}–${r[1]}').join(', ');
 
   String get diffText {
-    if (diffHours == 0) return 'Same time zone';
+    if (diffHours == 0) return tr('Same time zone');
     final h = diffHours.abs();
     final hs = h == h.roundToDouble() ? h.toInt().toString() : h.toStringAsFixed(1);
-    return diffHours > 0 ? '$hs h ahead of you' : '$hs h behind you';
+    return diffHours > 0 ? trf('{0} h ahead of you', [hs]) : trf('{0} h behind you', [hs]);
   }
 }
 

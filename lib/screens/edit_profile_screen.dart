@@ -11,6 +11,7 @@ import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../core/i18n.dart';
 
 class EditProfileScreen extends StatefulWidget {
   final bool focusPrefs;
@@ -34,17 +35,17 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   bool _locating = false;
 
   static const _selectKeys = ['relationship_goal', 'education', 'body_type', 'marital_status', 'children', 'religion', 'smoking', 'drinking'];
-  static const _selectLabels = {
-    'relationship_goal': 'Looking for',
-    'education': 'Education',
-    'body_type': 'Body type',
-    'marital_status': 'Relationship status',
-    'children': 'Children',
-    'religion': 'Religion',
-    'smoking': 'Smoking',
-    'drinking': 'Drinking',
+  static final _selectLabels = {
+    'relationship_goal': tr('Looking for'),
+    'education': tr('Education'),
+    'body_type': tr('Body type'),
+    'marital_status': tr('Relationship status'),
+    'children': tr('Children'),
+    'religion': tr('Religion'),
+    'smoking': tr('Smoking'),
+    'drinking': tr('Drinking'),
   };
-  static const _suggest = ['Travel', 'Music', 'Movies', 'Cooking', 'Fitness', 'Reading', 'Football', 'Dancing', 'Photography', 'Art', 'Gaming', 'Nature', 'Fashion', 'Tech', 'Faith', 'Business', 'Coffee', 'Beach', 'Yoga', 'Pets'];
+  static final _suggest = ['Travel', tr('Music'), tr('Movies'), tr('Cooking'), tr('Fitness'), tr('Reading'), tr('Football'), tr('Dancing'), tr('Photography'), tr('Art'), tr('Gaming'), tr('Nature'), tr('Fashion'), tr('Tech'), tr('Faith'), tr('Business'), tr('Coffee'), tr('Beach'), tr('Yoga'), tr('Pets')];
 
   @override
   void initState() {
@@ -84,7 +85,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   Future<void> _save() async {
     if (_t['name']!.text.trim().length < 2) {
-      showSnack(context, 'Please enter your name.', error: true);
+      showSnack(context, tr('Please enter your name.'), error: true);
       return;
     }
     setState(() => _saving = true);
@@ -104,7 +105,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       final r = await Api.post('me/update', body);
       if (!mounted) return;
       context.read<AppState>().setUser(r['user']);
-      showSnack(context, 'Profile saved ✓');
+      showSnack(context, tr('Profile saved ✓'));
       Navigator.pop(context);
     } on ApiException catch (e) {
       if (mounted) showSnack(context, e.message, error: true);
@@ -122,7 +123,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       if (!mounted) return;
       context.read<AppState>().setUser(r['user']);
       final approved = r['status'] == 'approved';
-      showSnack(context, r['message']?.toString() ?? (approved ? 'Photo added!' : 'Photo is under review.'));
+      showSnack(context, r['message']?.toString() ?? (approved ? tr('Photo added!') : tr('Photo is under review.')));
     } on ApiException catch (e) {
       if (!mounted) return;
       if (e.code == 'nsfw') {
@@ -130,7 +131,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           context: context,
           builder: (c) => AlertDialog(
             icon: Icon(Icons.shield_rounded, color: ZColors.red, size: 40),
-            title: Text('Photo not accepted'),
+            title: Text(tr('Photo not accepted')),
             content: Text(e.message),
             actions: [FilledButton(onPressed: () => Navigator.pop(c), child: Text('OK'))],
           ),
@@ -148,18 +149,18 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     final primary = asBool(p['primary']);
     final action = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: ZColors.card,
+      backgroundColor: ZColors.sheet,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (c) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           if (!approved)
             ListTile(
               leading: Icon(Icons.hourglass_top_rounded, color: ZColors.gold),
-              title: Text('Under review'),
-              subtitle: Text(asStr(p['note']) ?? 'Our moderators check every photo before it goes public.'),
+              title: Text(tr('Under review')),
+              subtitle: Text(asStr(p['note']) ?? tr('Our moderators check every photo before it goes public.')),
             ),
-          if (approved && !primary) ListTile(leading: Icon(Icons.star_rounded), title: Text('Make main photo'), onTap: () => Navigator.pop(c, 'primary')),
-          ListTile(leading: Icon(Icons.delete_outline, color: ZColors.red), title: Text('Delete photo'), onTap: () => Navigator.pop(c, 'delete')),
+          if (approved && !primary) ListTile(leading: Icon(Icons.star_rounded), title: Text(tr('Make main photo')), onTap: () => Navigator.pop(c, 'primary')),
+          ListTile(leading: Icon(Icons.delete_outline, color: ZColors.red), title: Text(tr('Delete photo')), onTap: () => Navigator.pop(c, 'delete')),
         ]),
       ),
     );
@@ -175,19 +176,19 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   Future<void> _locate() async {
     setState(() => _locating = true);
     try {
-      if (!await Geolocator.isLocationServiceEnabled()) throw ApiException('Turn on location services first.');
+      if (!await Geolocator.isLocationServiceEnabled()) throw ApiException(tr('Turn on location services first.'));
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
-      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) throw ApiException('Location permission was denied.');
+      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) throw ApiException(tr('Location permission was denied.'));
       final pos = await Geolocator.getCurrentPosition(locationSettings: LocationSettings(accuracy: LocationAccuracy.low));
       await Api.post('me/location', {'lat': pos.latitude, 'lng': pos.longitude});
       if (!mounted) return;
       await context.read<AppState>().refreshMe();
-      if (mounted) showSnack(context, 'Location saved — distances will now show 📍');
+      if (mounted) showSnack(context, tr('Location saved — distances will now show 📍'));
     } on ApiException catch (e) {
       if (mounted) showSnack(context, e.message, error: true);
     } catch (_) {
-      if (mounted) showSnack(context, 'Could not get your location.', error: true);
+      if (mounted) showSnack(context, tr('Could not get your location.'), error: true);
     } finally {
       if (mounted) setState(() => _locating = false);
     }
@@ -201,13 +202,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     final looking = s.assocOption('looking_for');
     return Scaffold(
       appBar: AppBar(
-        title: Text('Edit profile'),
-        actions: [TextButton(onPressed: _saving ? null : _save, child: Text('Save', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)))],
+        title: Text(tr('Edit profile')),
+        actions: [TextButton(onPressed: _saving ? null : _save, child: Text(tr('Save'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)))],
       ),
       body: ListView(controller: _scroll, padding: EdgeInsets.fromLTRB(16, 4, 16, 40), children: [
         ZCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SectionTitle('Photos (${photos.length}/9)', icon: Icons.photo_library_outlined),
+            SectionTitle(trf('Photos ({0}/9)', [photos.length]), icon: Icons.photo_library_outlined),
             GridView.count(
               crossAxisCount: 3,
               shrinkWrap: true,
@@ -225,9 +226,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       child: Stack(fit: StackFit.expand, children: [
                         NetImg(url: asStr(p['url'])),
                         if (st != 'approved') Container(color: Colors.black.withValues(alpha: .45)),
-                        if (asBool(p['primary'])) Positioned(top: 6, left: 6, child: Pill('Main', color: Colors.white, bg: ZColors.brand, fontSize: 11)),
+                        if (asBool(p['primary'])) Positioned(top: 6, left: 6, child: Pill(tr('Main'), color: Colors.white, bg: ZColors.brand, fontSize: 11)),
                         if (st != 'approved')
-                          Center(child: Pill('Under review', icon: Icons.hourglass_top_rounded, color: Colors.white, bg: ZColors.gold, fontSize: 11)),
+                          Center(child: Pill(tr('Under review'), icon: Icons.hourglass_top_rounded, color: Colors.white, bg: ZColors.gold, fontSize: 11)),
                       ]),
                     ),
                   );
@@ -246,7 +247,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                           : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                               Icon(Icons.add_a_photo_outlined, color: ZColors.brand, size: 30),
                               SizedBox(height: 6),
-                              Text('Add photo', style: TextStyle(color: ZColors.brand, fontWeight: FontWeight.w700)),
+                              Text(tr('Add photo'), style: TextStyle(color: ZColors.brand, fontWeight: FontWeight.w700)),
                             ]),
                     ),
                   ),
@@ -260,7 +261,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 Icon(Icons.shield_rounded, color: ZColors.greenText, size: 20),
                 SizedBox(width: 8),
                 Expanded(
-                  child: Text('Every photo is screened before anyone sees it. Nudity, sexual or graphic photos are never allowed.',
+                  child: Text(tr('Every photo is screened before anyone sees it. Nudity, sexual or graphic photos are never allowed.'),
                       style: TextStyle(color: ZColors.greenText, fontSize: 12.5, fontWeight: FontWeight.w600)),
                 ),
               ]),
@@ -269,8 +270,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         ),
         ZCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SectionTitle('The basics', icon: Icons.badge_outlined),
-            TextField(controller: _t['name'], textCapitalization: TextCapitalization.words, decoration: InputDecoration(labelText: 'First name')),
+            SectionTitle(tr('The basics'), icon: Icons.badge_outlined),
+            TextField(controller: _t['name'], textCapitalization: TextCapitalization.words, decoration: InputDecoration(labelText: tr('First name'))),
             SizedBox(height: 12),
             InkWell(
               borderRadius: BorderRadius.circular(16),
@@ -285,41 +286,41 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 if (d != null) setState(() => _dob = d);
               },
               child: InputDecorator(
-                decoration: InputDecoration(labelText: 'Date of birth'),
-                child: Text(_dob == null ? 'Choose' : DateFormat('d MMMM yyyy').format(_dob!)),
+                decoration: InputDecoration(labelText: tr('Date of birth')),
+                child: Text(_dob == null ? tr('Choose') : DateFormat('d MMMM yyyy').format(_dob!)),
               ),
             ),
             SizedBox(height: 12),
-            _dropdown('I am a', _sel['gender'], genders, (v) => setState(() => _sel['gender'] = v)),
+            _dropdown(tr('I am a'), _sel['gender'], genders, (v) => setState(() => _sel['gender'] = v)),
             SizedBox(height: 12),
-            _dropdown('Interested in', _sel['looking_for'], looking, (v) => setState(() => _sel['looking_for'] = v)),
+            _dropdown(tr('Interested in'), _sel['looking_for'], looking, (v) => setState(() => _sel['looking_for'] = v)),
             SizedBox(height: 12),
             InkWell(
               borderRadius: BorderRadius.circular(16),
               onTap: () async {
-                final c = await pickFromList(context, 'Country', s.countries, current: _country);
+                final c = await pickFromList(context, tr('Country'), s.countries, current: _country);
                 if (c != null && c.isNotEmpty) setState(() => _country = c);
               },
-              child: InputDecorator(decoration: InputDecoration(labelText: 'Country'), child: Text(_country ?? 'Choose')),
+              child: InputDecorator(decoration: InputDecoration(labelText: tr('Country')), child: Text(_country ?? tr('Choose'))),
             ),
             SizedBox(height: 12),
-            TextField(controller: _t['city'], textCapitalization: TextCapitalization.words, decoration: InputDecoration(labelText: 'City')),
+            TextField(controller: _t['city'], textCapitalization: TextCapitalization.words, decoration: InputDecoration(labelText: tr('City'))),
             SizedBox(height: 10),
             OutlinedButton.icon(
               onPressed: _locating ? null : _locate,
               icon: _locating ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : Icon(Icons.my_location_rounded),
-              label: Text(asBool(s.user?['has_location']) ? 'Update my location' : 'Use my location for distance'),
+              label: Text(asBool(s.user?['has_location']) ? tr('Update my location') : tr('Use my location for distance')),
             ),
           ]),
         ),
         ZCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SectionTitle('About you', icon: Icons.edit_note_rounded),
-            TextField(controller: _t['headline'], maxLength: 120, decoration: InputDecoration(labelText: 'Headline', hintText: 'Coffee lover, weekend hiker…')),
+            SectionTitle(tr('About you'), icon: Icons.edit_note_rounded),
+            TextField(controller: _t['headline'], maxLength: 120, decoration: InputDecoration(labelText: tr('Headline'), hintText: tr('Coffee lover, weekend hiker…'))),
             SizedBox(height: 6),
-            TextField(controller: _t['bio'], maxLength: 2000, maxLines: 6, minLines: 3, decoration: InputDecoration(labelText: 'Bio', alignLabelWithHint: true)),
+            TextField(controller: _t['bio'], maxLength: 2000, maxLines: 6, minLines: 3, decoration: InputDecoration(labelText: tr('Bio'), alignLabelWithHint: true)),
             SizedBox(height: 6),
-            Text('Interests', style: TextStyle(fontWeight: FontWeight.w700, color: ZColors.muted)),
+            Text(tr('Interests'), style: TextStyle(fontWeight: FontWeight.w700, color: ZColors.muted)),
             SizedBox(height: 8),
             Wrap(spacing: 8, runSpacing: 8, children: [
               ..._suggest.map((t) {
@@ -339,15 +340,15 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               ..._interests.where((i) => !_suggest.any((t) => t.toLowerCase() == i.toLowerCase())).map((i) => InputChip(label: Text(i), onDeleted: () => setState(() => _interests.remove(i)))),
               ActionChip(
                 avatar: Icon(Icons.add, size: 18),
-                label: Text('Other'),
+                label: Text(tr('Other')),
                 onPressed: () async {
                   final c = TextEditingController();
                   final v = await showDialog<String>(
                     context: context,
                     builder: (d) => AlertDialog(
-                      title: Text('Add interest'),
+                      title: Text(tr('Add interest')),
                       content: TextField(controller: c, autofocus: true, maxLength: 30),
-                      actions: [FilledButton(onPressed: () => Navigator.pop(d, c.text.trim()), child: Text('Add'))],
+                      actions: [FilledButton(onPressed: () => Navigator.pop(d, c.text.trim()), child: Text(tr('Add')))],
                     ),
                   );
                   if (v != null && v.isNotEmpty && _interests.length < 15) setState(() => _interests.add(v));
@@ -355,20 +356,20 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               ),
             ]),
             SizedBox(height: 14),
-            TextField(controller: _t['languages'], decoration: InputDecoration(labelText: 'Languages', hintText: 'English, Swahili, French')),
+            TextField(controller: _t['languages'], decoration: InputDecoration(labelText: tr('Languages'), hintText: tr('English, Swahili, French'))),
           ]),
         ),
         ZCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SectionTitle('Details', icon: Icons.list_alt_rounded),
-            TextField(controller: _t['occupation'], decoration: InputDecoration(labelText: 'Work / occupation')),
+            SectionTitle(tr('Details'), icon: Icons.list_alt_rounded),
+            TextField(controller: _t['occupation'], decoration: InputDecoration(labelText: tr('Work / occupation'))),
             SizedBox(height: 12),
-            TextField(controller: _t['height_cm'], keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'Height (cm)')),
+            TextField(controller: _t['height_cm'], keyboardType: TextInputType.number, decoration: InputDecoration(labelText: tr('Height (cm)'))),
             ..._selectKeys.map((k) {
               final opts = s.listOption(k);
               return Padding(
                 padding: EdgeInsets.only(top: 12),
-                child: _dropdown(_selectLabels[k]!, _sel[k], {for (final o in opts) o: o}, (v) => setState(() => _sel[k] = v), allowEmpty: true),
+                child: _dropdown(_selectLabels[k]!, _sel[k], {for (final o in opts) o: tr(o)}, (v) => setState(() => _sel[k] = v), allowEmpty: true),
               );
             }),
           ]),
@@ -376,8 +377,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         ZCard(
           key: _prefsKey,
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SectionTitle('Match preferences', icon: Icons.tune_rounded),
-            Text('Ages ${_ages.start.round()} – ${_ages.end.round()}', style: TextStyle(fontWeight: FontWeight.w700)),
+            SectionTitle(tr('Match preferences'), icon: Icons.tune_rounded),
+            Text(trf('Ages {0} – {1}', [_ages.start.round(), _ages.end.round()]), style: TextStyle(fontWeight: FontWeight.w700)),
             RangeSlider(
               values: _ages,
               min: 18,
@@ -389,14 +390,14 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             InkWell(
               borderRadius: BorderRadius.circular(16),
               onTap: () async {
-                final c = await pickFromList(context, 'Show people from', s.countries, current: _prefCountry, clearLabel: 'Worldwide');
+                final c = await pickFromList(context, tr('Show people from'), s.countries, current: _prefCountry, clearLabel: tr('Worldwide'));
                 if (c != null) setState(() => _prefCountry = c.isEmpty ? null : c);
               },
-              child: InputDecorator(decoration: InputDecoration(labelText: 'Show people from'), child: Text(_prefCountry ?? 'Worldwide 🌍')),
+              child: InputDecorator(decoration: InputDecoration(labelText: tr('Show people from')), child: Text(_prefCountry ?? tr('Worldwide 🌍'))),
             ),
           ]),
         ),
-        GradientButton(label: 'Save profile', icon: Icons.check_rounded, loading: _saving, onPressed: _save),
+        GradientButton(label: tr('Save profile'), icon: Icons.check_rounded, loading: _saving, onPressed: _save),
       ]),
     );
   }

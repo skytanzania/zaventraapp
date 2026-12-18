@@ -23,8 +23,18 @@ def patch_manifest():
     p = os.path.join(A, 'app/src/main/AndroidManifest.xml')
     s = read(p)
     perms = ['android.permission.INTERNET', 'android.permission.ACCESS_COARSE_LOCATION',
-             'android.permission.ACCESS_FINE_LOCATION', 'android.permission.POST_NOTIFICATIONS']
-    add = ''.join('    <uses-permission android:name="%s"/>\n' % x for x in perms if x not in s)
+             'android.permission.ACCESS_FINE_LOCATION', 'android.permission.POST_NOTIFICATIONS',
+             # voice & video calls (WebRTC)
+             'android.permission.CAMERA', 'android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS',
+             'android.permission.ACCESS_NETWORK_STATE', 'android.permission.CHANGE_NETWORK_STATE',
+             'android.permission.BLUETOOTH_CONNECT', 'android.permission.WAKE_LOCK', 'android.permission.VIBRATE']
+    add = ''.join('    <uses-permission android:name="%s"/>\n' % x for x in perms if ('"%s"' % x) not in s)
+    # Old Bluetooth permission for headsets on Android 11 and below
+    if 'android.permission.BLUETOOTH"' not in s:
+        add += '    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>\n'
+    for feat in ('android.hardware.camera', 'android.hardware.camera.autofocus', 'android.hardware.microphone'):
+        if feat + '"' not in s:
+            add += '    <uses-feature android:name="%s" android:required="false"/>\n' % feat
     if add:
         s = re.sub(r'(<manifest[^>]*>\s*\n)', lambda m: m.group(1) + add, s, count=1)
     s = re.sub(r'android:label="[^"]*"', 'android:label="ZAVENTRA"', s, count=1)
@@ -61,6 +71,8 @@ def patch_activity():
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
@@ -75,11 +87,37 @@ class MainActivity : FlutterActivity() {
                 ch.description = "New messages, likes, matches, duels and time capsules"
                 nm.createNotificationChannel(ch)
             }
+            // Incoming calls ring with the phone's ringtone and vibrate.
+            if (nm != null && nm.getNotificationChannel("zaventra_calls") == null) {
+                val calls = NotificationChannel("zaventra_calls", "Incoming calls", NotificationManager.IMPORTANCE_HIGH)
+                calls.description = "Voice and video calls from your matches"
+                calls.enableVibration(true)
+                calls.vibrationPattern = longArrayOf(0, 800, 600, 800, 600, 800)
+                calls.setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                calls.lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                nm.createNotificationChannel(calls)
+            }
         }
     }
 }
 ''')
     print('MainActivity patched')
+
+
+def patch_proguard():
+    # Keep WebRTC's Java classes when the release build is shrunk (Flutter adds proguard-rules.pro automatically).
+    p = os.path.join(A, 'app/proguard-rules.pro')
+    s = read(p) if os.path.exists(p) else ''
+    if 'org.webrtc' not in s:
+        s += '\n# ZAVENTRA: voice & video calls\n-keep class org.webrtc.** { *; }\n-keep class com.cloudwebrtc.webrtc.** { *; }\n-dontwarn org.webrtc.**\n'
+        write(p, s)
+    print('proguard rules written')
 
 
 def patch_gradle():
@@ -156,5 +194,6 @@ def verify():
 if __name__ == '__main__':
     patch_manifest()
     patch_activity()
+    patch_proguard()
     patch_gradle()
     verify()

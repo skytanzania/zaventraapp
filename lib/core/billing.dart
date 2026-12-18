@@ -5,6 +5,7 @@ import 'package:in_app_purchase/in_app_purchase.dart';
 
 import 'api.dart';
 import 'models.dart';
+import 'i18n.dart';
 
 /// Google Play Billing for ZAVENTRA Premium subscriptions and one-time Extras
 /// (Verified badge, Boosts, Super Likes, message packs).
@@ -33,7 +34,7 @@ class Billing extends ChangeNotifier {
     try {
       _sub = _iap.purchaseStream.listen(_onPurchases, onError: (Object e) {
         busy = false;
-        _emit('The purchase could not be completed. Please try again.', false);
+        _emit(tr('The purchase could not be completed. Please try again.'), false);
       });
       available = await _iap.isAvailable();
     } catch (_) {
@@ -62,7 +63,7 @@ class Billing extends ChangeNotifier {
   Future<void> buy(String productId) async {
     final pd = products[productId];
     if (pd == null) {
-      _emit('This plan is not available on Google Play yet. Please try again later.', false);
+      _emit(tr('This plan is not available on Google Play yet. Please try again later.'), false);
       return;
     }
     busy = true;
@@ -76,7 +77,7 @@ class Billing extends ChangeNotifier {
     } catch (e) {
       busy = false;
       notifyListeners();
-      _emit('Could not open Google Play checkout. Please try again.', false);
+      _emit(tr('Could not open Google Play checkout. Please try again.'), false);
     }
   }
 
@@ -84,7 +85,7 @@ class Billing extends ChangeNotifier {
   Future<void> buyItem(String productId, {required bool consumable}) async {
     final pd = products[productId];
     if (pd == null) {
-      _emit('This extra is not available on Google Play yet. Please try again later.', false);
+      _emit(tr('This extra is not available on Google Play yet. Please try again later.'), false);
       return;
     }
     busy = true;
@@ -99,7 +100,7 @@ class Billing extends ChangeNotifier {
     } catch (e) {
       busy = false;
       notifyListeners();
-      _emit('Could not open Google Play checkout. Please try again.', false);
+      _emit(tr('Could not open Google Play checkout. Please try again.'), false);
     }
   }
 
@@ -118,10 +119,10 @@ class Billing extends ChangeNotifier {
     for (final p in list) {
       final st = p.status;
       if (st == PurchaseStatus.pending) {
-        _emit('Payment pending — Premium will switch on as soon as Google Play confirms it.', true);
+        _emit(tr('Payment pending — Premium will switch on as soon as Google Play confirms it.'), true);
       } else if (st == PurchaseStatus.error) {
         busy = false;
-        _emit(p.error?.message ?? 'Payment failed. You have not been charged.', false);
+        _emit(p.error?.message ?? tr('Payment failed. You have not been charged.'), false);
         if (p.pendingCompletePurchase) await _iap.completePurchase(p);
       } else if (st == PurchaseStatus.purchased || st == PurchaseStatus.restored) {
         await _deliver(p, restored: st == PurchaseStatus.restored);
@@ -151,7 +152,7 @@ class Billing extends ChangeNotifier {
         if (p.pendingCompletePurchase) await _iap.completePurchase(p);
       } catch (_) {}
       busy = false;
-      if (!restored) _emit(asStr(r['message']) ?? (sub ? 'Premium activated! 👑' : 'Added to your account! ✅'), true);
+      if (!restored) _emit(asStr(r['message']) ?? (sub ? tr('Premium activated! 👑') : tr('Added to your account! ✅')), true);
       final cb = onPremiumChanged;
       if (cb != null) await cb();
     } on ApiException catch (e) {

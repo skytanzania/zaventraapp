@@ -6,12 +6,13 @@ import '../core/api.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../core/i18n.dart';
 
 String _planText(String withName, String place, DateTime when, String? contactName) {
   final t = DateFormat('EEEE d MMMM, HH:mm').format(when);
-  final hello = (contactName != null && contactName.isNotEmpty) ? 'Hi $contactName! ' : '';
+  final hello = (contactName != null && contactName.isNotEmpty) ? trf('Hi {0}! ', [contactName]) : '';
   final checkBy = DateFormat('HH:mm').format(when.add(Duration(hours: 3)));
-  return '${hello}I’m going on a date with $withName (met on ZAVENTRA).\n📍 $place\n🕒 $t\nIf you don’t hear from me by $checkBy, please call me. 💛';
+  return trf('{0}I’m going on a date with {1} (met on ZAVENTRA).\n📍 {2}\n🕒 {3}\nIf you don’t hear from me by {4}, please call me. 💛', [hello, withName, place, t, checkBy]);
 }
 
 /// Safe Date: plan your date, share it with someone you trust in one tap,
@@ -44,9 +45,9 @@ class _SafeDatesScreenState extends State<SafeDatesScreen> {
     try {
       final r = await Api.post('dates/checkin', {'id': asInt(d['id'])});
       if (!mounted) return;
-      showSnack(context, r['message']?.toString() ?? 'Checked in');
+      showSnack(context, r['message']?.toString() ?? tr('Checked in'));
       final name = asStr(d['contact_name']);
-      await SharePlus.instance.share(ShareParams(text: '${name != null ? 'Hi $name! ' : ''}I’m home safe after my date 💚 — sent from ZAVENTRA Safe Date'));
+      await SharePlus.instance.share(ShareParams(text: trf('{0}I’m home safe after my date 💚 — sent from ZAVENTRA Safe Date', [name != null ? 'Hi $name! ' : ''])));
       _load();
     } on ApiException catch (e) {
       if (mounted) showSnack(context, e.message, error: true);
@@ -57,13 +58,13 @@ class _SafeDatesScreenState extends State<SafeDatesScreen> {
   Widget build(BuildContext context) {
     final l = _dates;
     return Scaffold(
-      appBar: AppBar(title: Text('Safe Date 🛡')),
+      appBar: AppBar(title: Text(tr('Safe Date 🛡'))),
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: ZColors.brand,
         foregroundColor: Colors.white,
         onPressed: () => push(context, SafeDateFormScreen()).then((_) => _load()),
         icon: Icon(Icons.add),
-        label: Text('Plan a date'),
+        label: Text(tr('Plan a date')),
       ),
       body: l == null
           ? Loading()
@@ -71,34 +72,34 @@ class _SafeDatesScreenState extends State<SafeDatesScreen> {
               ZCard(
                 color: ZColors.tint(Color(0xFFE7F8EE)),
                 child: Text(
-                  'Meeting someone new? Save where and when, share it with a friend or family member in one tap, and check in when you are home. First dates should always be in a public place.',
+                  tr('Meeting someone new? Save where and when, share it with a friend or family member in one tap, and check in when you are home. First dates should always be in a public place.'),
                   style: TextStyle(color: ZColors.greenText, fontWeight: FontWeight.w600, height: 1.4),
                 ),
               ),
-              if (l.isEmpty) Padding(padding: EdgeInsets.only(top: 40), child: EmptyState(icon: Icons.shield_moon_outlined, title: 'No date plans yet', text: 'Tap “Plan a date” before your next meet-up.')),
+              if (l.isEmpty) Padding(padding: EdgeInsets.only(top: 40), child: EmptyState(icon: Icons.shield_moon_outlined, title: tr('No date plans yet'), text: tr('Tap “Plan a date” before your next meet-up.'))),
               ...l.map((d) {
                 final when = parseTs(d['starts_at']);
                 final safe = asStr(d['status']) == 'safe';
                 return ZCard(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [
-                      Expanded(child: Text('Date with ${asStr(d['with_name']) ?? 'someone'}', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17))),
-                      safe ? Pill('Home safe ✓', color: ZColors.ok, bg: ZColors.tint(Color(0xFFE7F8EE))) : Pill('Planned', color: ZColors.amberText, bg: ZColors.tint(Color(0xFFFFF3DC))),
+                      Expanded(child: Text(trf('Date with {0}', [asStr(d['with_name']) ?? 'someone']), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17))),
+                      safe ? Pill(tr('Home safe ✓'), color: ZColors.ok, bg: ZColors.tint(Color(0xFFE7F8EE))) : Pill(tr('Planned'), color: ZColors.amberText, bg: ZColors.tint(Color(0xFFFFF3DC))),
                     ]),
                     SizedBox(height: 8),
                     Text('📍 ${asStr(d['place']) ?? ''}'),
                     if (when != null) Text('🕒 ${DateFormat('EEE d MMM, HH:mm').format(when)}'),
-                    if (asStr(d['contact_name']) != null) Text('👤 Trusted contact: ${asStr(d['contact_name'])} ${asStr(d['contact_phone']) ?? ''}'),
+                    if (asStr(d['contact_name']) != null) Text(trf('👤 Trusted contact: {0} {1}', [asStr(d['contact_name']), asStr(d['contact_phone']) ?? ''])),
                     SizedBox(height: 12),
                     Row(children: [
                       if (when != null)
                         OutlinedButton.icon(
                           onPressed: () => SharePlus.instance.share(ShareParams(text: _planText(asStr(d['with_name']) ?? 'someone', asStr(d['place']) ?? '', when, asStr(d['contact_name'])))),
                           icon: Icon(Icons.share_outlined, size: 18),
-                          label: Text('Share'),
+                          label: Text(tr('Share')),
                         ),
                       SizedBox(width: 8),
-                      if (!safe) Expanded(child: FilledButton.icon(onPressed: () => _checkIn(d), icon: Icon(Icons.home_rounded, size: 18), label: Text("I'm home safe"))),
+                      if (!safe) Expanded(child: FilledButton.icon(onPressed: () => _checkIn(d), icon: Icon(Icons.home_rounded, size: 18), label: Text(tr("I'm home safe")))),
                       if (safe) Spacer(),
                       IconButton(
                         icon: Icon(Icons.delete_outline),
@@ -148,7 +149,7 @@ class _SafeDateFormScreenState extends State<SafeDateFormScreen> {
 
   Future<void> _save() async {
     if (_place.text.trim().length < 2 || _with.text.trim().isEmpty) {
-      showSnack(context, 'Add who you are meeting and where.', error: true);
+      showSnack(context, tr('Add who you are meeting and where.'), error: true);
       return;
     }
     setState(() => _busy = true);
@@ -174,30 +175,30 @@ class _SafeDateFormScreenState extends State<SafeDateFormScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('Plan a Safe Date')),
+      appBar: AppBar(title: Text(tr('Plan a Safe Date'))),
       body: ListView(padding: EdgeInsets.all(18), children: [
-        TextField(controller: _with, enabled: widget.withMember == null, decoration: InputDecoration(labelText: 'Who are you meeting?', prefixIcon: Icon(Icons.person_outline))),
+        TextField(controller: _with, enabled: widget.withMember == null, decoration: InputDecoration(labelText: tr('Who are you meeting?'), prefixIcon: Icon(Icons.person_outline))),
         SizedBox(height: 12),
-        TextField(controller: _place, decoration: InputDecoration(labelText: 'Where? (a public place)', prefixIcon: Icon(Icons.place_outlined))),
+        TextField(controller: _place, decoration: InputDecoration(labelText: tr('Where? (a public place)'), prefixIcon: Icon(Icons.place_outlined))),
         SizedBox(height: 12),
         InkWell(
           onTap: _pickWhen,
           borderRadius: BorderRadius.circular(16),
           child: InputDecorator(
-            decoration: InputDecoration(labelText: 'When?', prefixIcon: Icon(Icons.schedule)),
+            decoration: InputDecoration(labelText: tr('When?'), prefixIcon: Icon(Icons.schedule)),
             child: Text(DateFormat('EEE d MMM yyyy, HH:mm').format(_when)),
           ),
         ),
         SizedBox(height: 20),
-        Text('Trusted contact', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+        Text(tr('Trusted contact'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
         SizedBox(height: 4),
-        Text('A friend or family member who should know your plans.', style: TextStyle(color: ZColors.muted)),
+        Text(tr('A friend or family member who should know your plans.'), style: TextStyle(color: ZColors.muted)),
         SizedBox(height: 12),
-        TextField(controller: _contact, decoration: InputDecoration(labelText: 'Their name', prefixIcon: Icon(Icons.favorite_outline))),
+        TextField(controller: _contact, decoration: InputDecoration(labelText: tr('Their name'), prefixIcon: Icon(Icons.favorite_outline))),
         SizedBox(height: 12),
-        TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: 'Their phone (optional)', prefixIcon: Icon(Icons.phone_outlined))),
+        TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: tr('Their phone (optional)'), prefixIcon: Icon(Icons.phone_outlined))),
         SizedBox(height: 24),
-        GradientButton(label: 'Save & share with my contact', icon: Icons.ios_share_rounded, loading: _busy, onPressed: _save),
+        GradientButton(label: tr('Save & share with my contact'), icon: Icons.ios_share_rounded, loading: _busy, onPressed: _save),
       ]),
     );
   }

@@ -10,17 +10,18 @@ import '../core/config.dart';
 import '../ui/google_button.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../core/i18n.dart';
 
 class WelcomeScreen extends StatelessWidget {
   const WelcomeScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    const features = [
-      [Icons.bolt_rounded, 'Daily Spark', 'One question a day. Answer to unlock everyone else’s.'],
-      [Icons.science_rounded, 'Values DNA', 'See how much you share before you swipe.'],
-      [Icons.wb_sunny_rounded, 'Golden Hours', 'Know when you are both awake, across any time zone.'],
-      [Icons.shield_rounded, 'Scam Shield & photo screening', 'Risky messages flagged. Nude photos never get through.'],
+    final features = [
+      [Icons.bolt_rounded, tr('Daily Spark'), tr('One question a day. Answer to unlock everyone else’s.')],
+      [Icons.science_rounded, tr('Values DNA'), tr('See how much you share before you swipe.')],
+      [Icons.wb_sunny_rounded, tr('Golden Hours'), tr('Know when you are both awake, across any time zone.')],
+      [Icons.shield_rounded, tr('Scam Shield & photo screening'), tr('Risky messages flagged. Nude photos never get through.')],
     ];
     return Scaffold(
       body: Container(
@@ -32,12 +33,12 @@ class WelcomeScreen extends StatelessWidget {
               Row(children: [
                 ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.asset('assets/images/logo.png', width: 46, height: 46)),
                 SizedBox(width: 12),
-                Text('ZAVENTRA', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 3)),
+                Text(tr('ZAVENTRA'), style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 3)),
               ]),
               SizedBox(height: 44),
-              Text('Meet someone\nworth meeting.', style: TextStyle(color: Colors.white, fontSize: 40, height: 1.08, fontWeight: FontWeight.w900)),
+              Text(tr('Meet someone\nworth meeting.'), style: TextStyle(color: Colors.white, fontSize: 40, height: 1.08, fontWeight: FontWeight.w900)),
               SizedBox(height: 14),
-              Text('Real, verified singles from every corner of the world — matched on values, not just looks.',
+              Text(tr('Real, verified singles from every corner of the world — matched on values, not just looks.'),
                   style: TextStyle(color: Colors.white.withValues(alpha: .85), fontSize: 16, height: 1.45)),
               SizedBox(height: 32),
               ...features.map((f) => Padding(
@@ -60,7 +61,7 @@ class WelcomeScreen extends StatelessWidget {
                     ]),
                   )),
               SizedBox(height: 26),
-              GradientButton(label: 'Create free account', icon: Icons.favorite_rounded, onPressed: () => push(context, RegisterScreen())),
+              GradientButton(label: tr('Create free account'), icon: Icons.favorite_rounded, onPressed: () => push(context, RegisterScreen())),
               SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
@@ -68,12 +69,12 @@ class WelcomeScreen extends StatelessWidget {
                 child: OutlinedButton(
                   style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: BorderSide(color: Colors.white.withValues(alpha: .5), width: 1.5)),
                   onPressed: () => push(context, LoginScreen()),
-                  child: Text('I already have an account'),
+                  child: Text(tr('I already have an account')),
                 ),
               ),
               SizedBox(height: 18),
               Center(
-                child: Text('18+ only · Free to join', style: TextStyle(color: Colors.white.withValues(alpha: .6), fontSize: 12.5)),
+                child: Text(tr('18+ only · Free to join'), style: TextStyle(color: Colors.white.withValues(alpha: .6), fontSize: 12.5)),
               ),
             ]),
           ),
@@ -97,7 +98,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _login() async {
     if (_email.text.trim().isEmpty || _pass.text.isEmpty) {
-      showSnack(context, 'Enter your email and password.', error: true);
+      showSnack(context, tr('Enter your email and password.'), error: true);
       return;
     }
     setState(() => _busy = true);
@@ -118,15 +119,15 @@ class _LoginScreenState extends State<LoginScreen> {
       appBar: AppBar(),
       body: SafeArea(
         child: ListView(padding: EdgeInsets.fromLTRB(24, 8, 24, 24), children: [
-          Text('Welcome back 👋', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w900)),
+          Text(tr('Welcome back 👋'), style: TextStyle(fontSize: 30, fontWeight: FontWeight.w900)),
           SizedBox(height: 6),
-          Text('Log in to see your matches and messages.', style: TextStyle(color: ZColors.muted, fontSize: 15)),
+          Text(tr('Log in to see your matches and messages.'), style: TextStyle(color: ZColors.muted, fontSize: 15)),
           SizedBox(height: 30),
           TextField(
               controller: _email,
               keyboardType: TextInputType.emailAddress,
               autofillHints: [AutofillHints.email],
-              decoration: InputDecoration(labelText: 'Email', prefixIcon: Icon(Icons.mail_outline))),
+              decoration: InputDecoration(labelText: tr('Email'), prefixIcon: Icon(Icons.mail_outline))),
           SizedBox(height: 14),
           TextField(
             controller: _pass,
@@ -134,17 +135,17 @@ class _LoginScreenState extends State<LoginScreen> {
             autofillHints: [AutofillHints.password],
             onSubmitted: (_) => _login(),
             decoration: InputDecoration(
-              labelText: 'Password',
+              labelText: tr('Password'),
               prefixIcon: Icon(Icons.lock_outline),
               suffixIcon: IconButton(icon: Icon(_hide ? Icons.visibility_outlined : Icons.visibility_off_outlined), onPressed: () => setState(() => _hide = !_hide)),
             ),
           ),
           Align(
             alignment: Alignment.centerRight,
-            child: TextButton(onPressed: () => push(context, ForgotScreen()), child: Text('Forgot password?')),
+            child: TextButton(onPressed: () => push(context, ForgotScreen()), child: Text(tr('Forgot password?'))),
           ),
           SizedBox(height: 8),
-          GradientButton(label: 'Log in', loading: _busy, onPressed: _login),
+          GradientButton(label: tr('Log in'), loading: _busy, onPressed: _login),
           if (asStr(context.watch<AppState>().config['google_client_id']) != null) ...[
             SizedBox(height: 16),
             Row(children: [
@@ -157,8 +158,8 @@ class _LoginScreenState extends State<LoginScreen> {
           ],
           SizedBox(height: 18),
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Text('New here?', style: TextStyle(color: ZColors.muted)),
-            TextButton(onPressed: () => Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => RegisterScreen())), child: Text('Create an account')),
+            Text(tr('New here?'), style: TextStyle(color: ZColors.muted)),
+            TextButton(onPressed: () => Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => RegisterScreen())), child: Text(tr('Create an account'))),
           ]),
         ]),
       ),
@@ -181,7 +182,7 @@ class _ForgotScreenState extends State<ForgotScreen> {
     try {
       final r = await Api.post('auth/forgot', {'email': _email.text.trim()});
       if (!mounted) return;
-      showSnack(context, r['message']?.toString() ?? 'Check your email.');
+      showSnack(context, r['message']?.toString() ?? tr('Check your email.'));
       Navigator.pop(context);
     } on ApiException catch (e) {
       if (mounted) showSnack(context, e.message, error: true);
@@ -193,13 +194,13 @@ class _ForgotScreenState extends State<ForgotScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('Reset password')),
+      appBar: AppBar(title: Text(tr('Reset password'))),
       body: ListView(padding: EdgeInsets.all(24), children: [
-        Text('Enter the email you signed up with and we will send you a secure link to choose a new password.', style: TextStyle(color: ZColors.muted, height: 1.4)),
+        Text(tr('Enter the email you signed up with and we will send you a secure link to choose a new password.'), style: TextStyle(color: ZColors.muted, height: 1.4)),
         SizedBox(height: 22),
-        TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: InputDecoration(labelText: 'Email', prefixIcon: Icon(Icons.mail_outline))),
+        TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: InputDecoration(labelText: tr('Email'), prefixIcon: Icon(Icons.mail_outline))),
         SizedBox(height: 20),
-        GradientButton(label: 'Send reset link', loading: _busy, onPressed: _send),
+        GradientButton(label: tr('Send reset link'), loading: _busy, onPressed: _send),
       ]),
     );
   }
@@ -226,24 +227,24 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _busy = false;
   bool _hide = true;
 
-  static const _titles = ['What’s your first name?', 'Who are you looking for?', 'Where in the world are you?', 'Secure your account'];
+  static final _titles = ['What’s your first name?', tr('Who are you looking for?'), tr('Where in the world are you?'), tr('Secure your account')];
 
   bool _valid() {
     switch (_step) {
       case 0:
-        if (_name.text.trim().length < 2) return _err('Please enter your first name.');
-        if (_dob == null) return _err('Please choose your date of birth.');
+        if (_name.text.trim().length < 2) return _err(tr('Please enter your first name.'));
+        if (_dob == null) return _err(tr('Please choose your date of birth.'));
         return true;
       case 1:
-        if (_gender == null || _lookingFor == null) return _err('Please choose both options.');
+        if (_gender == null || _lookingFor == null) return _err(tr('Please choose both options.'));
         return true;
       case 2:
-        if (_country == null) return _err('Please choose your country.');
+        if (_country == null) return _err(tr('Please choose your country.'));
         return true;
       default:
-        if (!_email.text.contains('@')) return _err('Please enter a valid email.');
-        if (_pass.text.length < 8) return _err('Password must be at least 8 characters.');
-        if (!_agree) return _err('Please confirm you are 18+ and accept the Terms.');
+        if (!_email.text.contains('@')) return _err(tr('Please enter a valid email.'));
+        if (_pass.text.length < 8) return _err(tr('Password must be at least 8 characters.'));
+        if (!_agree) return _err(tr('Please confirm you are 18+ and accept the Terms.'));
         return true;
     }
   }
@@ -298,7 +299,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       initialDate: _dob ?? DateTime(now.year - 25, 1, 1),
       firstDate: DateTime(now.year - 100),
       lastDate: latest,
-      helpText: 'Your date of birth',
+      helpText: tr('Your date of birth'),
     );
     if (d != null) setState(() => _dob = d);
   }
@@ -353,30 +354,30 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     SizedBox(height: 14),
                     Row(children: [
                       Expanded(child: Divider(color: ZColors.line)),
-                      Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('or sign up with email', style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600))),
+                      Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text(tr('or sign up with email'), style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600))),
                       Expanded(child: Divider(color: ZColors.line)),
                     ]),
                     SizedBox(height: 14),
                   ],
-                  TextField(controller: _name, textCapitalization: TextCapitalization.words, decoration: InputDecoration(labelText: 'First name')),
+                  TextField(controller: _name, textCapitalization: TextCapitalization.words, decoration: InputDecoration(labelText: tr('First name'))),
                   SizedBox(height: 14),
                   InkWell(
                     onTap: _pickDob,
                     borderRadius: BorderRadius.circular(16),
                     child: InputDecorator(
-                      decoration: InputDecoration(labelText: 'Date of birth', prefixIcon: Icon(Icons.cake_outlined)),
-                      child: Text(_dob == null ? 'Tap to choose' : DateFormat('d MMMM yyyy').format(_dob!), style: TextStyle(fontSize: 16)),
+                      decoration: InputDecoration(labelText: tr('Date of birth'), prefixIcon: Icon(Icons.cake_outlined)),
+                      child: Text(_dob == null ? tr('Tap to choose') : DateFormat('d MMMM yyyy').format(_dob!), style: TextStyle(fontSize: 16)),
                     ),
                   ),
                   SizedBox(height: 10),
-                  Text('You must be 18 or older. Your exact birthday is never shown.', style: TextStyle(color: ZColors.muted, fontSize: 13)),
+                  Text(tr('You must be 18 or older. Your exact birthday is never shown.'), style: TextStyle(color: ZColors.muted, fontSize: 13)),
                 ]),
                 _stepView(1, [
-                  Text('I am a', style: TextStyle(fontWeight: FontWeight.w800, color: ZColors.muted)),
+                  Text(tr('I am a'), style: TextStyle(fontWeight: FontWeight.w800, color: ZColors.muted)),
                   SizedBox(height: 10),
                   ...genders.entries.map((e) => _choice(e.value, _gender == e.key, () => setState(() => _gender = e.key))),
                   SizedBox(height: 14),
-                  Text('Show me', style: TextStyle(fontWeight: FontWeight.w800, color: ZColors.muted)),
+                  Text(tr('Show me'), style: TextStyle(fontWeight: FontWeight.w800, color: ZColors.muted)),
                   SizedBox(height: 10),
                   ...looking.entries.map((e) => _choice(e.value, _lookingFor == e.key, () => setState(() => _lookingFor = e.key))),
                 ]),
@@ -384,25 +385,25 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   InkWell(
                     borderRadius: BorderRadius.circular(16),
                     onTap: () async {
-                      final c = await pickFromList(context, 'Your country', s.countries, current: _country);
+                      final c = await pickFromList(context, tr('Your country'), s.countries, current: _country);
                       if (c != null && c.isNotEmpty) setState(() => _country = c);
                     },
                     child: InputDecorator(
-                      decoration: InputDecoration(labelText: 'Country', prefixIcon: Icon(Icons.public)),
-                      child: Text(_country ?? 'Tap to choose', style: TextStyle(fontSize: 16)),
+                      decoration: InputDecoration(labelText: tr('Country'), prefixIcon: Icon(Icons.public)),
+                      child: Text(_country ?? tr('Tap to choose'), style: TextStyle(fontSize: 16)),
                     ),
                   ),
                   SizedBox(height: 14),
-                  TextField(controller: _city, textCapitalization: TextCapitalization.words, decoration: InputDecoration(labelText: 'City (optional)', prefixIcon: Icon(Icons.location_city))),
+                  TextField(controller: _city, textCapitalization: TextCapitalization.words, decoration: InputDecoration(labelText: tr('City (optional)'), prefixIcon: Icon(Icons.location_city))),
                 ]),
                 _stepView(3, [
-                  TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: InputDecoration(labelText: 'Email', prefixIcon: Icon(Icons.mail_outline))),
+                  TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: InputDecoration(labelText: tr('Email'), prefixIcon: Icon(Icons.mail_outline))),
                   SizedBox(height: 14),
                   TextField(
                     controller: _pass,
                     obscureText: _hide,
                     decoration: InputDecoration(
-                      labelText: 'Password (8+ characters)',
+                      labelText: tr('Password (8+ characters)'),
                       prefixIcon: Icon(Icons.lock_outline),
                       suffixIcon: IconButton(icon: Icon(_hide ? Icons.visibility_outlined : Icons.visibility_off_outlined), onPressed: () => setState(() => _hide = !_hide)),
                     ),
@@ -413,11 +414,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     onChanged: (v) => setState(() => _agree = v ?? false),
                     contentPadding: EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,
-                    title: Text('I am 18 or older and I accept the Terms of Service and Privacy Policy.', style: TextStyle(fontSize: 14)),
+                    title: Text(tr('I am 18 or older and I accept the Terms of Service and Privacy Policy.'), style: TextStyle(fontSize: 14)),
                   ),
                   Wrap(spacing: 4, children: [
-                    TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=terms'), mode: LaunchMode.externalApplication), child: Text('Read Terms')),
-                    TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=privacy'), mode: LaunchMode.externalApplication), child: Text('Read Privacy Policy')),
+                    TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=terms'), mode: LaunchMode.externalApplication), child: Text(tr('Read Terms'))),
+                    TextButton(onPressed: () => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=privacy'), mode: LaunchMode.externalApplication), child: Text(tr('Read Privacy Policy'))),
                   ]),
                 ]),
               ],
@@ -425,7 +426,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           ),
           Padding(
             padding: EdgeInsets.fromLTRB(24, 8, 24, 16),
-            child: GradientButton(label: _step == 3 ? 'Create my account' : 'Continue', loading: _busy, onPressed: _next),
+            child: GradientButton(label: _step == 3 ? tr('Create my account') : tr('Continue'), loading: _busy, onPressed: _next),
           ),
         ]),
       ),

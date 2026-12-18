@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/app_state.dart';
+import '../core/calls.dart';
+import '../core/models.dart';
+import '../core/monitor.dart';
 import '../core/push.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -12,6 +15,7 @@ import 'likes_screen.dart';
 import 'me_screen.dart';
 import 'notifications_screen.dart';
 import 'people_screen.dart';
+import '../core/i18n.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
@@ -29,10 +33,15 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     // Tapping a push notification opens the right place.
-    Push.onOpen = (type, from) {
+    Push.onOpen = (type, from, data) {
       if (!mounted) return;
       final nav = navigatorKey.currentState;
-      const toChat = ['message', 'match', 'automatch', 'capsule', 'duel', 'duel_done'];
+      if (type == 'call') {
+        final id = asInt(data['call_id']);
+        if (id != null) Calls.incoming(id);
+        return;
+      }
+      const toChat = ['message', 'match', 'automatch', 'capsule', 'duel', 'duel_done', 'missed_call'];
       if (toChat.contains(type) && from != null && from > 0) {
         nav?.popUntil((r) => r.isFirst);
         nav?.push(MaterialPageRoute(builder: (_) => ChatScreen(userId: from)));
@@ -58,7 +67,7 @@ class _HomeShellState extends State<HomeShell> {
     _celebrating = true;
     final m = s.takeAutoMatch();
     if (m != null && mounted) {
-      showSnack(context, '📍 Auto-match nearby: ${m.name}${m.distance != null ? ' · ${m.distance} km away' : ''}');
+      showSnack(context, trf('📍 Auto-match nearby: {0}{1}', [m.name, m.distance != null ? ' · ${m.distance} km away' : '']));
       await showMatchDialog(context, m);
     }
     _celebrating = false;
@@ -76,8 +85,8 @@ class _HomeShellState extends State<HomeShell> {
         if (s.offline)
           MaterialBanner(
             backgroundColor: ZColors.tint(Color(0xFFFFF3DC)),
-            content: Text('You are offline. Some features are unavailable.'),
-            actions: [TextButton(onPressed: () => s.retryStartup(), child: Text('Retry'))],
+            content: Text(tr('You are offline. Some features are unavailable.')),
+            actions: [TextButton(onPressed: () => s.retryStartup(), child: Text(tr('Retry')))],
           ),
         Expanded(child: IndexedStack(index: _index, children: _pages)),
       ]),
@@ -87,13 +96,14 @@ class _HomeShellState extends State<HomeShell> {
         selectedIndex: _index,
         onDestinationSelected: (i) {
           setState(() => _index = i);
+          Monitor.event('tab_${const ['people', 'discover', 'likes', 'chats', 'me'][i]}');
           s.refreshCounts();
         },
         destinations: [
-          NavigationDestination(icon: Icon(Icons.people_alt_outlined), selectedIcon: Icon(Icons.people_alt_rounded), label: 'People'),
-          NavigationDestination(icon: Icon(Icons.local_fire_department_outlined), selectedIcon: Icon(Icons.local_fire_department), label: 'Discover'),
-          NavigationDestination(icon: badged(Icons.favorite_border, s.newLikes), selectedIcon: badged(Icons.favorite, s.newLikes), label: 'Likes'),
-          NavigationDestination(icon: badged(Icons.chat_bubble_outline, s.unreadMessages), selectedIcon: badged(Icons.chat_bubble, s.unreadMessages), label: 'Chats'),
+          NavigationDestination(icon: Icon(Icons.people_alt_outlined), selectedIcon: Icon(Icons.people_alt_rounded), label: tr('People')),
+          NavigationDestination(icon: Icon(Icons.local_fire_department_outlined), selectedIcon: Icon(Icons.local_fire_department), label: tr('Discover')),
+          NavigationDestination(icon: badged(Icons.favorite_border, s.newLikes), selectedIcon: badged(Icons.favorite, s.newLikes), label: tr('Likes')),
+          NavigationDestination(icon: badged(Icons.chat_bubble_outline, s.unreadMessages), selectedIcon: badged(Icons.chat_bubble, s.unreadMessages), label: tr('Chats')),
           NavigationDestination(
             icon: s.loggedIn ? ZAvatar(url: s.myPhoto, name: s.myName, seed: s.myId, size: 31) : Icon(Icons.person_outline),
             selectedIcon: s.loggedIn
@@ -103,7 +113,7 @@ class _HomeShellState extends State<HomeShell> {
                     child: ZAvatar(url: s.myPhoto, name: s.myName, seed: s.myId, size: 30),
                   )
                 : Icon(Icons.person),
-            label: s.loggedIn ? 'Me' : 'Sign in',
+            label: s.loggedIn ? tr('Me') : tr('Sign in'),
           ),
         ],
       ),

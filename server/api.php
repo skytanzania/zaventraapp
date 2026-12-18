@@ -9,9 +9,9 @@
  *  Route: api.php?r=<route>               e.g. api.php?r=auth/login
  * ===================================================================== */
 
-define('API_VERSION', '1.5.0');
+define('API_VERSION', '1.6.0');
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
-define('SCHEMA_REV', '3.3.0');
+define('SCHEMA_REV', '3.4.0');
 define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 10);
@@ -38,15 +38,45 @@ foreach (['DB_HOST' => 'localhost', 'DB_NAME' => '', 'DB_USER' => '', 'DB_PASS' 
              'GP_API_BASE' => 'https://androidpublisher.googleapis.com/androidpublisher/v3', 'GP_OAUTH_URL' => 'https://oauth2.googleapis.com/token',
              'GOOGLE_WEB_CLIENT_ID' => '', 'GOOGLE_TOKENINFO_URL' => 'https://oauth2.googleapis.com/tokeninfo',
              'FIREBASE_PROJECT_ID' => '', 'FIREBASE_API_KEY' => '', 'FIREBASE_APP_ID' => '', 'FIREBASE_SENDER_ID' => '', 'FIREBASE_SERVICE_ACCOUNT_FILE' => '',
-             'FCM_API_BASE' => 'https://fcm.googleapis.com/v1'] as $k => $v) {
+             'FCM_API_BASE' => 'https://fcm.googleapis.com/v1', 'GOOGLE_TRANSLATE_API_KEY' => '', 'GOOGLE_CLOUD_PROJECT' => '',
+             'GOOGLE_TRANSLATE_URL' => 'https://translation.googleapis.com/language/translate/v2', 'GOOGLE_TRANSLATE_V3_BASE' => 'https://translation.googleapis.com/v3',
+             'TURN_URLS' => '', 'TURN_SECRET' => '', 'TURN_USERNAME' => '', 'TURN_PASSWORD' => ''] as $k => $v) {
     if (!defined($k)) define($k, $v);
 }
+if (!defined('GOOGLE_CLOUD_PROJECT_REAL')) define('GOOGLE_CLOUD_PROJECT_REAL', GOOGLE_CLOUD_PROJECT !== '' ? GOOGLE_CLOUD_PROJECT : FIREBASE_PROJECT_ID);
 
-function out($data, $code = 200) { http_response_code($code); echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); exit; }
+function out($data, $code = 200)
+{
+    $j = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if ($code === 200 && ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET') {
+        $tag = '"' . md5($j) . '"';
+        header('ETag: ' . $tag);
+        if (trim((string)($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $tag) { http_response_code(304); exit; }
+    }
+    http_response_code($code); echo $j; exit;
+}
+function log_server_error($msg, $file, $line)
+{
+    try {
+        $h = sha1('server|' . $msg . '|' . basename($file) . ':' . $line);
+        q("INSERT INTO app_errors (hash, kind, message, stack, app_version, last_seen) VALUES (?,?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE count=count+1, last_seen=NOW()",
+            [$h, 'server', mb_substr($msg, 0, 500), basename($file) . ':' . $line . ' · route ' . ($_GET['r'] ?? ''), API_VERSION]);
+    } catch (Throwable $e) {}
+}
 function ok($data = []) { out(['ok' => true] + $data); }
-function fail($msg, $code = 400, $extra = []) { out(['ok' => false, 'error' => $msg] + $extra, $code); }
+function fail($msg, $code = 400, $extra = [])
+{
+    // Error messages in the member's language (the app sends X-Lang); English if anything goes wrong.
+    static $busy = false;
+    if (!$busy && $code !== 503 && function_exists('req_lang')) {
+        $busy = true;
+        try { if (req_lang() !== '') $msg = tr_text($msg, req_lang()); } catch (Throwable $e) {}
+    }
+    out(['ok' => false, 'error' => $msg] + $extra, $code);
+}
 
-set_exception_handler(function ($e) { error_log('ZAVENTRA API: ' . $e->getMessage() . ' @' . $e->getFile() . ':' . $e->getLine()); fail('Server error. Please try again.', 500); });
+set_exception_handler(function ($e) { error_log('ZAVENTRA API: ' . $e->getMessage() . ' @' . $e->getFile() . ':' . $e->getLine()); log_server_error($e->getMessage(), $e->getFile(), $e->getLine()); fail('Server error. Please try again.', 500); });
+register_shutdown_function(function () { $e = error_get_last(); if ($e && in_array($e['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) log_server_error($e['message'], $e['file'], $e['line']); });
 
 try {
     $pdo = new PDO('mysql:host=' . DB_HOST . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [
@@ -85,7 +115,7 @@ function schema()
             'auto_match' => "TINYINT(1) NOT NULL DEFAULT 0", 'auto_km' => "SMALLINT UNSIGNED NOT NULL DEFAULT 25",
             'msg_privacy' => "VARCHAR(10) NOT NULL DEFAULT 'everyone'", 'public_profile' => "TINYINT(1) NOT NULL DEFAULT 1",
             'google_sub' => "VARCHAR(64) NULL", 'push_enabled' => "TINYINT(1) NOT NULL DEFAULT 1",
-            'credit_boosts' => "INT NOT NULL DEFAULT 0", 'credit_supers' => "INT NOT NULL DEFAULT 0", 'credit_messages' => "INT NOT NULL DEFAULT 0", 'verify_paid' => "TINYINT(1) NOT NULL DEFAULT 0",
+            'credit_boosts' => "INT NOT NULL DEFAULT 0", 'credit_supers' => "INT NOT NULL DEFAULT 0", 'credit_messages' => "INT NOT NULL DEFAULT 0", 'verify_paid' => "TINYINT(1) NOT NULL DEFAULT 0", 'lang' => "VARCHAR(12) NULL",
         ], 'idx' => ['UNIQUE KEY uq_email (email)', 'KEY k_status_active (status, last_active)', 'KEY k_gender (gender, looking_for)', 'KEY k_country (country)', 'KEY k_reset (reset_token)', 'KEY k_geo (lat, lng)', 'KEY k_created (created_at)', 'UNIQUE KEY uq_google (google_sub)']],
         'photos' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NOT NULL", 'created_at' => $ts,
             'status' => "VARCHAR(12) NOT NULL DEFAULT 'approved'", 'mod_score' => "DECIMAL(5,3) NULL", 'mod_note' => "VARCHAR(160) NULL"],
@@ -120,6 +150,18 @@ function schema()
             'idx' => ['UNIQUE KEY uq_gp_token (token_hash)', 'KEY k_gp_user (user_id)']],
         'push_tokens' => ['cols' => ['id' => $id, 'user_id' => $uid, 'token' => "VARCHAR(255) NOT NULL", 'platform' => "VARCHAR(20) NULL", 'created_at' => $ts, 'updated_at' => "DATETIME NULL"],
             'idx' => ['UNIQUE KEY uq_push_token (token)', 'KEY k_push_user (user_id)']],
+        'calls' => ['cols' => ['id' => $id, 'caller_id' => $uid, 'callee_id' => $uid, 'type' => "VARCHAR(5) NOT NULL DEFAULT 'voice'", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'ringing'",
+            'created_at' => $ts, 'answered_at' => "DATETIME NULL", 'ended_at' => "DATETIME NULL", 'duration' => "INT NOT NULL DEFAULT 0", 'ended_by' => "INT UNSIGNED NULL"],
+            'idx' => ['KEY k_call_callee (callee_id, status)', 'KEY k_call_caller (caller_id, status)', 'KEY k_call_created (created_at)']],
+        'call_signals' => ['cols' => ['id' => $id, 'call_id' => "INT UNSIGNED NOT NULL", 'from_id' => $uid, 'kind' => "VARCHAR(10) NOT NULL", 'payload' => "MEDIUMTEXT NOT NULL", 'created_at' => $ts],
+            'idx' => ['KEY k_sig (call_id, id)']],
+        'i18n' => ['cols' => ['id' => $id, 'lang' => "VARCHAR(12) NOT NULL", 'src_hash' => "CHAR(40) NOT NULL", 'src' => "TEXT NOT NULL", 'txt' => "TEXT NOT NULL", 'created_at' => $ts],
+            'idx' => ['UNIQUE KEY uq_i18n (lang, src_hash)']],
+        'app_events' => ['cols' => ['id' => $id, 'user_id' => "INT UNSIGNED NULL", 'device' => "VARCHAR(64) NULL", 'name' => "VARCHAR(60) NOT NULL", 'props' => "VARCHAR(500) NULL", 'created_at' => $ts],
+            'idx' => ['KEY k_ev_name (name, created_at)', 'KEY k_ev_created (created_at)', 'KEY k_ev_user (user_id, created_at)']],
+        'app_errors' => ['cols' => ['id' => $id, 'hash' => "CHAR(40) NOT NULL", 'kind' => "VARCHAR(20) NOT NULL", 'message' => "VARCHAR(500) NOT NULL", 'stack' => "TEXT NULL",
+            'app_version' => "VARCHAR(20) NULL", 'os' => "VARCHAR(40) NULL", 'device' => "VARCHAR(80) NULL", 'user_id' => "INT UNSIGNED NULL", 'count' => "INT NOT NULL DEFAULT 1",
+            'first_seen' => $ts, 'last_seen' => "DATETIME NULL"], 'idx' => ['UNIQUE KEY uq_err (hash)', 'KEY k_err_last (last_seen)']],
         'duels' => ['cols' => ['id' => $id, 'a_id' => $uid, 'b_id' => $uid, 'qs' => "VARCHAR(60) NOT NULL", 'a_ans' => "VARCHAR(10) NULL", 'b_ans' => "VARCHAR(10) NULL",
             'created_at' => $ts, 'done_at' => "DATETIME NULL"], 'idx' => ['KEY k_duel_a (a_id, b_id)', 'KEY k_duel_b (b_id)']],
     ];
@@ -172,8 +214,8 @@ function ensure_upload_dir()
 {
     if (!is_dir(UPLOAD_DIR)) @mkdir(UPLOAD_DIR, 0755, true);
     $ht = UPLOAD_DIR . '.htaccess';
-    if (is_dir(UPLOAD_DIR) && !is_file($ht)) {
-        @file_put_contents($ht, "Options -Indexes\n<FilesMatch \"\\.(php|php\\d|phtml|phar|pl|py|cgi|sh|htaccess)$\">\n  <IfModule mod_authz_core.c>\n    Require all denied\n  </IfModule>\n  <IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n  </IfModule>\n</FilesMatch>\n");
+    if (is_dir(UPLOAD_DIR) && (!is_file($ht) || strpos((string)@file_get_contents($ht), 'zv-uploads-v2') === false)) {
+        @file_put_contents($ht, "# zv-uploads-v2\nOptions -Indexes -ExecCGI\nRemoveHandler .php .phtml .php3 .php4 .php5 .php7 .php8 .phar .pl .py .cgi .sh\n<IfModule mod_php.c>\n  php_flag engine off\n</IfModule>\n<FilesMatch \"\\.(php|php\\d|phtml|phar|pl|py|cgi|sh|htaccess|html?|svg|js)$\">\n  <IfModule mod_authz_core.c>\n    Require all denied\n  </IfModule>\n  <IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n  </IfModule>\n</FilesMatch>\n<IfModule mod_headers.c>\n  Header set X-Content-Type-Options nosniff\n  Header set Cache-Control \"public, max-age=31536000, immutable\"\n</IfModule>\n<IfModule mod_expires.c>\n  ExpiresActive On\n  ExpiresByType image/jpeg \"access plus 1 year\"\n</IfModule>\n");
         @file_put_contents(UPLOAD_DIR . 'index.html', '');
     }
 }
@@ -254,7 +296,7 @@ function country_code($c)
     return $c && isset($m[$c]) ? $m[$c] : null;
 }
 // Free members can send a limited number of messages in total; Premium is unlimited. -1 = unlimited.
-function messages_sent($uid) { return (int)val("SELECT COUNT(*) FROM messages WHERE sender_id=?", [$uid]); }
+function messages_sent($uid) { return (int)val("SELECT COUNT(*) FROM messages WHERE sender_id=? AND (kind IS NULL OR kind<>'call')", [$uid]); }
 function messages_left($u)
 {
     if (!$u || premium($u)) return -1;
@@ -353,11 +395,14 @@ function push_flush()
     try { $tok = fcm_access_token(); } catch (Throwable $e) { error_log('ZAVENTRA push: ' . $e->getMessage()); return; }
     foreach ($ZPUSH as $p) {
         list($uid, $title, $body, $data) = $p;
-        $devices = rows("SELECT t.id, t.token FROM push_tokens t JOIN users u ON u.id=t.user_id WHERE t.user_id=? AND u.push_enabled=1 AND u.status='active' ORDER BY t.id DESC LIMIT 5", [$uid]);
+        $devices = rows("SELECT t.id, t.token, u.lang FROM push_tokens t JOIN users u ON u.id=t.user_id WHERE t.user_id=? AND u.push_enabled=1 AND u.status='active' ORDER BY t.id DESC LIMIT 5", [$uid]);
+        $isCall = ($data['type'] ?? '') === 'call';
         foreach ($devices as $d) {
-            $msg = ['message' => ['token' => $d['token'], 'notification' => ['title' => $title, 'body' => $body],
-                'data' => array_map('strval', $data + ['title' => $title, 'body' => $body]),
-                'android' => ['priority' => 'high', 'notification' => ['channel_id' => 'zaventra_main', 'sound' => 'default', 'tag' => (string)($data['type'] ?? 'zaventra') . (string)($data['from'] ?? '')]]]];
+            $lt = $d['lang'] ? tr_text($title, $d['lang']) : $title; $lb = $d['lang'] ? tr_text($body, $d['lang']) : $body;
+            $an = ['priority' => 'high', 'notification' => ['channel_id' => $isCall ? 'zaventra_calls' : 'zaventra_main', 'sound' => 'default', 'tag' => (string)($data['type'] ?? 'zaventra') . (string)($data['from'] ?? '')]];
+            if ($isCall) $an['ttl'] = '40s';
+            $msg = ['message' => ['token' => $d['token'], 'notification' => ['title' => $lt, 'body' => $lb],
+                'data' => array_map('strval', $data + ['title' => $lt, 'body' => $lb]), 'android' => $an]];
             try {
                 list($code, $r) = fcm_http('POST', FCM_API_BASE . '/projects/' . FIREBASE_PROJECT_ID . '/messages:send', ['Authorization: Bearer ' . $tok, 'Content-Type: application/json'], json_encode($msg));
                 $st = $r['error']['status'] ?? '';
@@ -383,7 +428,8 @@ function push_for_notify($uid, $type, $from, $data)
         'capsule' => ['⏳ A time capsule just opened', "Your message from $n is ready to read."],
         'duel' => ['⚔️ This or That challenge', "$n challenged you. Play now!"],
         'duel_done' => ['⚔️ Duel results are in', "See how in sync you are with $n."],
-        'purchase' => ['✅ Your purchase is ready', ($data !== '' ? $data : 'Your extra') . ' has been added to your account.']][$type] ?? null;
+        'purchase' => ['✅ Your purchase is ready', ($data !== '' ? $data : 'Your extra') . ' has been added to your account.'],
+        'missed_call' => ['📞 Missed ' . ($data === 'video' ? 'video' : 'voice') . ' call', "You missed a call from $n. Call back?"]][$type] ?? null;
     if ($t) push_user($uid, $t[0], $t[1], ['type' => $type, 'from' => (string)(int)$from]);
 }
 
@@ -430,6 +476,140 @@ function use_boost($u)
     return [true, 'Boost activated! You are shown first for 30 minutes ⚡'];
 }
 
+/* ---------------- TRANSLATIONS (Google Cloud Translation, cached forever in the i18n table) ---------------- */
+function tr_configured() { return function_exists('curl_init') && (GOOGLE_TRANSLATE_API_KEY !== '' || (GOOGLE_CLOUD_PROJECT_REAL !== '' && fcm_sa_file() !== '')); }
+function tr_lang_ok($l) { return is_string($l) && preg_match('/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/', $l); }
+function tr_token()
+{
+    $tok = val("SELECT v FROM settings WHERE k='tr_token'"); $exp = (int)val("SELECT v FROM settings WHERE k='tr_token_exp'");
+    if ($tok && $exp > time() + 120) return $tok;
+    $sa = json_decode((string)file_get_contents(fcm_sa_file()), true);
+    $now = time();
+    $jwt = fcm_b64(json_encode(['alg' => 'RS256', 'typ' => 'JWT'])) . '.' . fcm_b64(json_encode(['iss' => $sa['client_email'], 'scope' => 'https://www.googleapis.com/auth/cloud-translation', 'aud' => GP_OAUTH_URL, 'iat' => $now, 'exp' => $now + 3600]));
+    if (!openssl_sign($jwt, $sig, $sa['private_key'], OPENSSL_ALGO_SHA256)) throw new Exception('Could not sign translation JWT');
+    list($code, $r) = fcm_http('POST', GP_OAUTH_URL, ['Content-Type: application/x-www-form-urlencoded'], http_build_query(['grant_type' => 'urn:ietf:params:oauth:grant-type:jwt-bearer', 'assertion' => $jwt . '.' . fcm_b64($sig)]));
+    if ($code !== 200 || empty($r['access_token'])) throw new Exception('Translation OAuth failed');
+    q("REPLACE INTO settings (k, v) VALUES ('tr_token', ?), ('tr_token_exp', ?)", [$r['access_token'], (string)($now + (int)($r['expires_in'] ?? 3600))]);
+    return $r['access_token'];
+}
+// Placeholders like {name} must survive translation untouched.
+function tr_protect($s) { return preg_replace('/\{(\w+)\}/', '<span translate="no">{$1}</span>', htmlspecialchars($s, ENT_NOQUOTES, 'UTF-8')); }
+function tr_unprotect($s) { return html_entity_decode(preg_replace('#<span translate="no">\s*(\{\w+\})\s*</span>#', '$1', $s), ENT_QUOTES | ENT_HTML5, 'UTF-8'); }
+/* Translate a list of English strings; returns [src => translation] for those that worked. */
+function tr_batch($strings, $lang)
+{
+    if (!$strings || !tr_configured()) return [];
+    $target = $lang === 'zh' ? 'zh-CN' : $lang;
+    $in = array_map('tr_protect', array_values($strings));
+    if (GOOGLE_TRANSLATE_API_KEY !== '') {
+        list($code, $r) = fcm_http('POST', GOOGLE_TRANSLATE_URL . '?key=' . urlencode(GOOGLE_TRANSLATE_API_KEY), ['Content-Type: application/json'],
+            json_encode(['q' => $in, 'source' => 'en', 'target' => $target, 'format' => 'html']));
+        $outs = ($code === 200 && isset($r['data']['translations'])) ? array_column($r['data']['translations'], 'translatedText') : [];
+    } else {
+        list($code, $r) = fcm_http('POST', GOOGLE_TRANSLATE_V3_BASE . '/projects/' . GOOGLE_CLOUD_PROJECT_REAL . '/locations/global:translateText', ['Authorization: Bearer ' . tr_token(), 'Content-Type: application/json'],
+            json_encode(['contents' => $in, 'sourceLanguageCode' => 'en', 'targetLanguageCode' => $target, 'mimeType' => 'text/html']));
+        $outs = ($code === 200 && isset($r['translations'])) ? array_column($r['translations'], 'translatedText') : [];
+    }
+    if ($code !== 200) error_log('ZAVENTRA translate ' . $code . ' ' . json_encode($r));
+    $res = []; $src = array_values($strings);
+    foreach ($outs as $i => $t) if (isset($src[$i]) && is_string($t) && $t !== '') {
+        $res[$src[$i]] = tr_unprotect($t);
+        q("INSERT IGNORE INTO i18n (lang, src_hash, src, txt) VALUES (?,?,?,?)", [$lang, sha1($src[$i]), $src[$i], $res[$src[$i]]]);
+    }
+    return $res;
+}
+// One string (used for push notifications): cache first, then Google; English if anything fails.
+function tr_text($s, $lang)
+{
+    if ($s === '' || !tr_lang_ok($lang) || $lang === 'en' || strpos($lang, 'en-') === 0) return $s;
+    $t = val("SELECT txt FROM i18n WHERE lang=? AND src_hash=?", [$lang, sha1($s)]);
+    if ($t !== false && $t !== null) return $t;
+    try { $r = tr_batch([$s], $lang); return $r[$s] ?? $s; } catch (Throwable $e) { return $s; }
+}
+
+/* Language the app asked for (X-Lang header), '' for English or when translation is off. */
+function req_lang()
+{
+    static $l = null;
+    if ($l === null) {
+        $x = (string)($_SERVER['HTTP_X_LANG'] ?? '');
+        $l = (tr_lang_ok($x) && $x !== 'en' && strpos($x, 'en-') !== 0 && tr_configured()) ? $x : '';
+    }
+    return $l;
+}
+/* Many strings at once: cache first, then one Google call for the rest. Returns [src => translation]. */
+function tr_many(array $strs, $lang)
+{
+    $strs = array_values(array_unique(array_filter($strs, function ($s) { return is_string($s) && preg_match('/\p{L}{2}/u', $s); })));
+    if (!$strs || $lang === '') return [];
+    $map = [];
+    foreach (array_chunk($strs, 300) as $ch) {
+        $hs = array_map('sha1', $ch);
+        foreach (rows("SELECT src, txt FROM i18n WHERE lang=? AND src_hash IN (" . implode(',', array_fill(0, count($hs), '?')) . ")", array_merge([$lang], $hs)) as $r) $map[$r['src']] = $r['txt'];
+    }
+    $missing = array_values(array_filter($strs, function ($s) use ($map) { return !isset($map[$s]); }));
+    if ($missing) { try { foreach (array_chunk(array_slice($missing, 0, 300), 100) as $ch) $map += tr_batch($ch, $lang); } catch (Throwable $e) {} }
+    return $map;
+}
+/* Display texts that come from the server (option labels, vibes, Values DNA, profile labels). */
+function server_strings()
+{
+    $all = [];
+    foreach (opts() as $o) foreach ($o as $v) $all[] = $v;
+    foreach (vibes() as $v) $all[] = $v;
+    foreach (dna_questions() as $q) { $all[] = $q['q']; foreach ($q['a'] as $a) $all[] = $a; }
+    foreach (['Work', 'Education', 'Height', 'Body type', 'Status', 'Children', 'Religion', 'Smoking', 'Drinking', 'Gender', 'Interested in', 'Languages'] as $v) $all[] = $v;
+    return $all;
+}
+
+/* ---------------- VOICE & VIDEO CALLS (WebRTC; this server relays the signalling) ---------------- */
+function ice_servers($uid)
+{
+    $s = [['urls' => ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302']]];
+    if (TURN_URLS !== '') {
+        $urls = array_map('trim', explode(',', TURN_URLS));
+        if (TURN_SECRET !== '') { $user = (time() + 86400) . ':' . (int)$uid; $s[] = ['urls' => $urls, 'username' => $user, 'credential' => base64_encode(hash_hmac('sha1', $user, TURN_SECRET, true))]; }
+        elseif (TURN_USERNAME !== '') $s[] = ['urls' => $urls, 'username' => TURN_USERNAME, 'credential' => TURN_PASSWORD];
+    }
+    return $s;
+}
+function call_json($c, $meId)
+{
+    $out = (int)$c['caller_id'] === (int)$meId;
+    return ['id' => (int)$c['id'], 'type' => $c['type'], 'status' => $c['status'], 'direction' => $out ? 'outgoing' : 'incoming',
+        'other_id' => (int)($out ? $c['callee_id'] : $c['caller_id']), 'created_at' => iso($c['created_at']), 'answered_at' => iso($c['answered_at']),
+        'ended_at' => iso($c['ended_at']), 'duration' => (int)$c['duration']];
+}
+function call_line($c)
+{
+    $kind = $c['type'] === 'video' ? 'Video call' : 'Voice call';
+    if ($c['status'] === 'ended' && (int)$c['duration'] > 0) return ($c['type'] === 'video' ? '📹 ' : '📞 ') . $kind . ' · ' . gmdate((int)$c['duration'] >= 3600 ? 'G:i:s' : 'i:s', (int)$c['duration']);
+    if (in_array($c['status'], ['missed', 'cancelled'], true)) return '📵 Missed ' . strtolower($kind);
+    if ($c['status'] === 'rejected') return '📵 ' . $kind . ' declined';
+    return ($c['type'] === 'video' ? '📹 ' : '📞 ') . $kind;
+}
+// Finish a call: store the outcome, show it in the chat, and tell the other person if they missed it.
+function call_finish($c, $status, $by)
+{
+    $dur = ($status === 'ended' && $c['answered_at']) ? max(0, time() - strtotime($c['answered_at'])) : 0;
+    if (!q("UPDATE calls SET status=?, ended_at=NOW(), duration=?, ended_by=? WHERE id=? AND status IN ('ringing','accepted')", [$status, $dur, $by, $c['id']])->rowCount()) return;
+    $c = row("SELECT * FROM calls WHERE id=?", [$c['id']]);
+    q("INSERT INTO messages (sender_id, receiver_id, body, kind, ref_id, is_read) VALUES (?,?,?,'call',?,?)", [$c['caller_id'], $c['callee_id'], call_line($c), $c['id'], $status === 'ended' ? 1 : 0]);
+    if (in_array($status, ['missed', 'cancelled'], true)) notify($c['callee_id'], 'missed_call', $c['caller_id'], $c['type']);
+}
+// Calls ring for 45 seconds; after that they count as missed. Calls left open (app killed) end after 4 hours.
+function call_expire()
+{
+    foreach (rows("SELECT * FROM calls WHERE status='ringing' AND created_at < NOW() - INTERVAL 45 SECOND LIMIT 20") as $c) call_finish($c, 'missed', null);
+    foreach (rows("SELECT * FROM calls WHERE status='accepted' AND answered_at < NOW() - INTERVAL 4 HOUR LIMIT 20") as $c) call_finish($c, 'ended', null);
+}
+function call_for($id, $me)
+{
+    $c = row("SELECT * FROM calls WHERE id=? AND (caller_id=? OR callee_id=?)", [(int)$id, $me['id'], $me['id']]);
+    if (!$c) fail('Call not found.', 404, ['code' => 'call_missing']);
+    return $c;
+}
+
 /* ---------------- THIS OR THAT DUEL ---------------- */
 function this_or_that()
 {
@@ -461,6 +641,7 @@ function msg_sealed($m, $meId) { return !empty($m['unlock_at']) && strtotime($m[
 function msg_preview($m, $meId)
 {
     if (($m['kind'] ?? '') === 'duel') return '⚔️ This or That duel';
+    if (($m['kind'] ?? '') === 'call') return (string)$m['body'];
     if (!empty($m['unlock_at']) && strtotime($m['unlock_at']) > time()) return '⏳ Time capsule';
     return (string)$m['body'];
 }
@@ -1004,7 +1185,7 @@ function msg_json($m, $meId)
 {
     $sealed = msg_sealed($m, $meId);
     $j = ['id' => (int)$m['id'], 'mine' => (int)$m['sender_id'] === (int)$meId, 'body' => $sealed ? null : $m['body'], 'ts' => iso($m['created_at']), 'flag' => $m['flag'],
-        'read' => (bool)$m['is_read'], 'kind' => $m['kind'] ?? null, 'unlock_at' => !empty($m['unlock_at']) ? iso($m['unlock_at']) : null, 'sealed' => $sealed];
+        'read' => (bool)$m['is_read'], 'kind' => $m['kind'] ?? null, 'ref' => isset($m['ref_id']) ? (int)$m['ref_id'] : null, 'unlock_at' => !empty($m['unlock_at']) ? iso($m['unlock_at']) : null, 'sealed' => $sealed];
     if (($m['kind'] ?? '') === 'duel' && ($d = row("SELECT * FROM duels WHERE id=?", [(int)$m['ref_id']]))) $j['duel'] = duel_json($d, $meId);
     return $j;
 }
@@ -1027,6 +1208,7 @@ case 'config':
         'allow_registration' => setting('allow_registration', '1') === '1', 'options' => opts(), 'countries' => countries(), 'vibes' => vibes(),
         'dna_questions' => dna_questions(), 'spark' => ['date' => $d, 'question' => $qn],
         'free_daily_likes' => (int)setting('free_daily_likes', 25), 'free_message_limit' => (int)setting('free_message_limit', 4), 'moderation' => MODERATION_PROVIDER !== 'none' ? 'ai' : 'human',
+        'strings' => req_lang() !== '' ? (object)tr_many(server_strings(), req_lang()) : (object)[],
         'google_client_id' => GOOGLE_WEB_CLIENT_ID !== '' ? GOOGLE_WEB_CLIENT_ID : null,
         'firebase' => (FIREBASE_PROJECT_ID !== '' && FIREBASE_API_KEY !== '' && FIREBASE_APP_ID !== '' && FIREBASE_SENDER_ID !== '')
             ? ['project_id' => FIREBASE_PROJECT_ID, 'api_key' => FIREBASE_API_KEY, 'app_id' => FIREBASE_APP_ID, 'sender_id' => FIREBASE_SENDER_ID] : null]);
@@ -1213,7 +1395,10 @@ case 'me/delete':
 
 case 'counts':
     $u = auth_user();
-    ok(['messages' => (int)val("SELECT COUNT(*) FROM messages WHERE receiver_id=? AND is_read=0", [$u['id']]),
+    call_expire();
+    $ic = row("SELECT c.id, c.type, c.caller_id, u.name FROM calls c JOIN users u ON u.id=c.caller_id WHERE c.callee_id=? AND c.status='ringing' AND c.created_at > NOW() - INTERVAL 45 SECOND ORDER BY c.id DESC LIMIT 1", [$u['id']]);
+    ok(['incoming_call' => $ic ? ['id' => (int)$ic['id'], 'type' => $ic['type'], 'from' => (int)$ic['caller_id'], 'name' => $ic['name']] : null,
+        'messages' => (int)val("SELECT COUNT(*) FROM messages WHERE receiver_id=? AND is_read=0", [$u['id']]),
         'notifications' => (int)val("SELECT COUNT(*) FROM notifications WHERE user_id=? AND is_read=0", [$u['id']]),
         'likes' => (int)val("SELECT COUNT(*) FROM likes l JOIN users u ON u.id=l.from_id WHERE l.to_id=? AND l.type<>'pass' AND u.status='active' AND l.from_id NOT IN (SELECT to_id FROM likes WHERE from_id=?)", [$u['id'], $u['id']])]);
 
@@ -1395,6 +1580,140 @@ case 'duel/answer':
     }
     ok(['duel' => duel_json($d, $me['id'])]);
 
+case 'call/start':
+    $me = auth_user(); $to = inp_int('to'); $type = inp('type') === 'video' ? 'video' : 'voice';
+    $t = row("SELECT * FROM users WHERE id=? AND status='active'", [$to]);
+    if (!$t || $to === (int)$me['id'] || blocked($me['id'], $to)) fail('You cannot call this member.', 403, ['code' => 'locked']);
+    if (!matched($me['id'], $to) && !premium($me)) fail('Calls are free with your matches. Go Premium to call anyone you can message.', 402, ['code' => 'call_premium']);
+    if (!can_message($me, $to)) fail($t['name'] . ' only accepts calls and messages from matches.', 403, ['code' => 'locked']);
+    call_expire();
+    if (val("SELECT 1 FROM calls WHERE (caller_id IN (?,?) OR callee_id IN (?,?)) AND (status='accepted' OR (status='ringing' AND created_at > NOW() - INTERVAL 45 SECOND)) LIMIT 1", [$to, $me['id'], $to, $me['id']])) {
+        q("INSERT INTO calls (caller_id, callee_id, type, status, ended_at) VALUES (?,?,?,'busy',NOW())", [$me['id'], $to, $type]);
+        fail($t['name'] . ' is on another call. Try again in a moment.', 409, ['code' => 'busy']);
+    }
+    q("INSERT INTO calls (caller_id, callee_id, type) VALUES (?,?,?)", [$me['id'], $to, $type]);
+    $cid = (int)db()->lastInsertId();
+    push_user($to, $type === 'video' ? '📹 Incoming video call' : '📞 Incoming voice call', $me['name'] . ' is calling you…',
+        ['type' => 'call', 'call_id' => (string)$cid, 'from' => (string)$me['id'], 'call_type' => $type, 'name' => $me['name']]);
+    ok(['call' => call_json(row("SELECT * FROM calls WHERE id=?", [$cid]), $me['id']), 'user' => card($t, $me), 'ice_servers' => ice_servers($me['id'])]);
+
+case 'call/incoming':
+    $me = auth_user();
+    call_expire();
+    $c = row("SELECT * FROM calls WHERE callee_id=? AND status='ringing' AND created_at > NOW() - INTERVAL 45 SECOND ORDER BY id DESC LIMIT 1", [$me['id']]);
+    if (!$c) ok(['call' => null]);
+    ok(['call' => call_json($c, $me['id']), 'user' => card(row("SELECT * FROM users WHERE id=?", [$c['caller_id']]), $me), 'ice_servers' => ice_servers($me['id'])]);
+
+case 'call':
+    $me = auth_user(); call_expire();
+    $c = call_for(inp_int('id'), $me);
+    $o = row("SELECT * FROM users WHERE id=?", [(int)$c['caller_id'] === (int)$me['id'] ? $c['callee_id'] : $c['caller_id']]);
+    ok(['call' => call_json($c, $me['id']), 'user' => $o ? card($o, $me) : null, 'ice_servers' => ice_servers($me['id'])]);
+
+case 'call/answer':
+    $me = auth_user(); call_expire();
+    $c = call_for(inp_int('id'), $me);
+    if ((int)$c['callee_id'] !== (int)$me['id']) fail('Only the person being called can answer.', 403);
+    if ($c['status'] !== 'ringing') fail($c['status'] === 'cancelled' || $c['status'] === 'missed' ? 'This call has ended.' : 'This call is no longer ringing.', 409, ['code' => 'call_over', 'status' => $c['status']]);
+    q("UPDATE calls SET status='accepted', answered_at=NOW() WHERE id=? AND status='ringing'", [$c['id']]);
+    ok(['call' => call_json(row("SELECT * FROM calls WHERE id=?", [$c['id']]), $me['id']), 'ice_servers' => ice_servers($me['id'])]);
+
+case 'call/reject':
+case 'call/end':
+    $me = auth_user();
+    $c = call_for(inp_int('id'), $me);
+    $isCaller = (int)$c['caller_id'] === (int)$me['id'];
+    if ($c['status'] === 'accepted') call_finish($c, 'ended', $me['id']);
+    elseif ($c['status'] === 'ringing') call_finish($c, $isCaller ? 'cancelled' : 'rejected', $me['id']);
+    q("INSERT INTO call_signals (call_id, from_id, kind, payload) VALUES (?,?,?,?)", [$c['id'], $me['id'], 'bye', '{}']);
+    ok(['call' => call_json(row("SELECT * FROM calls WHERE id=?", [$c['id']]), $me['id'])]);
+
+case 'call/signal':
+    // WebRTC offer / answer / ICE candidates. Several can be sent in one request.
+    $me = auth_user();
+    $c = call_for(inp_int('id'), $me);
+    if (!in_array($c['status'], ['ringing', 'accepted'], true)) fail('This call has ended.', 409, ['code' => 'call_over', 'status' => $c['status']]);
+    $list = inp('signals', null);
+    if (!is_array($list)) $list = [['kind' => inp('kind'), 'payload' => inp('payload')]];
+    $n = 0;
+    foreach (array_slice($list, 0, 40) as $sg) {
+        $kind = (string)($sg['kind'] ?? ''); $pl = $sg['payload'] ?? '';
+        if (!in_array($kind, ['offer', 'answer', 'ice', 'cam', 'mute'], true)) continue;
+        $pl = is_string($pl) ? $pl : json_encode($pl);
+        if (strlen($pl) > 30000) continue;
+        q("INSERT INTO call_signals (call_id, from_id, kind, payload) VALUES (?,?,?,?)", [$c['id'], $me['id'], $kind, $pl]); $n++;
+    }
+    ok(['stored' => $n]);
+
+case 'call/poll':
+    $me = auth_user(); call_expire();
+    $c = call_for(inp_int('id'), $me);
+    $sig = rows("SELECT id, kind, payload FROM call_signals WHERE call_id=? AND from_id<>? AND id>? ORDER BY id ASC LIMIT 100", [$c['id'], $me['id'], inp_int('after')]);
+    ok(['call' => call_json($c, $me['id']), 'signals' => array_map(function ($s) { return ['id' => (int)$s['id'], 'kind' => $s['kind'], 'payload' => $s['payload']]; }, $sig)]);
+
+case 'calls':
+    // Call history, newest first, 30 per page (?before=<id>).
+    $me = auth_user(); call_expire();
+    $before = inp_int('before');
+    $list = rows("SELECT * FROM calls WHERE (caller_id=? OR callee_id=?)" . ($before > 0 ? " AND id<" . $before : '') . " AND status<>'busy' ORDER BY id DESC LIMIT 31", [$me['id'], $me['id']]);
+    $more = count($list) > 30; if ($more) array_pop($list);
+    $ids = array_unique(array_map(function ($c) use ($me) { return (int)((int)$c['caller_id'] === (int)$me['id'] ? $c['callee_id'] : $c['caller_id']); }, $list));
+    $users = [];
+    if ($ids) foreach (rows("SELECT * FROM users WHERE id IN (" . implode(',', $ids) . ")") as $u) $users[(int)$u['id']] = card($u, $me);
+    ok(['calls' => array_map(function ($c) use ($me, $users) { $j = call_json($c, $me['id']); $j['user'] = $users[$j['other_id']] ?? null; return $j; }, $list), 'has_more' => $more]);
+
+/* ---- translations, monitoring, analytics ---- */
+case 'i18n':
+    // All app texts in one language. Missing ones are machine-translated once and cached for everyone.
+    $lang = (string)inp('lang', 'en');
+    if (!tr_lang_ok($lang)) fail('Unknown language.', 422);
+    if ($lang === 'en' || strpos($lang, 'en-') === 0) ok(['lang' => $lang, 'strings' => (object)[], 'complete' => true]);
+    $cat = is_file(__DIR__ . '/i18n_catalog.json') ? json_decode((string)file_get_contents(__DIR__ . '/i18n_catalog.json'), true) : [];
+    if (!is_array($cat)) $cat = [];
+    $have = [];
+    foreach (rows("SELECT src, txt FROM i18n WHERE lang=?", [$lang]) as $r) $have[$r['src']] = $r['txt'];
+    $missing = array_values(array_filter($cat, function ($s) use ($have) { return is_string($s) && $s !== '' && !isset($have[$s]); }));
+    $t0 = time(); @set_time_limit(90);
+    if ($missing && tr_configured()) {
+        foreach (array_chunk($missing, 100) as $chunk) {
+            if (time() - $t0 > 40) break;
+            try { $have += tr_batch($chunk, $lang); } catch (Throwable $e) { error_log('ZAVENTRA i18n: ' . $e->getMessage()); break; }
+        }
+    }
+    $left = count(array_filter($cat, function ($s) use ($have) { return is_string($s) && !isset($have[$s]); }));
+    ok(['lang' => $lang, 'strings' => (object)$have, 'complete' => $left === 0, 'missing' => $left, 'configured' => tr_configured()]);
+
+case 'me/lang':
+    $me = auth_user(); $lang = (string)inp('lang', 'en');
+    if (!tr_lang_ok($lang)) fail('Unknown language.', 422);
+    q("UPDATE users SET lang=? WHERE id=?", [$lang === 'en' ? null : $lang, $me['id']]);
+    ok(['lang' => $lang]);
+
+case 'log/error':
+    // Crash & error reports from the app (grouped, with a count).
+    $me = auth_user(false);
+    $kind = clean(inp('kind', 'error'), 20); $msg = clean(inp('message', ''), 500); $stack = mb_substr((string)inp('stack', ''), 0, 6000);
+    if ($msg === '') ok();
+    $top = implode("\n", array_slice(preg_split('/\R/', $stack), 0, 4));
+    $h = sha1($kind . '|' . $msg . '|' . $top);
+    q("INSERT INTO app_errors (hash, kind, message, stack, app_version, os, device, user_id, last_seen) VALUES (?,?,?,?,?,?,?,?,NOW())
+       ON DUPLICATE KEY UPDATE count=count+1, last_seen=NOW(), app_version=VALUES(app_version), user_id=VALUES(user_id)",
+        [$h, $kind, $msg, $stack, clean(inp('app_version', ''), 20), clean(inp('os', ''), 40), clean(inp('device', ''), 80), $me ? $me['id'] : null]);
+    ok();
+
+case 'log/events':
+    // Anonymous-by-default usage analytics: screen views and key actions, sent in small batches.
+    $me = auth_user(false);
+    $dev = clean(inp('device', ''), 64); $n = 0;
+    $evs = inp('events', []);
+    if (is_array($evs)) foreach (array_slice($evs, 0, 50) as $ev) {
+        $name = (string)($ev['name'] ?? '');
+        if (!preg_match('/^[a-z0-9_]{1,60}$/', $name)) continue;
+        $props = isset($ev['props']) ? mb_substr(is_string($ev['props']) ? $ev['props'] : json_encode($ev['props'], JSON_UNESCAPED_UNICODE), 0, 500) : null;
+        q("INSERT INTO app_events (user_id, device, name, props) VALUES (?,?,?,?)", [$me ? $me['id'] : null, $dev ?: null, $name, $props]); $n++;
+    }
+    ok(['stored' => $n]);
+
 case 'search':
     $me = auth_user(false);
     $guest = !$me;
@@ -1522,26 +1841,31 @@ case 'conversations':
         FROM (SELECT IF(sender_id=?, receiver_id, sender_id) AS other, MAX(id) AS last_id FROM messages WHERE sender_id=? OR receiver_id=? GROUP BY other) c
         JOIN messages m ON m.id=c.last_id JOIN users u ON u.id=c.other
         WHERE u.status='active' AND u.id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=?) AND u.id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id=?)
-        ORDER BY m.id DESC LIMIT 200", [$id, $id, $id, $id, $id, $id]);
+        ORDER BY m.id DESC LIMIT " . (max(10, min(100, inp_int('limit', 50))) + 1) . " OFFSET " . max(0, inp_int('offset')), [$id, $id, $id, $id, $id, $id]);
+    $moreConvs = count($convs) > max(10, min(100, inp_int('limit', 50)));
+    if ($moreConvs) array_pop($convs);
     $new = rows("SELECT u.* FROM matches m JOIN users u ON u.id = IF(m.user1=?, m.user2, m.user1)
         WHERE (m.user1=? OR m.user2=?) AND u.status='active' AND NOT EXISTS (SELECT 1 FROM messages x WHERE (x.sender_id=u.id AND x.receiver_id=?) OR (x.sender_id=? AND x.receiver_id=u.id))
         ORDER BY m.id DESC LIMIT 30", [$id, $id, $id, $id, $id]);
     ok(['conversations' => array_map(function ($c) use ($me) {
         return ['user' => card($c, $me), 'last' => ['body' => msg_preview(['body' => $c['last_body'], 'kind' => $c['last_kind'], 'unlock_at' => $c['last_unlock']], $me['id']), 'mine' => (int)$c['last_sender'] === (int)$me['id'], 'ts' => iso($c['mtime']), 'flag' => $c['last_flag']], 'unread' => (int)$c['unread']];
-    }, $convs), 'new_matches' => array_map(function ($u) use ($me) { return card($u, $me); }, $new)]);
+    }, $convs), 'has_more' => $moreConvs, 'new_matches' => array_map(function ($u) use ($me) { return card($u, $me); }, $new)]);
 
 case 'messages':
     $me = auth_user(); $w = inp_int('with'); $after = inp_int('after');
     $o = row("SELECT * FROM users WHERE id=? AND status='active'", [$w]);
     if (!$o || blocked($me['id'], $w)) fail('This conversation is not available.', 404);
     q("UPDATE messages SET is_read=1 WHERE sender_id=? AND receiver_id=? AND is_read=0", [$w, $me['id']]);
+    $before = inp_int('before'); $per = max(20, min(100, inp_int('limit', 50)));
     $ms = $after > 0
         ? rows("SELECT * FROM messages WHERE id>? AND ((sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?)) ORDER BY id ASC LIMIT 300", [$after, $me['id'], $w, $w, $me['id']])
-        : rows("SELECT * FROM (SELECT * FROM messages WHERE (sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?) ORDER BY id DESC LIMIT 300) t ORDER BY id ASC", [$me['id'], $w, $w, $me['id']]);
-    $res = ['messages' => array_map(function ($m) use ($me) { return msg_json($m, $me['id']); }, $ms),
+        : rows("SELECT * FROM (SELECT * FROM messages WHERE ((sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?))" . ($before > 0 ? " AND id<" . $before : '') . " ORDER BY id DESC LIMIT " . ($per + 1) . ") t ORDER BY id ASC", [$me['id'], $w, $w, $me['id']]);
+    $older = $after <= 0 && count($ms) > $per;
+    if ($older) array_shift($ms);
+    $res = ['messages' => array_map(function ($m) use ($me) { return msg_json($m, $me['id']); }, $ms), 'has_older' => $older,
         'seen' => (int)val("SELECT COALESCE(MAX(id),0) FROM messages WHERE sender_id=? AND receiver_id=? AND is_read=1", [$me['id'], $w]),
         'status' => last_seen($o), 'online' => online($o)];
-    if ($after <= 0) $res += ['user' => card($o, $me), 'golden_hours' => golden_hours($me, $o), 'can_message' => can_message($me, $w), 'matched' => matched($me['id'], $w), 'revealed' => !$o['soul_first'] || revealed($me['id'], $w), 'msg_privacy' => $o['msg_privacy'], 'messages_left' => messages_left($me)];
+    if ($after <= 0 && $before <= 0) $res += ['user' => card($o, $me), 'golden_hours' => golden_hours($me, $o), 'can_message' => can_message($me, $w), 'matched' => matched($me['id'], $w), 'revealed' => !$o['soul_first'] || revealed($me['id'], $w), 'msg_privacy' => $o['msg_privacy'], 'messages_left' => messages_left($me)];
     ok($res);
 
 case 'send':
@@ -1671,13 +1995,21 @@ case 'dates/delete':
 case 'premium':
     // Plans are visible to everyone (guests too), so people know exactly what they pay for.
     $me = auth_user(false) ?: ['id' => 0, 'premium_until' => null, 'boost_until' => null];
+    if (req_lang() !== '') {
+        $plansRaw = rows("SELECT * FROM plans WHERE active=1 ORDER BY sort, price");
+        $txt = [];
+        foreach ($plansRaw as $p) { $txt[] = $p['name']; foreach (explode("\n", (string)$p['features']) as $f) $txt[] = trim($f); }
+        foreach (shop_items() as $it) { $txt[] = $it['name']; $txt[] = $it['desc']; }
+        $GLOBALS['zv_tr'] = tr_many($txt, req_lang());
+    }
+    $T = function ($s) { return $GLOBALS['zv_tr'][$s] ?? $s; };
     ok(['premium' => premium($me), 'premium_until' => iso($me['premium_until']), 'boost_until' => iso($me['boost_until']),
         'billing' => 'google_play', 'package' => GOOGLE_PLAY_PACKAGE,
-        'plans' => array_map(function ($p) { return ['id' => (int)$p['id'], 'name' => $p['name'], 'days' => (int)$p['days'], 'price' => (float)$p['price'], 'currency' => $p['currency'], 'product_id' => $p['google_product_id'], 'features' => array_values(array_filter(array_map('trim', explode("\n", (string)$p['features']))))]; },
+        'plans' => array_map(function ($p) use ($T) { return ['id' => (int)$p['id'], 'name' => $T($p['name']), 'days' => (int)$p['days'], 'price' => (float)$p['price'], 'currency' => $p['currency'], 'product_id' => $p['google_product_id'], 'features' => array_map($T, array_values(array_filter(array_map('trim', explode("\n", (string)$p['features'])))))]; },
             rows("SELECT * FROM plans WHERE active=1 ORDER BY sort, price")),
         'methods' => array_values(array_filter(array_map('trim', explode(',', setting('payment_methods', 'Mobile Money'))))),
         'instructions' => setting('payment_instructions'),
-        'shop' => array_values(shop_items()),
+        'shop' => array_values(array_map(function ($it) use ($T) { $it['name'] = $T($it['name']); $it['desc'] = $T($it['desc']); return $it; }, shop_items())),
         'payments' => array_map(function ($p) { $it = $p['item'] ? (shop_items()[$p['item']]['name'] ?? $p['item']) : null; return ['id' => (int)$p['id'], 'plan' => $it ?: $p['plan_name'], 'amount' => (float)$p['amount'], 'currency' => $p['currency'], 'method' => $p['method'], 'reference' => $p['reference'], 'status' => $p['status'], 'ts' => iso($p['created_at'])]; },
             $me['id'] ? rows("SELECT p.*, pl.name AS plan_name FROM payments p LEFT JOIN plans pl ON pl.id=p.plan_id WHERE p.user_id=? ORDER BY p.id DESC LIMIT 20", [$me['id']]) : [])]);
 
@@ -1702,7 +2034,13 @@ case 'premium/google':
 case 'shop':
     // Extras: Verified badge, Boosts, Super Likes, message packs.
     $me = auth_user(false);
-    ok(['items' => array_values(shop_items()), 'credits' => $me ? ['boosts' => (int)$me['credit_boosts'], 'supers' => (int)$me['credit_supers'], 'messages' => (int)$me['credit_messages']] : null,
+    $items = array_values(shop_items());
+    if (req_lang() !== '') {
+        $tm = tr_many(array_merge(array_column($items, 'name'), array_column($items, 'desc')), req_lang());
+        foreach ($items as &$it) { $it['name'] = $tm[$it['name']] ?? $it['name']; $it['desc'] = $tm[$it['desc']] ?? $it['desc']; }
+        unset($it);
+    }
+    ok(['items' => $items, 'credits' => $me ? ['boosts' => (int)$me['credit_boosts'], 'supers' => (int)$me['credit_supers'], 'messages' => (int)$me['credit_messages']] : null,
         'verified' => $me ? (bool)$me['is_verified'] : false, 'verify_paid' => $me ? (bool)$me['verify_paid'] : false, 'verify_allowed' => $me ? verify_allowed($me) : false,
         'premium' => $me ? premium($me) : false, 'boost_until' => $me ? iso($me['boost_until']) : null]);
 

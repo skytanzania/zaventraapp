@@ -5,6 +5,8 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/calls.dart';
+import '../core/monitor.dart';
 import '../core/app_state.dart';
 import '../core/models.dart';
 import '../core/push.dart';
@@ -14,6 +16,7 @@ import 'duel_screen.dart';
 import 'premium_screen.dart';
 import 'profile_screen.dart';
 import 'safe_date_screen.dart';
+import '../core/i18n.dart';
 
 class ChatScreen extends StatefulWidget {
   final int userId;
@@ -43,18 +46,69 @@ class _ChatScreenState extends State<ChatScreen> {
   int _left = -1;
   Timer? _poll;
 
+  // Older messages load in pages of 50 while scrolling up.
+  final _scroll = ScrollController();
+  bool _hasOlder = false;
+  bool _loadingOlder = false;
+
+  // Polling adapts: fast while the conversation is active, slower when quiet, paused in the background.
+  DateTime _lastActivity = DateTime.now();
+  AppLifecycleListener? _life;
+  bool _paused = false;
+
   @override
   void initState() {
     super.initState();
     _other = widget.preview;
     Push.openChatWith = widget.userId;
+    _scroll.addListener(() {
+      if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 300) _loadOlder();
+    });
+    _life = AppLifecycleListener(
+      onPause: () => _paused = true,
+      onResume: () {
+        _paused = false;
+        _lastActivity = DateTime.now();
+        _refresh();
+      },
+    );
     _load();
+  }
+
+  Duration get _pollEvery {
+    final idle = DateTime.now().difference(_lastActivity).inSeconds;
+    return Duration(milliseconds: idle < 90 ? 2500 : (idle < 300 ? 6000 : 12000));
+  }
+
+  void _schedule() {
+    _poll?.cancel();
+    _poll = Timer(_pollEvery, () async {
+      if (!_paused) await _refresh();
+      if (mounted) _schedule();
+    });
+  }
+
+  Future<void> _loadOlder() async {
+    if (!_hasOlder || _loadingOlder || _msgs.isEmpty) return;
+    setState(() => _loadingOlder = true);
+    try {
+      final r = await Api.get('messages', {'with': widget.userId, 'before': _msgs.first['id']});
+      if (!mounted) return;
+      final older = asMapList(r['messages']);
+      setState(() {
+        _msgs.insertAll(0, older.where((m) => _msgs.every((x) => x['id'] != m['id'])));
+        _hasOlder = asBool(r['has_older']);
+      });
+    } catch (_) {}
+    if (mounted) setState(() => _loadingOlder = false);
   }
 
   @override
   void dispose() {
     if (Push.openChatWith == widget.userId) Push.openChatWith = null;
     _poll?.cancel();
+    _life?.dispose();
+    _scroll.dispose();
     _input.dispose();
     super.dispose();
   }
@@ -77,12 +131,12 @@ class _ChatScreenState extends State<ChatScreen> {
         _status = asStr(r['status']) ?? '';
         _online = asBool(r['online']);
         _left = asInt(r['messages_left']) ?? -1;
+        _hasOlder = asBool(r['has_older']);
         _loading = false;
       });
       context.read<AppState>().setMessagesLeft(_left);
       context.read<AppState>().refreshCounts();
-      _poll?.cancel();
-      _poll = Timer.periodic(Duration(seconds: 3), (_) => _refresh());
+      _schedule();
     } on ApiException catch (e) {
       if (mounted) {
         setState(() {
@@ -98,6 +152,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final r = await Api.get('messages', {'with': widget.userId, 'after': _last});
       if (!mounted) return;
       final fresh = asMapList(r['messages']);
+      if (fresh.isNotEmpty) _lastActivity = DateTime.now();
       setState(() {
         for (final m in fresh) {
           final id = asInt(m['id']) ?? 0;
@@ -118,7 +173,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (mine >= 3 && theirs >= 3) {
       _poll?.cancel();
       await _load();
-      if (mounted && _revealed) showSnack(context, '✨ Soul First unlocked — photos revealed!');
+      if (mounted && _revealed) showSnack(context, tr('✨ Soul First unlocked — photos revealed!'));
     }
   }
 
@@ -129,9 +184,11 @@ class _ChatScreenState extends State<ChatScreen> {
     _input.clear();
     try {
       final r = await Api.post('send', {'to': widget.userId, 'body': body, if (capsuleDays != null) 'capsule_days': capsuleDays});
-      if (capsuleDays != null && mounted) showSnack(context, '⏳ Time capsule sealed! It opens in ${_period(capsuleDays)}.');
+      if (capsuleDays != null && mounted) showSnack(context, trf('⏳ Time capsule sealed! It opens in {0}.', [_period(capsuleDays)]));
       if (!mounted) return;
       final m = asMap(r['message']);
+      _lastActivity = DateTime.now();
+      Monitor.event('message_sent');
       setState(() {
         _msgs.add(m);
         _last = asInt(m['id']) ?? _last;
@@ -139,7 +196,7 @@ class _ChatScreenState extends State<ChatScreen> {
       });
       context.read<AppState>().setMessagesLeft(_left);
       if (_left == 0) {
-        showSnack(context, 'That was your last free message. Go Premium to keep chatting.');
+        showSnack(context, tr('That was your last free message. Go Premium to keep chatting.'));
       }
       if (!_revealed) _maybeReveal();
     } on ApiException catch (e) {
@@ -161,13 +218,13 @@ class _ChatScreenState extends State<ChatScreen> {
 
 
   String _period(int days) => days == 1
-      ? '1 day'
+      ? tr('1 day')
       : days == 7
-          ? '1 week'
+          ? tr('1 week')
           : days == 30
-              ? '1 month'
+              ? tr('1 month')
               : days == 365
-                  ? '1 year'
+                  ? tr('1 year')
                   : '$days days';
 
   String _countdown(DateTime at) {
@@ -182,7 +239,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _extras() async {
     final pick = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: ZColors.card,
+      backgroundColor: ZColors.sheet,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (ctx) => SafeArea(
         child: Padding(
@@ -190,18 +247,18 @@ class _ChatScreenState extends State<ChatScreen> {
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-              child: Text('Something special', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: ZColors.ink)),
+              child: Text(tr('Something special'), style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: ZColors.ink)),
             ),
             ListTile(
               leading: const Text('⏳', style: TextStyle(fontSize: 28)),
-              title: const Text('Time capsule', style: TextStyle(fontWeight: FontWeight.w800)),
-              subtitle: const Text('Seal your message — it opens on a day you choose. No peeking!'),
+              title: Text(tr('Time capsule'), style: TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: Text(tr('Seal your message — it opens on a day you choose. No peeking!')),
               onTap: () => Navigator.pop(ctx, 'capsule'),
             ),
             ListTile(
               leading: const Text('⚔️', style: TextStyle(fontSize: 28)),
-              title: const Text('This or That duel', style: TextStyle(fontWeight: FontWeight.w800)),
-              subtitle: Text('5 quick picks each, then see how in sync you are with ${_other?.name ?? 'them'}.'),
+              title: Text(tr('This or That duel'), style: TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: Text(trf('5 quick picks each, then see how in sync you are with {0}.', [_other?.name ?? 'them'])),
               onTap: () => Navigator.pop(ctx, 'duel'),
             ),
           ]),
@@ -215,12 +272,12 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _capsule() async {
     if (_input.text.trim().isEmpty) {
-      showSnack(context, 'Type your message first, then tap ＋ → Time capsule to seal it.');
+      showSnack(context, tr('Type your message first, then tap ＋ → Time capsule to seal it.'));
       return;
     }
     final days = await showModalBottomSheet<int>(
       context: context,
-      backgroundColor: ZColors.card,
+      backgroundColor: ZColors.sheet,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (ctx) => SafeArea(
         child: Padding(
@@ -228,16 +285,16 @@ class _ChatScreenState extends State<ChatScreen> {
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-              child: Text('⏳ When should it open?', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: ZColors.ink)),
+              child: Text(tr('⏳ When should it open?'), style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: ZColors.ink)),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-              child: Text('${_other?.name ?? 'They'} will see a sealed capsule with a countdown until then.', style: TextStyle(color: ZColors.muted)),
+              child: Text(trf('{0} will see a sealed capsule with a countdown until then.', [_other?.name ?? 'They']), style: TextStyle(color: ZColors.muted)),
             ),
             for (final d in const [1, 3, 7, 30, 365])
               ListTile(
                 leading: Icon(Icons.lock_clock_rounded, color: ZColors.violet),
-                title: Text('In ${_period(d)}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                title: Text(trf('In {0}', [_period(d)]), style: const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text(DateFormat('EEEE, d MMMM y').format(DateTime.now().add(Duration(days: d)))),
                 onTap: () => Navigator.pop(ctx, d),
               ),
@@ -281,23 +338,23 @@ class _ChatScreenState extends State<ChatScreen> {
     final d = asMap(m['duel']);
     final done = asBool(d['done']);
     final myAnswer = asStr(d['mine']);
-    final name = _other?.name ?? 'They';
+    final name = _other?.name ?? tr('They');
     final status = done
-        ? '${asInt(d['sync']) ?? 0}% in sync'
+        ? trf('{0}% in sync', [asInt(d['sync']) ?? 0])
         : myAnswer == null
-            ? (mine ? 'Your turn to play' : '$name challenged you!')
-            : 'Waiting for $name to play…';
-    final action = done ? 'See results' : (myAnswer == null ? 'Play now' : 'View');
+            ? (mine ? tr('Your turn to play') : trf('{0} challenged you!', [name]))
+            : trf('Waiting for {0} to play…', [name]);
+    final action = done ? tr('See results') : (myAnswer == null ? tr('Play now') : tr('View'));
     return Container(
       width: 260,
       margin: const EdgeInsets.only(top: 8, bottom: 2),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(gradient: zNightGradient, borderRadius: BorderRadius.circular(22)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Row(children: [
+        Row(children: [
           Text('⚔️', style: TextStyle(fontSize: 22)),
           SizedBox(width: 8),
-          Text('This or That', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16.5)),
+          Text(tr('This or That'), style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16.5)),
         ]),
         const SizedBox(height: 6),
         Text(status, style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w600)),
@@ -326,23 +383,23 @@ class _ChatScreenState extends State<ChatScreen> {
         Row(children: [
           const Text('⏳', style: TextStyle(fontSize: 24)),
           const SizedBox(width: 8),
-          Expanded(child: Text('Time capsule from ${_other?.name ?? 'them'}', style: TextStyle(fontWeight: FontWeight.w800, color: ZColors.ink))),
+          Expanded(child: Text(trf('Time capsule from {0}', [_other?.name ?? 'them']), style: TextStyle(fontWeight: FontWeight.w800, color: ZColors.ink))),
         ]),
         const SizedBox(height: 8),
-        Text(at == null ? 'Sealed' : 'Sealed until ${DateFormat('EEE d MMM, HH:mm').format(at)}', style: TextStyle(color: ZColors.muted, fontSize: 13)),
+        Text(at == null ? tr('Sealed') : trf('Sealed until {0}', [DateFormat('EEE d MMM, HH:mm').format(at)]), style: TextStyle(color: ZColors.muted, fontSize: 13)),
         const SizedBox(height: 4),
-        Text(left.isEmpty ? 'Opening now…' : 'Opens in $left', style: const TextStyle(color: ZColors.violet, fontWeight: FontWeight.w900, fontSize: 16)),
+        Text(left.isEmpty ? tr('Opening now…') : trf('Opens in {0}', [left]), style: const TextStyle(color: ZColors.violet, fontWeight: FontWeight.w900, fontSize: 16)),
         if (left.isEmpty)
-          TextButton(onPressed: () => _load(), child: const Text('Open it')),
+          TextButton(onPressed: () => _load(), child: Text(tr('Open it'))),
       ]),
     );
   }
 
   List<String> _icebreakers(Member o) {
     final list = <String>['Hi ${o.name}! How is your day going? 😊'];
-    if (o.interests.isNotEmpty) list.add('I see you love ${o.interests.first.toLowerCase()} — what got you into it?');
-    if (o.country.isNotEmpty) list.add('What’s one thing I must experience in ${o.country}?');
-    list.add('What does your perfect weekend look like?');
+    if (o.interests.isNotEmpty) list.add(trf('I see you love {0} — what got you into it?', [o.interests.first.toLowerCase()]));
+    if (o.country.isNotEmpty) list.add(trf('What’s one thing I must experience in {0}?', [o.country]));
+    list.add(tr('What does your perfect weekend look like?'));
     return list;
   }
 
@@ -373,6 +430,10 @@ class _ChatScreenState extends State<ChatScreen> {
                 ]),
               ),
         actions: [
+          if (o != null) ...[
+            IconButton(tooltip: tr('Voice call'), icon: Icon(Icons.call_rounded, color: ZColors.brand), onPressed: () => Calls.start(context, o, 'voice')),
+            IconButton(tooltip: tr('Video call'), icon: Icon(Icons.videocam_rounded, color: ZColors.brand, size: 28), onPressed: () => Calls.start(context, o, 'video')),
+          ],
           if (o != null)
             PopupMenuButton<String>(
               onSelected: (v) async {
@@ -386,16 +447,16 @@ class _ChatScreenState extends State<ChatScreen> {
                 if (v == 'block') {
                   await Api.post('block', {'id': o.id});
                   if (!mounted) return;
-                  showSnack(context, '${o.name} has been blocked.');
+                  showSnack(context, trf('{0} has been blocked.', [o.name]));
                   Navigator.pop(context);
                 }
               },
               itemBuilder: (_) => [
-                PopupMenuItem(value: 'profile', child: Text('View profile')),
-                PopupMenuItem(value: 'date', child: Text('🛡 Plan a Safe Date')),
-                if (_matched) PopupMenuItem(value: 'unmatch', child: Text('Unmatch')),
-                PopupMenuItem(value: 'report', child: Text('Report')),
-                PopupMenuItem(value: 'block', child: Text('Block')),
+                PopupMenuItem(value: 'profile', child: Text(tr('View profile'))),
+                PopupMenuItem(value: 'date', child: Text(tr('🛡 Plan a Safe Date'))),
+                if (_matched) PopupMenuItem(value: 'unmatch', child: Text(tr('Unmatch'))),
+                PopupMenuItem(value: 'report', child: Text(tr('Report'))),
+                PopupMenuItem(value: 'block', child: Text(tr('Block'))),
               ],
             ),
         ],
@@ -434,7 +495,7 @@ class _ChatScreenState extends State<ChatScreen> {
           SizedBox(width: 10),
           Expanded(
             child: Text(
-              "It's ${g.theirTime} for ${o.name}. Golden Hours: ${g.rangesText} your time.",
+              trf("It's {0} for {1}. Golden Hours: {2} your time.", [g.theirTime, o.name, g.rangesText]),
               style: TextStyle(color: ZColors.amberText, fontWeight: FontWeight.w600, fontSize: 13),
             ),
           ),
@@ -453,7 +514,7 @@ class _ChatScreenState extends State<ChatScreen> {
         Text('🔒', style: TextStyle(fontSize: 20)),
         SizedBox(width: 10),
         Expanded(
-          child: Text('Soul First: ${o.name}’s photos unlock after you both send 3 messages. You $mine/3 · ${o.name} $theirs/3',
+          child: Text(trf('Soul First: {0}’s photos unlock after you both send 3 messages. You {1}/3 · {2} {3}/3', [o.name, mine, o.name, theirs]),
               style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
         ),
       ]),
@@ -468,11 +529,11 @@ class _ChatScreenState extends State<ChatScreen> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             ZAvatar(url: o.photo, name: o.name, seed: o.id, size: 96, ring: true),
             SizedBox(height: 14),
-            Text(_matched ? 'You matched with ${o.name}!' : 'Say hello to ${o.name}', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+            Text(_matched ? trf('You matched with {0}!', [o.name]) : trf('Say hello to {0}', [o.name]), style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
             SizedBox(height: 6),
-            Text('Ask about something on their profile — it works better than “hi”.', textAlign: TextAlign.center, style: TextStyle(color: ZColors.muted)),
+            Text(tr('Ask about something on their profile — it works better than “hi”.'), textAlign: TextAlign.center, style: TextStyle(color: ZColors.muted)),
             SizedBox(height: 12),
-            Pill('🛡 Never send money or share bank details', color: ZColors.greenText, bg: ZColors.tint(Color(0xFFE7F8EE))),
+            Pill(tr('🛡 Never send money or share bank details'), color: ZColors.greenText, bg: ZColors.tint(Color(0xFFE7F8EE))),
           ]),
         ),
       );
@@ -486,14 +547,19 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     return ListView.builder(
       reverse: true,
+      controller: _scroll,
       padding: EdgeInsets.fromLTRB(12, 12, 12, 8),
-      itemCount: _msgs.length,
+      itemCount: _msgs.length + (_hasOlder ? 1 : 0),
       itemBuilder: (_, rev) {
+        if (rev == _msgs.length) {
+          return Padding(padding: EdgeInsets.all(14), child: Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.2))));
+        }
         final i = _msgs.length - 1 - rev;
         final m = _msgs[i];
         final mine = asBool(m['mine']);
         final flag = asStr(m['flag']);
         final seen = mine && i == lastMineIdx && (asInt(m['id']) ?? 0) <= _seen;
+        if (asStr(m['kind']) == 'call') return _callLine(m, o);
         if (asStr(m['kind']) == 'duel' && m['duel'] != null) {
           return Align(alignment: mine ? Alignment.centerRight : Alignment.centerLeft, child: _duelCard(m, mine));
         }
@@ -525,7 +591,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 4),
                       child: Text(
-                          capsuleAt.isAfter(DateTime.now()) ? '⏳ Time capsule · opens ${DateFormat('MMM d, HH:mm').format(capsuleAt)}' : '⏳ Time capsule · opened',
+                          capsuleAt.isAfter(DateTime.now()) ? trf('⏳ Time capsule · opens {0}', [DateFormat('MMM d, HH:mm').format(capsuleAt)]) : tr('⏳ Time capsule · opened'),
                           style: TextStyle(color: mine ? Colors.white70 : ZColors.violet, fontSize: 11.5, fontWeight: FontWeight.w800)),
                     ),
                   SelectableText(asStr(m['body']) ?? '', style: TextStyle(color: mine ? Colors.white : ZColors.ink, fontSize: 15.5, height: 1.35)),
@@ -534,7 +600,7 @@ class _ChatScreenState extends State<ChatScreen> {
               if (!mine && flag != null) _scamCard(flag),
               Padding(
                 padding: EdgeInsets.fromLTRB(6, 3, 6, 2),
-                child: Text(seen ? '${clockTime(m['ts'])} · Seen ✓✓' : clockTime(m['ts']),
+                child: Text(seen ? trf('{0} · Seen ✓✓', [clockTime(m['ts'])]) : clockTime(m['ts']),
                     style: TextStyle(fontSize: 11, color: seen ? ZColors.violet : ZColors.muted, fontWeight: seen ? FontWeight.w700 : FontWeight.w500)),
               ),
             ]),
@@ -542,6 +608,45 @@ class _ChatScreenState extends State<ChatScreen> {
         );
       },
     );
+  }
+
+  /// A call in the conversation ("📹 Video call · 02:05", "📵 Missed voice call"). Tap to call back.
+  Widget _callLine(Map<String, dynamic> m, Member o) {
+    final body = asStr(m['body']) ?? '';
+    final missed = body.startsWith('📵');
+    final video = body.contains('ideo');
+    return Center(
+      child: Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: Material(
+          color: missed ? ZColors.tint(Color(0xFFFDECEC)) : ZColors.card,
+          shape: StadiumBorder(side: BorderSide(color: ZColors.line)),
+          child: InkWell(
+            customBorder: StadiumBorder(),
+            onTap: () => Calls.start(context, o, video ? 'video' : 'voice'),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(video ? Icons.videocam_rounded : Icons.call_rounded, size: 17, color: missed ? ZColors.red : ZColors.ok),
+                SizedBox(width: 8),
+                Text(_callText(body), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: missed ? ZColors.red : ZColors.ink)),
+                Text('  ·  ${clockTime(m['ts'])}', style: TextStyle(fontSize: 12, color: ZColors.muted)),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Call lines are stored in English by the server; show them in the chosen language.
+  String _callText(String body) {
+    final dur = RegExp(r'·\s*([0-9:]+)$').firstMatch(body)?.group(1);
+    final video = body.contains('ideo');
+    if (body.startsWith('📵 Missed')) return video ? tr('Missed video call') : tr('Missed voice call');
+    if (body.contains('declined')) return video ? tr('Video call declined') : tr('Voice call declined');
+    final base = video ? tr('Video call') : tr('Voice call');
+    return dur == null ? base : '$base · $dur';
   }
 
   Widget _scamCard(String flag) {
@@ -556,8 +661,8 @@ class _ChatScreenState extends State<ChatScreen> {
         Expanded(
           child: Text(
             money
-                ? 'Scam Shield: this message mentions money, payments or crypto. Never send money to someone you have not met in person.'
-                : 'Scam Shield: moving to another app or sharing contacts early is a common scam tactic. Stay here until you trust them.',
+                ? tr('Scam Shield: this message mentions money, payments or crypto. Never send money to someone you have not met in person.')
+                : tr('Scam Shield: moving to another app or sharing contacts early is a common scam tactic. Stay here until you trust them.'),
             style: TextStyle(color: ZColors.amberText, fontSize: 12.5, height: 1.35),
           ),
         ),
@@ -588,7 +693,7 @@ class _ChatScreenState extends State<ChatScreen> {
             Padding(
               padding: const EdgeInsets.only(bottom: 3),
               child: IconButton(
-                tooltip: 'Time capsule & duel',
+                tooltip: tr('Time capsule & duel'),
                 onPressed: _extras,
                 icon: Icon(Icons.add_circle_outline_rounded, color: ZColors.brand, size: 30),
               ),
@@ -601,7 +706,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 maxLength: 2000,
                 textCapitalization: TextCapitalization.sentences,
                 decoration: InputDecoration(
-                  hintText: 'Type a message…',
+                  hintText: tr('Type a message…'),
                   counterText: '',
                   contentPadding: EdgeInsets.symmetric(horizontal: 18, vertical: 12),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(26), borderSide: BorderSide(color: ZColors.line)),
@@ -634,12 +739,12 @@ class _ChatScreenState extends State<ChatScreen> {
           Icon(Icons.mark_email_unread_outlined, size: 18, color: ZColors.brand),
           SizedBox(width: 8),
           Expanded(
-            child: Text('$_left free message${_left == 1 ? '' : 's'} left', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: ZColors.ink)),
+            child: Text(trf('{0} free message{1} left', [_left, _left == 1 ? '' : 's']), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: ZColors.ink)),
           ),
           TextButton(
             style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
             onPressed: () => push(context, PremiumScreen()).then((_) => _load()),
-            child: Text('Go unlimited'),
+            child: Text(tr('Go unlimited')),
           ),
         ]),
       );
@@ -660,16 +765,16 @@ class _ChatScreenState extends State<ChatScreen> {
               SizedBox(width: 12),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Keep the conversation going', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
+                  Text(tr('Keep the conversation going'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
                   SizedBox(height: 2),
-                  Text('You’ve used your free messages. Subscribe for unlimited chats with ${o.name} and everyone else.',
+                  Text(trf('You’ve used your free messages. Subscribe for unlimited chats with {0} and everyone else.', [o.name]),
                       style: TextStyle(color: ZColors.muted, fontSize: 13, height: 1.3)),
                 ]),
               ),
             ]),
             SizedBox(height: 12),
             GradientButton(
-              label: 'Unlock unlimited chats',
+              label: tr('Unlock unlimited chats'),
               icon: Icons.lock_open_rounded,
               gradient: zGoldGradient,
               height: 50,
@@ -687,10 +792,10 @@ class _ChatScreenState extends State<ChatScreen> {
           child: Row(children: [
             Icon(Icons.lock_rounded, color: ZColors.gold),
             SizedBox(width: 10),
-            Expanded(child: Text('${o.name} only accepts messages from matches. Like their profile — if they like you back, you can chat.', style: TextStyle(fontWeight: FontWeight.w600))),
+            Expanded(child: Text(trf('{0} only accepts messages from matches. Like their profile — if they like you back, you can chat.', [o.name]), style: TextStyle(fontWeight: FontWeight.w600))),
             FilledButton(
               onPressed: () => push(context, ProfileScreen(userId: o.id)).then((_) => _load()),
-              child: Text('Profile'),
+              child: Text(tr('Profile')),
             ),
           ]),
         ),

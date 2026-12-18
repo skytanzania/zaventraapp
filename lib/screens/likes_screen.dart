@@ -8,6 +8,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'premium_screen.dart';
 import 'profile_screen.dart';
+import '../core/i18n.dart';
 
 class LikesScreen extends StatelessWidget {
   const LikesScreen({super.key});
@@ -16,20 +17,20 @@ class LikesScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!context.watch<AppState>().loggedIn) {
       return Scaffold(
-        appBar: AppBar(title: Text('Likes & interest')),
-        body: GuestPrompt(icon: Icons.favorite_border_rounded, title: 'See who likes you', text: 'Create a free account to like people, get liked back and see who visited your profile.'),
+        appBar: AppBar(title: Text(tr('Likes & interest'))),
+        body: GuestPrompt(icon: Icons.favorite_border_rounded, title: tr('See who likes you'), text: tr('Create a free account to like people, get liked back and see who visited your profile.')),
       );
     }
     return DefaultTabController(
       length: 4,
       child: Scaffold(
         appBar: AppBar(
-          title: Text('Likes & interest'),
+          title: Text(tr('Likes & interest')),
           bottom: TabBar(
             isScrollable: true,
             tabAlignment: TabAlignment.start,
             labelStyle: TextStyle(fontWeight: FontWeight.w800),
-            tabs: [Tab(text: 'Liked me'), Tab(text: 'Visitors'), Tab(text: 'Favorites'), Tab(text: 'I liked')],
+            tabs: [Tab(text: tr('Liked me')), Tab(text: tr('Visitors')), Tab(text: tr('Favorites')), Tab(text: tr('I liked'))],
           ),
         ),
         body: TabBarView(children: [_LikesTab('likes'), _LikesTab('visitors'), _LikesTab('favorites'), _LikesTab('sent')]),
@@ -102,11 +103,11 @@ class _LikesTabState extends State<_LikesTab> with AutomaticKeepAliveClientMixin
     super.build(context);
     if (_loading) return Loading();
     if (_error != null) return ErrorRetry(message: _error!, onRetry: _load);
-    const empty = {
-      'likes': ['No new likes yet', 'Add great photos and take the Values DNA quiz to stand out.'],
-      'visitors': ['No visitors yet', 'People who view your profile will appear here.'],
-      'favorites': ['No favorites yet', 'Tap the bookmark on any profile to save it here.'],
-      'sent': ["You haven't liked anyone yet", 'Head to Discover and start exploring.'],
+    final empty = {
+      'likes': ['No new likes yet', tr('Add great photos and take the Values DNA quiz to stand out.')],
+      'visitors': ['No visitors yet', tr('People who view your profile will appear here.')],
+      'favorites': ['No favorites yet', tr('Tap the bookmark on any profile to save it here.')],
+      'sent': ["You haven't liked anyone yet", tr('Head to Discover and start exploring.')],
     };
     return RefreshIndicator(
       onRefresh: _load,
@@ -131,10 +132,10 @@ class _LikesTabState extends State<_LikesTab> with AutomaticKeepAliveClientMixin
                             Text(
                               widget.tab == 'likes'
                                   ? '${_items.length} ${_items.length == 1 ? 'person likes' : 'people like'} you'
-                                  : '${_items.length} ${_items.length == 1 ? 'person' : 'people'} viewed your profile',
+                                  : trf('{0} {1} viewed your profile', [_items.length, _items.length == 1 ? 'person' : 'people']),
                               style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16),
                             ),
-                            Text('See exactly who with Premium — and match instantly.', style: TextStyle(color: Colors.white)),
+                            Text(tr('See exactly who with Premium — and match instantly.'), style: TextStyle(color: Colors.white)),
                           ]),
                         ),
                         Icon(Icons.chevron_right, color: Colors.white),
@@ -159,7 +160,7 @@ class _LikesTabState extends State<_LikesTab> with AutomaticKeepAliveClientMixin
                       final type = asStr(it['type']);
                       return MemberCard(
                         m: m,
-                        tag: type == 'super' && !_gated ? Pill('⭐ Super Like', color: Colors.white, bg: ZColors.blue) : null,
+                        tag: type == 'super' && !_gated ? Pill(tr('⭐ Super Like'), color: Colors.white, bg: ZColors.blue) : null,
                         onTap: () => _gated ? push(context, PremiumScreen()).then((_) => _load()) : push(context, ProfileScreen(userId: m.id)).then((_) => _load()),
                         footer: widget.tab == 'likes' && !_gated
                             ? Padding(
@@ -173,12 +174,12 @@ class _LikesTabState extends State<_LikesTab> with AutomaticKeepAliveClientMixin
                                   Row(children: [
                                     IconButton.outlined(visualDensity: VisualDensity.compact, onPressed: () => _respond(m, 'pass'), icon: Icon(Icons.close, color: ZColors.red, size: 20)),
                                     SizedBox(width: 6),
-                                    Expanded(child: GradientButton(label: 'Like back', height: 40, onPressed: () => _respond(m, 'like'))),
+                                    Expanded(child: GradientButton(label: tr('Like back'), height: 40, onPressed: () => _respond(m, 'like'))),
                                   ]),
                                 ]),
                               )
                             : widget.tab == 'visitors' && !_gated
-                                ? Padding(padding: EdgeInsets.all(8), child: Text('Visited ${timeAgo(it['at'])} ago', style: TextStyle(color: ZColors.muted, fontSize: 12)))
+                                ? Padding(padding: EdgeInsets.all(8), child: Text(trf('Visited {0} ago', [timeAgo(it['at'])]), style: TextStyle(color: ZColors.muted, fontSize: 12)))
                                 : null,
                       );
                     },

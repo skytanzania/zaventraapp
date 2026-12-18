@@ -1,18 +1,27 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
 import 'core/app_state.dart';
+import 'core/i18n.dart';
+import 'core/monitor.dart';
 import 'core/push.dart';
 import 'screens/home_shell.dart';
+import 'screens/language_screen.dart';
 import 'screens/permissions_screen.dart';
 import 'ui/theme.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // The chosen language is ready before the first screen is drawn.
+  await I18n.load();
+  unawaited(Monitor.init());
   final state = AppState();
   runApp(ChangeNotifierProvider<AppState>.value(value: state, child: ZaventraApp()));
-  state.init();
+  state.init().then((_) => I18n.refreshIfOutdated().then((_) => rebuildWholeApp()));
 }
 
 class ZaventraApp extends StatefulWidget {
@@ -22,12 +31,18 @@ class ZaventraApp extends StatefulWidget {
 }
 
 class _ZaventraAppState extends State<ZaventraApp> with WidgetsBindingObserver {
-  bool? _wasDark;
+  String? _wasLook;
+  final _observer = ScreenObserver();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    rebuildAppHook = () {
+      if (!mounted) return;
+      setState(() {});
+      WidgetsBinding.instance.addPostFrameCallback((_) => _rebuildAll());
+    };
   }
 
   @override
@@ -46,6 +61,9 @@ class _ZaventraAppState extends State<ZaventraApp> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       final s = context.read<AppState>();
       s.loadConfig().then((_) => Push.init(s));
+      s.refreshCounts();
+    } else if (state == AppLifecycleState.paused) {
+      Monitor.flush();
     }
   }
 
@@ -64,17 +82,28 @@ class _ZaventraAppState extends State<ZaventraApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final mode = context.select<AppState, String>((s) => s.themeMode);
     final platformDark = WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark;
-    final dark = mode == 'dark' || (mode == 'system' && platformDark);
-    final theme = buildTheme(dark: dark);
-    if (_wasDark != null && _wasDark != dark) WidgetsBinding.instance.addPostFrameCallback((_) => _rebuildAll());
-    _wasDark = dark;
+    final glow = mode == 'glow';
+    final dark = glow || mode == 'dark' || (mode == 'system' && platformDark);
+    final theme = buildTheme(dark: dark, glow: glow);
+    final look = '$dark|$glow';
+    if (_wasLook != null && _wasLook != look) WidgetsBinding.instance.addPostFrameCallback((_) => _rebuildAll());
+    _wasLook = look;
     SystemChrome.setSystemUIOverlayStyle(zOverlay(dark));
+    // Material's own texts (date pickers, copy/paste menu) follow the language when Flutter has it.
+    final locale = Locale(I18n.lang.split('-').first);
+    final materialHasIt = GlobalMaterialLocalizations.delegate.isSupported(locale);
     return MaterialApp(
-      title: 'ZAVENTRA',
+      title: tr('ZAVENTRA'),
       debugShowCheckedModeBanner: false,
       navigatorKey: navigatorKey,
       scaffoldMessengerKey: messengerKey,
+      navigatorObservers: [_observer],
       theme: theme,
+      locale: materialHasIt ? locale : const Locale('en'),
+      supportedLocales: [if (materialHasIt) locale, const Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      // Right-to-left layout for Arabic, Hebrew, Persian, Urdu…
+      builder: (context, child) => Directionality(textDirection: I18n.rtl ? TextDirection.rtl : TextDirection.ltr, child: child ?? const SizedBox()),
       home: AuthGate(),
     );
   }
@@ -87,7 +116,9 @@ class AuthGate extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
     if (!s.ready) return SplashScreen();
-    // First launch: ask for location and notifications (each can be skipped).
+    // First launch: choose the app language (English unless another is picked)…
+    if (!I18n.chosen) return LanguageScreen(onDone: s.refresh);
+    // …then location and notifications (each can be skipped).
     if (!s.permOnboarded) return PermissionsScreen();
     // The app opens straight into the main interface; signing up is only asked for
     // when a member action needs an account.
@@ -106,7 +137,7 @@ class SplashScreen extends StatelessWidget {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             ClipRRect(borderRadius: BorderRadius.circular(26), child: Image.asset('assets/images/logo.png', width: 96, height: 96)),
             SizedBox(height: 18),
-            Text('ZAVENTRA', style: TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w900, letterSpacing: 4)),
+            Text(tr('ZAVENTRA'), style: TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w900, letterSpacing: 4)),
             SizedBox(height: 28),
             SizedBox(width: 26, height: 26, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5)),
           ]),

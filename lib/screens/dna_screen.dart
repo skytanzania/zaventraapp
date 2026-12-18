@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/i18n.dart';
 import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
@@ -47,7 +48,7 @@ class _DnaScreenState extends State<DnaScreen> {
       final r = await Api.post('me/dna', {'answers': _answers.join()});
       if (!mounted) return;
       context.read<AppState>().setUser(r['user']);
-      showSnack(context, 'Your Values DNA is ready — match % now shows on profiles 🧬');
+      showSnack(context, tr('Your Values DNA is ready — match % now shows on profiles 🧬'));
       Navigator.pop(context);
     } on ApiException catch (e) {
       if (mounted) showSnack(context, e.message, error: true);
@@ -60,13 +61,13 @@ class _DnaScreenState extends State<DnaScreen> {
   Widget build(BuildContext context) {
     final qs = context.watch<AppState>().dnaQuestions;
     if (qs.isEmpty) {
-      return Scaffold(appBar: AppBar(), body: ErrorRetry(message: 'Could not load the quiz.', onRetry: () => context.read<AppState>().loadConfig().then((_) => setState(() {}))));
+      return Scaffold(appBar: AppBar(), body: ErrorRetry(message: tr('Could not load the quiz.'), onRetry: () => context.read<AppState>().loadConfig().then((_) => setState(() {}))));
     }
     if (_answers.length != qs.length) _answers = List<int>.filled(qs.length, 0);
     return Scaffold(
       appBar: AppBar(
-        title: Text('Values DNA 🧬'),
-        actions: [TextButton(onPressed: _saving ? null : _save, child: Text('Save', style: TextStyle(fontWeight: FontWeight.w800)))],
+        title: Text(tr('Values DNA 🧬')),
+        actions: [TextButton(onPressed: _saving ? null : _save, child: Text(tr('Save'), style: TextStyle(fontWeight: FontWeight.w800)))],
       ),
       body: Column(children: [
         Padding(
@@ -77,7 +78,7 @@ class _DnaScreenState extends State<DnaScreen> {
               child: LinearProgressIndicator(value: (_i + 1) / qs.length, minHeight: 8, backgroundColor: ZColors.line, color: ZColors.brand),
             ),
             SizedBox(height: 8),
-            Text('Question ${_i + 1} of ${qs.length} · we match you on values, not just looks', style: TextStyle(color: ZColors.muted, fontSize: 12.5)),
+            Text(trf('Question {0} of {1} · we match you on values, not just looks', [_i + 1, qs.length]), style: TextStyle(color: ZColors.muted, fontSize: 12.5)),
           ]),
         ),
         Expanded(
@@ -88,7 +89,7 @@ class _DnaScreenState extends State<DnaScreen> {
             itemBuilder: (_, q) {
               final opts = asStrList(qs[q]['a']);
               return ListView(padding: EdgeInsets.all(20), children: [
-                Text(asStr(qs[q]['q']) ?? '', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, height: 1.2)),
+                Text(tr(asStr(qs[q]['q']) ?? ''), style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, height: 1.2)),
                 SizedBox(height: 24),
                 ...List.generate(opts.length, (a) {
                   final selected = _answers[q] == a + 1;
@@ -107,7 +108,7 @@ class _DnaScreenState extends State<DnaScreen> {
                           border: Border.all(color: selected ? Colors.transparent : ZColors.line, width: 1.5),
                         ),
                         child: Row(children: [
-                          Expanded(child: Text(opts[a], style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: selected ? Colors.white : ZColors.ink))),
+                          Expanded(child: Text(tr(opts[a]), style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: selected ? Colors.white : ZColors.ink))),
                           if (selected) Icon(Icons.check_circle, color: Colors.white),
                         ]),
                       ),
@@ -118,7 +119,7 @@ class _DnaScreenState extends State<DnaScreen> {
                   TextButton.icon(
                     onPressed: () => _page.previousPage(duration: Duration(milliseconds: 260), curve: Curves.easeOut),
                     icon: Icon(Icons.arrow_back),
-                    label: Text('Previous'),
+                    label: Text(tr('Previous')),
                   ),
               ]);
             },
