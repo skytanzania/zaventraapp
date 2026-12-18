@@ -1,0 +1,14 @@
+ping: http=200 dns=0.258693s connect=0.431921s tls=0.610392s first-byte=0.962043s total=0.962177s bytes=102
+config: http=200 dns=0.244689s connect=0.420249s tls=0.602430s first-byte=0.792772s total=0.792915s bytes=2871
+HTTP/2 200 
+content-type: application/json; charset=utf-8
+cache-control: no-store
+x-content-type-options: nosniff
+access-control-allow-origin: *
+access-control-allow-headers: Authorization, X-Auth-Token, Content-Type
+access-control-allow-methods: GET, POST, OPTIONS
+vary: Accept-Encoding
+date: Fri, 18 Dec 2026 19:10:02 GMT
+server: LiteSpeed
+alt-svc: h3=":443"; ma=2592000, h3-29=":443"; ma=2592000
+

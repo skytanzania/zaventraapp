@@ -1,0 +1,30 @@
+--------- beginning of main
+12-18 19:11:47.921  2909  3003 I flutter : [IMPORTANT:flutter/shell/platform/android/android_context_gl_impeller.cc(105)] Using the Impeller rendering backend (OpenGLES).
+12-18 19:11:49.075  2909  2909 I flutter : ZAVENTRA startup: loading config
+12-18 19:11:50.170  2909  2909 I flutter : ZAVENTRA net 200 in 1095ms r=config
+12-18 19:11:50.171  2909  2909 I flutter : ZAVENTRA net decoded ok=true keys=16
+12-18 19:11:50.174  2909  2909 I flutter : ZAVENTRA config reply received
+12-18 19:11:50.174  2909  2909 I flutter : ZAVENTRA config applied
+12-18 19:11:50.174  2909  2909 I flutter : ZAVENTRA startup: config loaded (true)
+12-18 19:11:50.174  2909  2909 I flutter : ZAVENTRA startup: ready (config true, user false)
+12-18 19:11:53.535  2909  2909 I flutter : ZAVENTRA tick 5s
+12-18 19:11:58.535  2909  2909 I flutter : ZAVENTRA tick 10s
+12-18 19:12:03.535  2909  2909 I flutter : ZAVENTRA tick 15s
+12-18 19:12:08.535  2909  2909 I flutter : ZAVENTRA tick 20s
+12-18 19:12:13.536  2909  2909 I flutter : ZAVENTRA tick 25s
+12-18 19:12:18.535  2909  2909 I flutter : ZAVENTRA tick 30s
+12-18 19:12:23.535  2909  2909 I flutter : ZAVENTRA tick 35s
+12-18 19:12:28.535  2909  2909 I flutter : ZAVENTRA tick 40s
+12-18 19:12:33.538  2909  2909 I flutter : ZAVENTRA tick 45s
+12-18 19:12:34.657  2909  2909 I flutter : ZAVENTRA net 200 in 721ms r=log%2Fevents
+12-18 19:12:34.667  2909  2909 I flutter : ZAVENTRA net decoded ok=true keys=2
+12-18 19:12:38.535  2909  2909 I flutter : ZAVENTRA tick 50s
+12-18 19:12:43.535  2909  2909 I flutter : ZAVENTRA tick 55s
+12-18 19:12:48.535  2909  2909 I flutter : ZAVENTRA tick 60s
+12-18 19:12:53.536  2909  2909 I flutter : ZAVENTRA tick 65s
+12-18 19:12:58.535  2909  2909 I flutter : ZAVENTRA tick 70s
+12-18 19:13:03.535  2909  2909 I flutter : ZAVENTRA tick 75s
+12-18 19:13:08.536  2909  2909 I flutter : ZAVENTRA tick 80s
+12-18 19:13:13.535  2909  2909 I flutter : ZAVENTRA tick 85s
+12-18 19:13:18.535  2909  2909 I flutter : ZAVENTRA tick 90s
+12-18 19:13:23.535  2909  2909 I flutter : ZAVENTRA tick 95s
