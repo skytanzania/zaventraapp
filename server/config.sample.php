@@ -67,3 +67,22 @@ define('FIREBASE_API_KEY', '');       // "Web API key" / current_key
 define('FIREBASE_APP_ID', '');        // e.g. '1:1234567890:android:abc123'
 define('FIREBASE_SENDER_ID', '');     // project number, e.g. '1234567890'
 define('FIREBASE_SERVICE_ACCOUNT_FILE', '');
+
+
+/* ---------------------------------------------------------------------
+ *  APP LANGUAGES (Google Cloud Translation) — v1.6
+ *  The app is translated automatically the first time someone picks a language, then cached.
+ *  Option A (recommended, nothing to paste): enable "Cloud Translation API" in the same Google
+ *  Cloud project and give the service account above the role "Cloud Translation API User".
+ *  Option B: create an API key restricted to the Cloud Translation API and paste it here.
+ * --------------------------------------------------------------------- */
+define('GOOGLE_TRANSLATE_API_KEY', '');   // Option B only
+define('GOOGLE_CLOUD_PROJECT', '');       // empty = same as FIREBASE_PROJECT_ID
+
+/* ---------------------------------------------------------------------
+ *  VOICE & VIDEO CALLS — optional TURN relay (v1.6)
+ *  Calls work without this on most networks (Google STUN). For callers behind strict mobile
+ *  or office networks, run coturn (e.g. on your Contabo server) with use-auth-secret and set:
+ * --------------------------------------------------------------------- */
+define('TURN_URLS', '');      // e.g. 'turn:turn.skytanzania.co.tz:3478?transport=udp,turn:turn.skytanzania.co.tz:3478?transport=tcp'
+define('TURN_SECRET', '');    // the same static-auth-secret as in turnserver.conf
