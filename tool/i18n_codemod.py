@@ -196,7 +196,7 @@ def wrap_file(path):
     out.append(src[last:])
     src = ''.join(out)
     src = drop_bad_const(src)
-    if "core/i18n.dart'" not in src and 'i18n.dart' not in os.path.basename(path):
+    if not re.search(r"^import '[^']*i18n\.dart';", src, re.M) and 'i18n.dart' not in os.path.basename(path):
         rel = os.path.relpath(os.path.join(LIB, 'core/i18n.dart'), os.path.dirname(path)).replace(os.sep, '/')
         m = list(re.finditer(r"^import .*;$", src, re.M))
         pos = m[-1].end() if m else 0

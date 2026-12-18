@@ -10,7 +10,6 @@ import 'app_state.dart';
 import 'calls.dart';
 import 'i18n.dart';
 import 'models.dart';
-import 'i18n.dart';
 
 /// Shows in-app banners for notifications that arrive while the app is open.
 final GlobalKey<ScaffoldMessengerState> messengerKey = GlobalKey<ScaffoldMessengerState>();

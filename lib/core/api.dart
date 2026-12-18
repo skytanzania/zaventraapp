@@ -6,7 +6,6 @@ import 'package:http/http.dart' as http;
 
 import 'config.dart';
 import 'i18n.dart';
-import 'i18n.dart';
 
 class ApiException implements Exception {
   final String message;

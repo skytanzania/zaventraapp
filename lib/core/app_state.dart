@@ -11,7 +11,6 @@ import 'calls.dart';
 import 'i18n.dart';
 import 'push.dart';
 import 'models.dart';
-import 'i18n.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 

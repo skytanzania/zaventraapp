@@ -14,7 +14,6 @@ class Monitor {
   static const appVersion = '1.6.0';
   static String _device = '';
   static final List<Map<String, dynamic>> _queue = [];
-  static Timer? _timer;
   static final Map<String, DateTime> _recent = {};
 
   static Future<void> init() async {
@@ -39,7 +38,7 @@ class Monitor {
       report('dart', error.toString(), stack);
       return true;
     };
-    _timer = Timer.periodic(const Duration(seconds: 45), (_) => flush());
+    Timer.periodic(const Duration(seconds: 45), (_) => flush());
   }
 
   /// Sends one crash/error report (the same error at most once a minute).

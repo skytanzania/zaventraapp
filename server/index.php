@@ -2812,7 +2812,7 @@ function page_settings()
     layout_top('Settings');
     ?>
 <main class="container page narrow">
-  <div class="card mb"><h3><i class="fa-solid fa-circle-half-stroke"></i> Appearance</h3><p class="muted small">Light, dark, or follow your device.</p>
+  <div class="card mb"><h3><i class="fa-solid fa-circle-half-stroke"></i> Appearance</h3><p class="muted small">Light, dark, ✨ Glow, or follow your device.</p>
     <div class="row-gap"><label class="check"><input type="radio" name="zv-theme" value="system"> System</label><label class="check"><input type="radio" name="zv-theme" value="light"> Light</label><label class="check"><input type="radio" name="zv-theme" value="dark"> Dark</label><label class="check"><input type="radio" name="zv-theme" value="glow"> ✨ Glow</label></div></div>
   <div class="page-head"><div><h1>Settings & privacy</h1></div></div>
   <form method="post" class="card"><?= csrf_field() ?><input type="hidden" name="action" value="save_privacy">
@@ -3173,6 +3173,12 @@ html[data-glow] a{color:#ffd1ec}
 html[data-glow] .btn,html[data-glow] .nav-ico,html[data-glow] .tabs a{color:#fff}
 html[data-glow] .tabs a.active{background:rgba(255,255,255,.18);border-radius:999px}
 .call-line{display:inline-flex;gap:6px;align-items:center;font-weight:700;opacity:.9}
+html[data-glow] .people-tabs a{background:rgba(255,255,255,.12)!important;color:#fff!important;border:1px solid rgba(255,255,255,.2)!important}
+html[data-glow] .people-tabs a.active{background:#fff!important;color:#4e1580!important}
+html[data-glow] .conv{background:rgba(255,255,255,.08)!important;color:#fff;border-color:rgba(255,255,255,.12)!important}
+html[data-glow] .conv:hover{background:rgba(255,255,255,.16)!important}
+html[data-glow] .chip{background:rgba(255,255,255,.16)!important;color:#fff!important}
+html[data-glow] .ucard .act,html[data-glow] .ucard a{color:#ffd1ec}
 
 .score-badge{position:absolute;top:10px;left:10px;background:rgba(0,0,0,.5);color:#fff;font-weight:800;font-size:11.5px;padding:5px 9px;border-radius:20px;z-index:2}
 .score-badge.hot{background:var(--grad)}
