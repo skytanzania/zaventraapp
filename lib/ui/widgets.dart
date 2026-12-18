@@ -725,9 +725,9 @@ class _SearchListState extends State<_SearchList> {
 }
 
 /// Returns true when signed in; otherwise shows the "join or log in" sheet.
-bool requireAuth(BuildContext context, [String reason = tr('Create a free account or log in to continue.')]) {
+bool requireAuth(BuildContext context, [String? reason]) {
   if (context.read<AppState>().loggedIn) return true;
-  showAuthSheet(context, reason);
+  showAuthSheet(context, reason ?? tr('Create a free account or log in to continue.'));
   return false;
 }
 
