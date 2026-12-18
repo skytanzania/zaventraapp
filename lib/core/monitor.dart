@@ -43,8 +43,8 @@ class Monitor {
 
   /// Sends one crash/error report (the same error at most once a minute).
   static void report(String kind, String message, StackTrace? stack) {
-    // Always visible in the device log (adb logcat -s flutter).
-    debugPrint('ZAVENTRA ERROR [$kind] $message\n${(stack ?? StackTrace.current).toString().split('\n').take(12).join('\n')}');
+    // Visible in the device log (adb logcat -s flutter) in debug and test builds.
+    if (kDebugMode || const bool.fromEnvironment('SMOKE')) debugPrint('ZAVENTRA ERROR [$kind] $message\n${(stack ?? StackTrace.current).toString().split('\n').take(12).join('\n')}');
     if (kDebugMode) return;
     final key = '$kind|$message';
     final last = _recent[key];

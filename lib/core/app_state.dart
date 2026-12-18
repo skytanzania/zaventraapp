@@ -86,9 +86,9 @@ class AppState extends ChangeNotifier {
         if (cm != null) user = cm;
       }
       final net = () async {
-        debugPrint('ZAVENTRA startup: loading config');
+        if (const bool.fromEnvironment('SMOKE')) debugPrint('ZAVENTRA startup: loading config');
         await loadConfig();
-        debugPrint('ZAVENTRA startup: config loaded (${config.isNotEmpty})');
+        if (const bool.fromEnvironment('SMOKE')) debugPrint('ZAVENTRA startup: config loaded (${config.isNotEmpty})');
         if (Api.token != null) {
           try {
             await refreshMe();
@@ -104,7 +104,7 @@ class AppState extends ChangeNotifier {
       // whatever happens, open the app
       Monitor.report('startup', e.toString(), st);
     } finally {
-      debugPrint('ZAVENTRA startup: ready (config ${config.isNotEmpty}, user ${user != null})');
+      if (const bool.fromEnvironment('SMOKE')) debugPrint('ZAVENTRA startup: ready (config ${config.isNotEmpty}, user ${user != null})');
       ready = true;
       notifyListeners();
     }
