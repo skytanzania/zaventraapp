@@ -38,6 +38,15 @@ def patch_manifest():
     if add:
         s = re.sub(r'(<manifest[^>]*>\s*\n)', lambda m: m.group(1) + add, s, count=1)
     s = re.sub(r'android:label="[^"]*"', 'android:label="ZAVENTRA"', s, count=1)
+    # Keep the app running through every settings change (keyboard or touch devices, SIM/network,
+    # dark mode, language, font size…). Without this Android restarts the screen right after
+    # launch on some phones, and the app has to start all over again.
+    cc = ('mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|'
+          'orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|fontWeightAdjustment')
+    if 'android:configChanges=' in s:
+        s = re.sub(r'android:configChanges="[^"]*"', 'android:configChanges="%s"' % cc, s, count=1)
+    else:
+        s = re.sub(r'(<activity\b)', r'\1 android:configChanges="%s"' % cc, s, count=1)
     # Push notifications: default channel, small white icon and brand colour
     meta = [('com.google.firebase.messaging.default_notification_channel_id', 'android:value="zaventra_main"'),
             ('com.google.firebase.messaging.default_notification_icon', 'android:resource="@drawable/ic_stat_zaventra"'),
