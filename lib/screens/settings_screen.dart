@@ -11,6 +11,7 @@ import '../core/i18n.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/notif_bell.dart';
 import 'language_screen.dart';
 import 'premium_screen.dart';
 
@@ -122,7 +123,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           subtitle: Text(sub),
         );
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Settings & privacy'))),
+      appBar: AppBar(title: Text(tr('Settings & privacy')), actions: [NotifBell()]),
       body: ListView(padding: EdgeInsets.fromLTRB(12, 4, 12, 30), children: [
         ZCard(
           padding: EdgeInsets.symmetric(vertical: 4),
@@ -283,7 +284,7 @@ class _BlockedScreenState extends State<BlockedScreen> {
   Widget build(BuildContext context) {
     final l = _list;
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Blocked members'))),
+      appBar: AppBar(title: Text(tr('Blocked members')), actions: [NotifBell()]),
       body: l == null
           ? Loading()
           : l.isEmpty

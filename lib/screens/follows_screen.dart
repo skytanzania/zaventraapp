@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/api.dart';
+import '../core/realtime.dart';
 import '../core/i18n.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/notif_bell.dart';
 import 'profile_screen.dart';
 
 /// Followers / Following of a member (two tabs, endless scrolling).
@@ -49,7 +52,7 @@ class _FollowsScreenState extends State<FollowsScreen> {
               Tab(text: _tab(tr('Followers'), _counts['followers'])),
               Tab(text: _tab(trc('following_count', 'Following'), _counts['following'])),
             ],
-          ),
+          ), actions: [NotifBell()],
         ),
         body: TabBarView(children: [
           _FollowList(userId: widget.userId, route: 'followers', isMe: widget.isMe, name: widget.name, onCounts: _setCounts),
@@ -82,9 +85,14 @@ class _FollowListState extends State<_FollowList> with AutomaticKeepAliveClientM
   @override
   bool get wantKeepAlive => true;
 
+  StreamSubscription<Set<String>>? _rt; // live updates
+
   @override
   void initState() {
     super.initState();
+    _rt = onRealtime({'follow'}, () {
+      if (mounted) _load(reset: true);
+    });
     _scroll.addListener(() {
       if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 400) _load();
     });
@@ -93,6 +101,7 @@ class _FollowListState extends State<_FollowList> with AutomaticKeepAliveClientM
 
   @override
   void dispose() {
+    _rt?.cancel();
     _scroll.dispose();
     super.dispose();
   }

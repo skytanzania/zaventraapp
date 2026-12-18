@@ -11,6 +11,7 @@ import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/notif_bell.dart';
 import '../core/i18n.dart';
 
 class EditProfileScreen extends StatefulWidget {
@@ -203,7 +204,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(tr('Edit profile')),
-        actions: [TextButton(onPressed: _saving ? null : _save, child: Text(tr('Save'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)))],
+        actions: [NotifBell(), TextButton(onPressed: _saving ? null : _save, child: Text(tr('Save'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)))],
       ),
       body: ListView(controller: _scroll, padding: EdgeInsets.fromLTRB(16, 4, 16, 40), children: [
         ZCard(

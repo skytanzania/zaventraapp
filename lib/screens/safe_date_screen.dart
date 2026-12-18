@@ -6,6 +6,7 @@ import '../core/api.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/notif_bell.dart';
 import '../core/i18n.dart';
 
 String _planText(String withName, String place, DateTime when, String? contactName) {
@@ -58,7 +59,7 @@ class _SafeDatesScreenState extends State<SafeDatesScreen> {
   Widget build(BuildContext context) {
     final l = _dates;
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Safe Date 🛡'))),
+      appBar: AppBar(title: Text(tr('Safe Date 🛡')), actions: [NotifBell()]),
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: ZColors.brand,
         foregroundColor: Colors.white,
@@ -175,7 +176,7 @@ class _SafeDateFormScreenState extends State<SafeDateFormScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Plan a Safe Date'))),
+      appBar: AppBar(title: Text(tr('Plan a Safe Date')), actions: [NotifBell()]),
       body: ListView(padding: EdgeInsets.all(18), children: [
         TextField(controller: _with, enabled: widget.withMember == null, decoration: InputDecoration(labelText: tr('Who are you meeting?'), prefixIcon: Icon(Icons.person_outline))),
         SizedBox(height: 12),

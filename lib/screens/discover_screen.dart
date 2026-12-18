@@ -8,9 +8,9 @@ import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/notif_bell.dart';
 import 'chat_screen.dart';
 import 'edit_profile_screen.dart';
-import 'notifications_screen.dart';
 import 'profile_screen.dart';
 import 'search_screen.dart';
 import 'spark_screen.dart';
@@ -255,11 +255,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
         IconButton(tooltip: tr('Daily Spark'), icon: Icon(Icons.bolt_rounded, size: 28, color: ZColors.gold), onPressed: () => push(context, SparkScreen())),
         IconButton(tooltip: tr('Search'), icon: Icon(Icons.search_rounded, size: 28), onPressed: () => push(context, SearchScreen())),
         if (s.loggedIn)
-          IconButton(
-            tooltip: tr('Notifications'),
-            icon: Badge(isLabelVisible: s.unreadNotifications > 0, label: Text('${s.unreadNotifications}'), child: Icon(Icons.notifications_none_rounded, size: 28)),
-            onPressed: () => push(context, NotificationsScreen()),
-          )
+          NotifBell(size: 28)
         else
           Padding(
             padding: EdgeInsets.only(right: 6),

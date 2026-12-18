@@ -1,15 +1,16 @@
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:provider/provider.dart';
 
 import '../core/app_state.dart';
+import '../core/i18n.dart';
+import '../core/perms.dart';
 import '../core/push.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import '../core/i18n.dart';
 
-/// Shown once, the first time the app opens: asks for location and notifications,
-/// explaining why each helps. Either can be skipped and turned on later.
+/// Asks for every permission ZAVENTRA needs: notifications, location, camera, microphone and
+/// nearby devices. Shown on first launch and again at every launch while one is missing.
+/// A permission Android no longer prompts for gets an "Open settings" button instead.
 class PermissionsScreen extends StatefulWidget {
   const PermissionsScreen({super.key});
   @override
@@ -17,120 +18,181 @@ class PermissionsScreen extends StatefulWidget {
 }
 
 class _PermissionsScreenState extends State<PermissionsScreen> {
-  bool _loc = false;
-  bool _notif = false;
+  Map<AppPerm, bool> _ok = {};
+  Map<AppPerm, bool> _blocked = {};
   bool _busy = false;
+  AppLifecycleListener? _life;
 
   @override
   void initState() {
     super.initState();
+    // back from the phone's Settings: show what changed
+    _life = AppLifecycleListener(onResume: _check);
     _check();
   }
 
+  @override
+  void dispose() {
+    _life?.dispose();
+    super.dispose();
+  }
+
   Future<void> _check() async {
-    var loc = false;
-    try {
-      final p = await Geolocator.checkPermission();
-      loc = p == LocationPermission.always || p == LocationPermission.whileInUse;
-    } catch (_) {}
-    final n = await Push.isPermitted();
-    if (mounted) setState(() {
-      _loc = loc;
-      _notif = n;
-    });
+    final ok = await Perms.all();
+    final bl = <AppPerm, bool>{};
+    for (final p in AppPerm.values) {
+      bl[p] = !(ok[p] ?? false) && await Perms.blocked(p);
+    }
+    if (mounted) {
+      setState(() {
+        _ok = ok;
+        _blocked = bl;
+      });
+    }
   }
 
-  Future<void> _askLocation() async {
-    final ok = await context.read<AppState>().updateLocation(prompt: true);
-    if (mounted) setState(() => _loc = ok);
+  Future<void> _ask(AppPerm p) async {
+    if (_blocked[p] == true) {
+      await Perms.openSettings();
+      return;
+    }
+    final s = context.read<AppState>();
+    switch (p) {
+      case AppPerm.notifications:
+        await Push.requestPermission();
+      case AppPerm.location:
+        await s.updateLocation(prompt: true);
+      default:
+        await Perms.request(p);
+    }
+    await _check();
   }
 
-  Future<void> _askNotifications() async {
-    final ok = await Push.requestPermission();
-    if (mounted) setState(() => _notif = ok);
-  }
+  bool get _allDone => _ok.isNotEmpty && !_ok.containsValue(false);
 
   Future<void> _allowAll() async {
+    if (_allDone) return _finish();
     setState(() => _busy = true);
-    if (!_loc) await _askLocation();
-    if (!_notif) await _askNotifications();
+    for (final p in AppPerm.values) {
+      if (_ok[p] == true || _blocked[p] == true) continue;
+      await _ask(p);
+    }
     if (!mounted) return;
     setState(() => _busy = false);
-    await context.read<AppState>().finishPermissions();
+    if (_allDone) {
+      await _finish();
+    } else if (_blocked.containsValue(true)) {
+      showSnack(context, tr('Some permissions are turned off in your phone settings. Tap “Open settings” to allow them.'));
+    }
   }
 
-  Widget _tile({required IconData icon, required Color color, required String title, required String text, required bool done, required VoidCallback onAllow}) {
+  Future<void> _finish() => context.read<AppState>().finishPermissions();
+
+  ({IconData icon, Color color, String title, String text}) _info(AppPerm p) => switch (p) {
+        AppPerm.notifications => (
+            icon: Icons.notifications_active_rounded,
+            color: ZColors.violet,
+            title: tr('Notifications'),
+            text: tr('Know the moment you get a message, a like, a match or a call — even when the app is closed.'),
+          ),
+        AppPerm.location => (
+            icon: Icons.near_me_rounded,
+            color: ZColors.brand,
+            title: tr('Location'),
+            text: tr('See how far away people are, find matches near you and get auto-matched with people close by. Your exact location is never shown.'),
+          ),
+        AppPerm.camera => (
+            icon: Icons.videocam_rounded,
+            color: ZColors.blue,
+            title: tr('Camera'),
+            text: tr('For video calls, profile photos and your verification selfie.'),
+          ),
+        AppPerm.microphone => (
+            icon: Icons.mic_rounded,
+            color: ZColors.ok,
+            title: tr('Microphone'),
+            text: tr('So people can hear you in voice and video calls.'),
+          ),
+        AppPerm.nearby => (
+            icon: Icons.headphones_rounded,
+            color: ZColors.gold,
+            title: tr('Nearby devices'),
+            text: tr('Use Bluetooth headphones and car speakers during calls.'),
+          ),
+      };
+
+  Widget _tile(AppPerm p) {
+    final i = _info(p);
+    final done = _ok[p] == true;
+    final blocked = _blocked[p] == true;
     return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.fromLTRB(16, 16, 12, 16),
-      decoration: BoxDecoration(color: ZColors.card, borderRadius: BorderRadius.circular(20), border: Border.all(color: ZColors.line), boxShadow: zShadow(.05)),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
+      decoration: BoxDecoration(
+        color: ZColors.card,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: done ? ZColors.ok.withValues(alpha: .45) : ZColors.line),
+        boxShadow: zShadow(.05),
+      ),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Container(
-          width: 46,
-          height: 46,
-          decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(14)),
-          child: Icon(icon, color: color, size: 26),
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(color: i.color.withValues(alpha: .12), borderRadius: BorderRadius.circular(14)),
+          child: Icon(i.icon, color: i.color, size: 25),
         ),
-        const SizedBox(width: 14),
+        const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: ZColors.ink)),
-            const SizedBox(height: 4),
-            Text(text, style: TextStyle(color: ZColors.muted, height: 1.35, fontSize: 13.5)),
+            Text(i.title, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: ZColors.ink)),
+            const SizedBox(height: 3),
+            Text(i.text, style: TextStyle(color: ZColors.muted, height: 1.35, fontSize: 13.5)),
           ]),
         ),
-        const SizedBox(width: 8),
-        done
-            ? const Padding(padding: EdgeInsets.only(top: 10), child: Icon(Icons.check_circle_rounded, color: ZColors.ok, size: 28))
-            : TextButton(onPressed: onAllow, child: Text(tr('Allow'))),
+        const SizedBox(width: 6),
+        if (done)
+          const Padding(padding: EdgeInsets.only(top: 8), child: Icon(Icons.check_circle_rounded, color: ZColors.ok, size: 28))
+        else
+          TextButton(onPressed: _busy ? null : () => _ask(p), child: Text(blocked ? tr('Open settings') : tr('Allow'))),
       ]),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final allDone = _loc && _notif;
+    final missing = _ok.values.where((v) => !v).length;
     return Scaffold(
       body: SafeArea(
-        child: ListView(padding: const EdgeInsets.fromLTRB(22, 26, 22, 22), children: [
-          Center(child: ClipRRect(borderRadius: BorderRadius.circular(24), child: Image.asset('assets/images/logo.png', width: 84, height: 84))),
-          const SizedBox(height: 18),
-          Text(tr('Welcome to ZAVENTRA'), textAlign: TextAlign.center, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: ZColors.ink, letterSpacing: -.4)),
+        child: ListView(padding: const EdgeInsets.fromLTRB(20, 22, 20, 22), children: [
+          Center(child: ClipRRect(borderRadius: BorderRadius.circular(24), child: Image.asset('assets/images/logo.png', width: 76, height: 76))),
+          const SizedBox(height: 16),
+          Text(tr('Allow permissions'), textAlign: TextAlign.center, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: ZColors.ink, letterSpacing: -.4)),
           const SizedBox(height: 8),
-          Text(tr('Two quick permissions help ZAVENTRA work at its best. You can change them any time in your phone settings.'),
+          Text(tr('ZAVENTRA needs these permissions to work well: messages and calls arrive instantly, calls have sound and video, and you see people near you.'),
               textAlign: TextAlign.center, style: TextStyle(color: ZColors.muted, height: 1.4)),
-          const SizedBox(height: 26),
-          _tile(
-            icon: Icons.near_me_rounded,
-            color: ZColors.brand,
-            title: tr('Location'),
-            text: tr('See how far away people are, find matches near you and get auto-matched with people close by. Your exact location is never shown.'),
-            done: _loc,
-            onAllow: _askLocation,
-          ),
-          _tile(
-            icon: Icons.notifications_active_rounded,
-            color: ZColors.violet,
-            title: tr('Notifications'),
-            text: tr('Know the moment you get a message, a like or a match — plus when a time capsule opens or someone challenges you to a duel.'),
-            done: _notif,
-            onAllow: _askNotifications,
-          ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 22),
+          if (_ok.isEmpty) const Padding(padding: EdgeInsets.all(30), child: Center(child: CircularProgressIndicator())) else ...AppPerm.values.map(_tile),
+          const SizedBox(height: 10),
           GradientButton(
-            label: allDone ? tr('Continue') : tr('Allow & continue'),
-            icon: allDone ? Icons.arrow_forward_rounded : Icons.check_rounded,
+            label: _allDone ? tr('Continue') : tr('Allow all'),
+            icon: _allDone ? Icons.arrow_forward_rounded : Icons.verified_user_rounded,
             loading: _busy,
             onPressed: _allowAll,
           ),
-          const SizedBox(height: 6),
-          if (!allDone)
+          if (!_allDone && _ok.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              missing == 1 ? tr('1 permission is still off. Some features will not work until you allow it.') : trf('{0} permissions are still off. Some features will not work until you allow them.', [missing]),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: ZColors.amberText, fontSize: 13, fontWeight: FontWeight.w600),
+            ),
             Center(
               child: TextButton(
-                onPressed: () => context.read<AppState>().finishPermissions(),
+                onPressed: _busy ? null : _finish,
                 child: Text(tr('Not now'), style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600)),
               ),
             ),
+          ],
         ]),
       ),
     );

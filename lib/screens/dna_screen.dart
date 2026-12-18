@@ -7,6 +7,7 @@ import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/notif_bell.dart';
 
 /// Values DNA: 12 quick questions about how you live and love.
 /// Everyone who answers gets a % values match on every profile.
@@ -61,13 +62,13 @@ class _DnaScreenState extends State<DnaScreen> {
   Widget build(BuildContext context) {
     final qs = context.watch<AppState>().dnaQuestions;
     if (qs.isEmpty) {
-      return Scaffold(appBar: AppBar(), body: ErrorRetry(message: tr('Could not load the quiz.'), onRetry: () => context.read<AppState>().loadConfig().then((_) => setState(() {}))));
+      return Scaffold(appBar: AppBar(actions: [NotifBell()]), body: ErrorRetry(message: tr('Could not load the quiz.'), onRetry: () => context.read<AppState>().loadConfig().then((_) => setState(() {}))));
     }
     if (_answers.length != qs.length) _answers = List<int>.filled(qs.length, 0);
     return Scaffold(
       appBar: AppBar(
         title: Text(tr('Values DNA 🧬')),
-        actions: [TextButton(onPressed: _saving ? null : _save, child: Text(tr('Save'), style: TextStyle(fontWeight: FontWeight.w800)))],
+        actions: [NotifBell(), TextButton(onPressed: _saving ? null : _save, child: Text(tr('Save'), style: TextStyle(fontWeight: FontWeight.w800)))],
       ),
       body: Column(children: [
         Padding(

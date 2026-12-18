@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'api.dart';
+import 'realtime.dart';
 import 'app_state.dart';
 import 'calls.dart';
 import 'i18n.dart';
@@ -99,6 +100,7 @@ class Push {
 
   static void _foreground(RemoteMessage m) {
     unawaited(_state?.refreshCounts());
+    Realtime.poke(); // update open screens at once
     final title = m.notification?.title ?? asStr(m.data['title']) ?? tr('ZAVENTRA');
     final body = m.notification?.body ?? asStr(m.data['body']) ?? '';
     final type = asStr(m.data['type']) ?? '';

@@ -11,6 +11,8 @@ import 'calls.dart';
 import 'i18n.dart';
 import 'push.dart';
 import 'models.dart';
+import 'perms.dart';
+import 'realtime.dart';
 import 'monitor.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -25,6 +27,8 @@ class AppState extends ChangeNotifier {
 
   /// False until the first-launch screen asking for location and notifications has been shown.
   bool permOnboarded = true;
+  /// A needed permission is off: the permissions screen is shown again at launch.
+  bool permsNeeded = false;
 
   bool ready = false;
   bool offline = false;
@@ -78,6 +82,7 @@ class AppState extends ChangeNotifier {
       Api.token = prefs.getString(_kToken);
       themeMode = prefs.getString(_kTheme) ?? 'light';
       permOnboarded = prefs.getBool(_kPerm) ?? false;
+      permsNeeded = !await Perms.allGranted().timeout(const Duration(seconds: 2), onTimeout: () => true);
       // Last known settings and profile: the app opens instantly, even on a slow network.
       final cc = await JsonCache.read('config');
       if (cc != null) config = cc;
@@ -123,6 +128,7 @@ class AppState extends ChangeNotifier {
   /// Called when the first-launch permissions screen is finished (or skipped).
   Future<void> finishPermissions() async {
     permOnboarded = true;
+    permsNeeded = false; // until the next launch
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kPerm, true);
@@ -271,9 +277,24 @@ class AppState extends ChangeNotifier {
 
   // ---------------- counts ----------------
   void _startPolling() {
+    // Live updates every few seconds (see Realtime); a slow safety net for the counts as well.
+    Realtime.start(this);
     _timer?.cancel();
-    refreshCounts();
-    _timer = Timer.periodic(Duration(seconds: 20), (_) => refreshCounts());
+    _timer = Timer.periodic(Duration(seconds: 60), (_) => refreshCounts());
+  }
+
+  /// A live update arrived: new counts, a ringing call, or changes to my own profile.
+  void applySync(Map<String, dynamic> r, Set<String> kinds) {
+    final c = r['counts'];
+    if (c is Map) {
+      unreadMessages = asInt(c['messages']) ?? unreadMessages;
+      unreadNotifications = asInt(c['notifications']) ?? unreadNotifications;
+      newLikes = asInt(c['likes']) ?? newLikes;
+    }
+    final callId = asInt(asMap(r['incoming_call'])['id']);
+    if (callId != null) unawaited(Calls.incoming(callId));
+    if (kinds.contains('me') || kinds.contains('follow')) unawaited(refreshMe().catchError((_) {}));
+    notifyListeners();
   }
 
   Future<void> refreshCounts() async {
@@ -310,6 +331,7 @@ class AppState extends ChangeNotifier {
 
   void _clear() {
     _timer?.cancel();
+    Realtime.stop();
     Api.token = null;
     user = null;
     unreadMessages = 0;

@@ -70,6 +70,7 @@ class _CallScreenState extends State<CallScreen> {
     Calls.activeCallId = widget.callId;
     _initRenderers();
     if (widget.outgoing) {
+      _ringback(true);
       _startOutgoing();
     } else {
       _ring(true);
@@ -85,6 +86,15 @@ class _CallScreenState extends State<CallScreen> {
 
   /// The phone's own ringtone while a call is coming in (silent / vibrate mode is respected).
   static const _ringtone = MethodChannel('zaventra/ringtone');
+
+  bool _ringbackOn = false;
+
+  /// "Tuu… tuu…" for the caller until the other person answers.
+  void _ringback(bool on) {
+    if (on == _ringbackOn) return;
+    _ringbackOn = on;
+    _ringtone.invokeMethod(on ? 'ringback_start' : 'ringback_stop').catchError((_) => null);
+  }
 
   void _ring(bool on) {
     if (on == _ringing) return;
@@ -192,6 +202,7 @@ class _CallScreenState extends State<CallScreen> {
 
   void _onConnected() {
     if (_phase == _Phase.active || _closing) return;
+    _ringback(false);
     Monitor.event('call_connected', {'type': widget.video ? 'video' : 'voice'});
     HapticFeedback.mediumImpact();
     setState(() {
@@ -239,7 +250,10 @@ class _CallScreenState extends State<CallScreen> {
         }
         final st = asStr(asMap(r['call'])['status']);
         if (!_closing) {
-          if (st == 'accepted' && _phase == _Phase.ringing) setState(() => _phase = _Phase.connecting);
+          if (st == 'accepted' && _phase == _Phase.ringing) {
+            _ringback(false);
+            setState(() => _phase = _Phase.connecting);
+          }
           if (st == 'rejected') _finish(trf('{0} declined the call', [widget.peer.name]));
           if (st == 'missed') _finish(tr('No answer'));
           if (st == 'cancelled') _finish(tr('Call cancelled'));
@@ -349,6 +363,7 @@ class _CallScreenState extends State<CallScreen> {
     if (_closing) return;
     _closing = true;
     _ring(false);
+    _ringback(false);
     if (tellServer) unawaited(Api.post('call/end', {'id': widget.callId}).catchError((_) => <String, dynamic>{}));
     Monitor.event('call_finished', {'secs': _dur.inSeconds, 'type': widget.video ? 'video' : 'voice'});
     _release();
@@ -392,6 +407,7 @@ class _CallScreenState extends State<CallScreen> {
     if (!_closing) {
       _closing = true;
       _ring(false);
+      _ringback(false);
       final route = _phase == _Phase.incoming ? 'call/reject' : 'call/end';
       unawaited(Api.post(route, {'id': widget.callId}).catchError((_) => <String, dynamic>{}));
       _release();

@@ -1,13 +1,16 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/realtime.dart';
 import '../core/calls.dart';
 import '../core/i18n.dart';
 import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/notif_bell.dart';
 import 'chat_screen.dart';
 import 'dna_screen.dart';
 import 'follows_screen.dart';
@@ -29,10 +32,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
   bool _acting = false;
   bool _following = false; // follow request in flight
 
+  StreamSubscription<Set<String>>? _rt; // live updates
+
   @override
   void initState() {
     super.initState();
+    _rt = onRealtime({'follow', 'matches'}, () {
+      if (mounted) _load();
+    });
     _load();
+  }
+
+  @override
+  void dispose() {
+    _rt?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -248,14 +262,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_error != null) return Scaffold(appBar: AppBar(), body: ErrorRetry(message: _error!, onRetry: () {
+    if (_error != null) return Scaffold(appBar: AppBar(actions: [NotifBell()]), body: ErrorRetry(message: _error!, onRetry: () {
       setState(() => _error = null);
       _load();
     }));
     final u = _u;
     if (u == null) {
       return Scaffold(
-        appBar: AppBar(title: Text(widget.preview?.name ?? '')),
+        appBar: AppBar(title: Text(widget.preview?.name ?? ''), actions: [NotifBell()]),
         body: Loading(),
       );
     }
@@ -280,6 +294,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: CircleAvatar(backgroundColor: Colors.black38, child: IconButton(icon: Icon(Icons.arrow_back, color: Colors.white), onPressed: () => Navigator.pop(context))),
           ),
           actions: [
+            if (context.watch<AppState>().loggedIn)
+              Padding(
+                padding: EdgeInsets.only(right: 6),
+                child: CircleAvatar(backgroundColor: Colors.black38, child: NotifBell(color: Colors.white, size: 22)),
+              ),
             if (!isMe)
               Padding(
                 padding: EdgeInsets.only(right: 6),

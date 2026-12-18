@@ -7,6 +7,7 @@ import '../core/billing.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/notif_bell.dart';
 import 'me_screen.dart';
 import 'premium_screen.dart';
 import '../core/i18n.dart';
@@ -107,7 +108,7 @@ class _ShopScreenState extends State<ShopScreen> {
     return ListenableBuilder(
       listenable: _billing,
       builder: (context, _) => Scaffold(
-        appBar: AppBar(title: Text(tr('Extras'))),
+        appBar: AppBar(title: Text(tr('Extras')), actions: [NotifBell()]),
         body: _error != null
             ? ErrorRetry(message: _error!, onRetry: _load)
             : _d == null

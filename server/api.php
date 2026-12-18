@@ -9,9 +9,9 @@
  *  Route: api.php?r=<route>               e.g. api.php?r=auth/login
  * ===================================================================== */
 
-define('API_VERSION', '1.7.0');
+define('API_VERSION', '1.8.0');
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
-define('SCHEMA_REV', '3.5.0');
+define('SCHEMA_REV', '3.6.0');
 define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 10);
@@ -123,6 +123,7 @@ function schema()
         'visits' => ['cols' => ['id' => $id, 'visitor_id' => $uid, 'visited_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_visit (visitor_id, visited_id)', 'KEY k_visited (visited_id, created_at)']],
         'favorites' => ['cols' => ['id' => $id, 'user_id' => $uid, 'fav_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_fav (user_id, fav_id)']],
         'follows' => ['cols' => ['id' => $id, 'follower_id' => $uid, 'followed_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_follow (follower_id, followed_id)', 'KEY k_followed (followed_id)']],
+        'sync_events' => ['cols' => ['id' => $id, 'user_id' => $uid, 'kind' => "VARCHAR(20) NOT NULL", 'created_at' => $ts], 'idx' => ['KEY k_user (user_id, id)', 'KEY k_time (created_at)']],
         'blocks' => ['cols' => ['id' => $id, 'blocker_id' => $uid, 'blocked_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_block (blocker_id, blocked_id)', 'KEY k_blocked (blocked_id)']],
         'reports' => ['cols' => ['id' => $id, 'reporter_id' => $uid, 'reported_id' => $uid, 'reason' => "VARCHAR(60) NOT NULL", 'details' => "TEXT NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'open'", 'created_at' => $ts], 'idx' => ['KEY k_status (status)']],
         'plans' => ['cols' => ['id' => $id, 'name' => "VARCHAR(60) NOT NULL", 'days' => "INT UNSIGNED NOT NULL DEFAULT 30", 'price' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'features' => "TEXT NULL", 'active' => "TINYINT(1) NOT NULL DEFAULT 1", 'sort' => "INT NOT NULL DEFAULT 0", 'google_product_id' => "VARCHAR(100) NULL"], 'idx' => []],
@@ -286,9 +287,29 @@ function do_follow($me, $id, $on)
     } else {
         q("DELETE FROM follows WHERE follower_id=? AND followed_id=?", [$me['id'], $id]);
     }
+    sync_bump([$me['id'], $id], 'follow');
     return ['following' => is_following($me['id'], $id), 'follows_me' => is_following($id, $me['id'])] + follow_counts($id);
 }
-function notify($uid, $type, $from = null, $data = '') { q("INSERT INTO notifications (user_id, type, from_id, data) VALUES (?,?,?,?)", [$uid, $type, $from, mb_substr((string)$data, 0, 255)]); push_for_notify($uid, $type, $from, (string)$data); }
+/* ---------------- REAL-TIME SYNC ----------------
+ * Every change that another screen should show at once (new message, read receipt, notification,
+ * like, match, follow, call) adds a tiny event for that member. The app asks "anything new since
+ * event N?" every few seconds (api.php?r=sync) and refreshes only what changed. Events older than
+ * an hour are pruned. */
+function sync_bump($uids, $kind)
+{
+    static $seen = [];
+    foreach ((array)$uids as $uid) {
+        $uid = (int)$uid;
+        if ($uid <= 0 || isset($seen[$uid . $kind])) continue;
+        $seen[$uid . $kind] = true;
+        try { q("INSERT INTO sync_events (user_id, kind) VALUES (?,?)", [$uid, substr($kind, 0, 20)]); } catch (Throwable $e) {}
+    }
+}
+function notify($uid, $type, $from = null, $data = '') {
+    $sk = ['like' => 'likes', 'superlike' => 'likes', 'match' => 'matches', 'automatch' => 'matches', 'follow' => 'follow', 'visit' => 'likes',
+        'premium' => 'me', 'verified' => 'me', 'photo_approved' => 'me', 'photo_rejected' => 'me', 'purchase' => 'me', 'missed_call' => 'message', 'capsule' => 'message'];
+    sync_bump($uid, 'notify'); if (isset($sk[$type])) sync_bump($uid, $sk[$type]);
+ q("INSERT INTO notifications (user_id, type, from_id, data) VALUES (?,?,?,?)", [$uid, $type, $from, mb_substr((string)$data, 0, 255)]); push_for_notify($uid, $type, $from, (string)$data); }
 function likes_today($uid, $super = false) { return (int)val("SELECT COUNT(*) FROM likes WHERE from_id=? AND created_at>=CURDATE() AND " . ($super ? "type='super'" : "type<>'pass'"), [$uid]); }
 function split_tags($s) { return array_values(array_filter(array_map('trim', explode(',', (string)$s)), 'strlen')); }
 function tags($s, $max = 15)
@@ -527,6 +548,7 @@ function call_finish($c, $status, $by)
     if (!q("UPDATE calls SET status=?, ended_at=NOW(), duration=?, ended_by=? WHERE id=? AND status IN ('ringing','accepted')", [$status, $dur, $by, $c['id']])->rowCount()) return;
     $c = row("SELECT * FROM calls WHERE id=?", [$c['id']]);
     q("INSERT INTO messages (sender_id, receiver_id, body, kind, ref_id, is_read) VALUES (?,?,?,'call',?,?)", [$c['caller_id'], $c['callee_id'], call_line($c), $c['id'], $status === 'ended' ? 1 : 0]);
+    sync_bump([$c['caller_id'], $c['callee_id']], 'message');
     if (in_array($status, ['missed', 'cancelled'], true)) notify($c['callee_id'], 'missed_call', $c['caller_id'], $c['type']);
 }
 // Calls ring for 45 seconds; after that they count as missed. Calls left open (app killed) end after 4 hours.
@@ -1324,6 +1346,28 @@ case 'me/delete':
     delete_user($u['id']);
     ok(['message' => 'Your account has been deleted.']);
 
+case 'sync':
+    // ?rev=N -> {rev, kinds:[...changed since N], counts (when something changed), incoming_call}
+    $u = auth_user(); $uid = (int)$u['id']; $since = max(0, inp_int('rev'));
+    if (mt_rand(1, 200) === 1) q("DELETE FROM sync_events WHERE created_at < NOW() - INTERVAL 1 HOUR");
+    $ev = rows("SELECT id, kind FROM sync_events WHERE user_id=? AND id>? ORDER BY id ASC LIMIT 200", [$uid, $since]);
+    $rev = $ev ? (int)end($ev)['id'] : $since;
+    $kinds = array_values(array_unique(array_map(function ($e) { return $e['kind']; }, $ev)));
+    if ($since === 0 || !$ev) $gmax = (int)val("SELECT COALESCE(MAX(id),0) FROM sync_events");
+    if ($since === 0 && $gmax === 0) { q("INSERT INTO sync_events (user_id, kind) VALUES (?, 'hello')", [$uid]); $gmax = (int)db()->lastInsertId(); }
+    if ($since === 0) { $rev = $gmax; $kinds = ['all']; } // first check after opening the app: load everything once
+    elseif (!$ev && $gmax > 0 && $since > $gmax) { $rev = $gmax; $kinds = ['all']; } // server data was reset
+    $out = ['rev' => $rev, 'kinds' => $kinds];
+    if ($kinds) {
+        call_expire();
+        $ic = row("SELECT c.id, c.type, c.caller_id, u.name FROM calls c JOIN users u ON u.id=c.caller_id WHERE c.callee_id=? AND c.status='ringing' AND c.created_at > NOW() - INTERVAL 45 SECOND ORDER BY c.id DESC LIMIT 1", [$uid]);
+        $out += ['incoming_call' => $ic ? ['id' => (int)$ic['id'], 'type' => $ic['type'], 'from' => (int)$ic['caller_id'], 'name' => $ic['name']] : null,
+            'counts' => ['messages' => (int)val("SELECT COUNT(*) FROM messages WHERE receiver_id=? AND is_read=0", [$uid]),
+                'notifications' => (int)val("SELECT COUNT(*) FROM notifications WHERE user_id=? AND is_read=0", [$uid]),
+                'likes' => (int)val("SELECT COUNT(*) FROM likes l JOIN users u ON u.id=l.from_id WHERE l.to_id=? AND l.type<>'pass' AND u.status='active' AND l.from_id NOT IN (SELECT to_id FROM likes WHERE from_id=?)", [$uid, $uid])]];
+    }
+    ok($out);
+
 case 'counts':
     $u = auth_user();
     call_expire();
@@ -1483,6 +1527,7 @@ case 'duel/start':
     q("INSERT INTO duels (a_id, b_id, qs) VALUES (?,?,?)", [$me['id'], $to, implode(',', array_slice($idx, 0, 5))]);
     $did = (int)db()->lastInsertId();
     q("INSERT INTO messages (sender_id, receiver_id, body, kind, ref_id) VALUES (?,?,?,?,?)", [$me['id'], $to, '⚔️ This or That — I challenged you to a duel! Open the ZAVENTRA app to play.', 'duel', $did]);
+    sync_bump([$me['id'], $to], 'message');
     $m = row("SELECT * FROM messages WHERE id=?", [db()->lastInsertId()]);
     notify($to, 'duel', $me['id']);
     ok(['message' => msg_json($m, $me['id']), 'duel' => duel_json(row("SELECT * FROM duels WHERE id=?", [$did]), $me['id']), 'messages_left' => $left < 0 ? -1 : max(0, $left - 1)]);
@@ -1524,6 +1569,7 @@ case 'call/start':
     }
     q("INSERT INTO calls (caller_id, callee_id, type) VALUES (?,?,?)", [$me['id'], $to, $type]);
     $cid = (int)db()->lastInsertId();
+    sync_bump($to, 'call');
     push_user($to, $type === 'video' ? '📹 Incoming video call' : '📞 Incoming voice call', $me['name'] . ' is calling you…',
         ['type' => 'call', 'call_id' => (string)$cid, 'from' => (string)$me['id'], 'call_type' => $type, 'name' => $me['name']]);
     ok(['call' => call_json(row("SELECT * FROM calls WHERE id=?", [$cid]), $me['id']), 'user' => card($t, $me), 'ice_servers' => ice_servers($me['id'])]);
@@ -1547,6 +1593,7 @@ case 'call/answer':
     if ((int)$c['callee_id'] !== (int)$me['id']) fail('Only the person being called can answer.', 403);
     if ($c['status'] !== 'ringing') fail($c['status'] === 'cancelled' || $c['status'] === 'missed' ? 'This call has ended.' : 'This call is no longer ringing.', 409, ['code' => 'call_over', 'status' => $c['status']]);
     q("UPDATE calls SET status='accepted', answered_at=NOW() WHERE id=? AND status='ringing'", [$c['id']]);
+    sync_bump([$c['caller_id'], $c['callee_id']], 'call');
     ok(['call' => call_json(row("SELECT * FROM calls WHERE id=?", [$c['id']]), $me['id']), 'ice_servers' => ice_servers($me['id'])]);
 
 case 'call/reject':
@@ -1557,6 +1604,7 @@ case 'call/end':
     if ($c['status'] === 'accepted') call_finish($c, 'ended', $me['id']);
     elseif ($c['status'] === 'ringing') call_finish($c, $isCaller ? 'cancelled' : 'rejected', $me['id']);
     q("INSERT INTO call_signals (call_id, from_id, kind, payload) VALUES (?,?,?,?)", [$c['id'], $me['id'], 'bye', '{}']);
+    sync_bump([$c['caller_id'], $c['callee_id']], 'call');
     ok(['call' => call_json(row("SELECT * FROM calls WHERE id=?", [$c['id']]), $me['id'])]);
 
 case 'call/signal':
@@ -1749,6 +1797,7 @@ case 'block':
         q("DELETE FROM matches WHERE user1=? AND user2=?", [min($me['id'], $id), max($me['id'], $id)]);
         q("DELETE FROM favorites WHERE (user_id=? AND fav_id=?) OR (user_id=? AND fav_id=?)", [$me['id'], $id, $id, $me['id']]);
         q("DELETE FROM follows WHERE (follower_id=? AND followed_id=?) OR (follower_id=? AND followed_id=?)", [$me['id'], $id, $id, $me['id']]);
+        sync_bump([$me['id'], $id], 'matches');
     }
     ok(['message' => 'Member blocked.']);
 
@@ -1805,7 +1854,7 @@ case 'messages':
     $me = auth_user(); $w = inp_int('with'); $after = inp_int('after');
     $o = row("SELECT * FROM users WHERE id=? AND status='active'", [$w]);
     if (!$o || blocked($me['id'], $w)) fail('This conversation is not available.', 404);
-    q("UPDATE messages SET is_read=1 WHERE sender_id=? AND receiver_id=? AND is_read=0", [$w, $me['id']]);
+    if (q("UPDATE messages SET is_read=1 WHERE sender_id=? AND receiver_id=? AND is_read=0", [$w, $me['id']])->rowCount()) { sync_bump($w, 'read'); sync_bump($me['id'], 'counts'); }
     $before = inp_int('before'); $per = max(20, min(100, inp_int('limit', 50)));
     $ms = $after > 0
         ? rows("SELECT * FROM messages WHERE id>? AND ((sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?)) ORDER BY id ASC LIMIT 300", [$after, $me['id'], $w, $w, $me['id']])
@@ -1837,6 +1886,7 @@ case 'send':
     $days = inp_int('capsule_days');
     $unlock = in_array($days, [1, 3, 7, 30, 365], true) ? gmdate('Y-m-d H:i:s', time() + $days * 86400) : null;
     q("INSERT INTO messages (sender_id, receiver_id, body, flag, kind, unlock_at) VALUES (?,?,?,?,?,?)", [$me['id'], $to, $body, $flag, $unlock ? 'capsule' : null, $unlock]);
+    sync_bump([$me['id'], $to], 'message');
     $m = row("SELECT * FROM messages WHERE id=?", [db()->lastInsertId()]);
     push_user($to, $unlock ? '⏳ ' . $me['name'] . ' sent you a time capsule' : $me['name'], $unlock ? 'It opens in ' . $days . ' day' . ($days === 1 ? '' : 's') . '. No peeking!' : ($flag ? 'New message' : mb_substr($body, 0, 140)),
         ['type' => 'message', 'from' => (string)$me['id']]);
@@ -1861,7 +1911,7 @@ case 'likes':
 case 'notifications':
     $me = auth_user(); $prem = premium($me);
     $list = rows("SELECT n.*, u.id AS uid, u.name, u.photo, u.soul_first, u.status AS ustatus FROM notifications n LEFT JOIN users u ON u.id=n.from_id WHERE n.user_id=? ORDER BY n.id DESC LIMIT 100", [$me['id']]);
-    q("UPDATE notifications SET is_read=1 WHERE user_id=? AND is_read=0", [$me['id']]);
+    if (q("UPDATE notifications SET is_read=1 WHERE user_id=? AND is_read=0", [$me['id']])->rowCount()) sync_bump($me['id'], 'counts');
     $out = [];
     foreach ($list as $n) {
         $hidden = !$prem && in_array($n['type'], ['like', 'superlike', 'visit', 'spark'], true);

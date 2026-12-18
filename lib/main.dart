@@ -127,7 +127,7 @@ class AuthGate extends StatelessWidget {
     // First launch: choose the app language (English unless another is picked)…
     if (!I18n.chosen) return LanguageScreen(onDone: s.refresh);
     // …then location and notifications (each can be skipped).
-    if (!s.permOnboarded) return PermissionsScreen();
+    if (!s.permOnboarded || s.permsNeeded) return PermissionsScreen();
     // The app opens straight into the main interface; signing up is only asked for
     // when a member action needs an account.
     return HomeShell();

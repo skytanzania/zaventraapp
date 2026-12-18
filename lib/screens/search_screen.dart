@@ -6,6 +6,7 @@ import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/notif_bell.dart';
 import 'chat_screen.dart';
 import 'profile_screen.dart';
 import '../core/i18n.dart';
@@ -191,7 +192,7 @@ class _SearchScreenState extends State<SearchScreen> {
             enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: BorderSide(color: ZColors.line)),
           ),
         ),
-        actions: [IconButton(icon: Icon(Icons.tune_rounded), onPressed: _filters)],
+        actions: [NotifBell(), IconButton(icon: Icon(Icons.tune_rounded), onPressed: _filters)],
       ),
       body: _loading
           ? Loading()

@@ -8,6 +8,7 @@ import '../core/cache.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/notif_bell.dart';
 import 'profile_screen.dart';
 import '../core/i18n.dart';
 
@@ -333,6 +334,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
             icon: Badge(isLabelVisible: _activeFilters > 0, label: Text('$_activeFilters'), child: Icon(Icons.tune_rounded, size: 27)),
             onPressed: _filters,
           ),
+          NotifBell(size: 27),
         ]),
         SizedBox(height: 10),
         Padding(

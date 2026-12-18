@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/realtime.dart';
 import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
@@ -21,10 +23,21 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   List<Map<String, dynamic>>? _list;
   String? _error;
 
+  StreamSubscription<Set<String>>? _rt; // live updates
+
   @override
   void initState() {
     super.initState();
+    _rt = onRealtime({'notify'}, () {
+      if (mounted) _load();
+    });
     _load();
+  }
+
+  @override
+  void dispose() {
+    _rt?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {

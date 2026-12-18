@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/realtime.dart';
 import '../core/calls.dart';
 import '../core/monitor.dart';
 import '../core/app_state.dart';
@@ -12,6 +13,7 @@ import '../core/models.dart';
 import '../core/push.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/notif_bell.dart';
 import 'duel_screen.dart';
 import 'premium_screen.dart';
 import 'profile_screen.dart';
@@ -56,9 +58,14 @@ class _ChatScreenState extends State<ChatScreen> {
   AppLifecycleListener? _life;
   bool _paused = false;
 
+  StreamSubscription<Set<String>>? _rt; // live updates
+
   @override
   void initState() {
     super.initState();
+    _rt = onRealtime({'message', 'read', 'matches'}, () {
+      if (mounted) _refresh();
+    });
     _other = widget.preview;
     Push.openChatWith = widget.userId;
     _scroll.addListener(() {
@@ -77,7 +84,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Duration get _pollEvery {
     final idle = DateTime.now().difference(_lastActivity).inSeconds;
-    return Duration(milliseconds: idle < 90 ? 2500 : (idle < 300 ? 6000 : 12000));
+    // Live updates bring new messages at once; this slower check also keeps 'online' and typing state fresh.
+    return Duration(milliseconds: idle < 90 ? 6000 : (idle < 300 ? 12000 : 25000));
   }
 
   void _schedule() {
@@ -105,6 +113,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    _rt?.cancel();
     if (Push.openChatWith == widget.userId) Push.openChatWith = null;
     _poll?.cancel();
     _life?.dispose();
@@ -429,7 +438,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ]),
               ),
-        actions: [
+        actions: [NotifBell(), 
           if (o != null) ...[
             IconButton(tooltip: tr('Voice call'), icon: Icon(Icons.call_rounded, color: ZColors.brand), onPressed: () => Calls.start(context, o, 'voice')),
             IconButton(tooltip: tr('Video call'), icon: Icon(Icons.videocam_rounded, color: ZColors.brand, size: 28), onPressed: () => Calls.start(context, o, 'video')),

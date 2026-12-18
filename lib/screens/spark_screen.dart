@@ -7,6 +7,7 @@ import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/notif_bell.dart';
 import 'profile_screen.dart';
 import '../core/i18n.dart';
 
@@ -144,7 +145,7 @@ class _SparkScreenState extends State<SparkScreen> {
     }
     _wasLoggedIn = logged;
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Daily Spark ✨'))),
+      appBar: AppBar(title: Text(tr('Daily Spark ✨')), actions: [NotifBell()]),
       body: _loading
           ? Loading()
           : _error != null

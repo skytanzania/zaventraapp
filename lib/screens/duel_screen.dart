@@ -5,6 +5,7 @@ import '../core/api.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/notif_bell.dart';
 import '../core/i18n.dart';
 
 /// This or That duel: both people pick one side of 5 quick pairs, without seeing
@@ -84,7 +85,7 @@ class _DuelScreenState extends State<DuelScreen> {
         if (!didPop) Navigator.of(context).pop(_duel);
       },
       child: Scaffold(
-        appBar: AppBar(title: Text(tr('⚔️ This or That'))),
+        appBar: AppBar(title: Text(tr('⚔️ This or That')), actions: [NotifBell()]),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
             : _error != null

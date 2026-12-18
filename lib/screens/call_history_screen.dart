@@ -7,6 +7,7 @@ import '../core/i18n.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/notif_bell.dart';
 import 'chat_screen.dart';
 
 /// Recent voice and video calls, newest first (loads more while scrolling).
@@ -90,7 +91,7 @@ class _CallHistoryScreenState extends State<CallHistoryScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Calls'))),
+      appBar: AppBar(title: Text(tr('Calls')), actions: [NotifBell()]),
       body: _loading
           ? const Loading()
           : _error != null

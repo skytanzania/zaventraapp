@@ -80,55 +80,129 @@ def patch_activity():
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var ringtone: Ringtone? = null
+    private var tone: ToneGenerator? = null
+    private var vibrating = false
+    private val handler = Handler(Looper.getMainLooper())
+    private val ringLoop = object : Runnable {
+        // Android 8 and older cannot loop a Ringtone, so restart it while the call rings.
+        override fun run() {
+            try {
+                if (ringtone != null && ringtone?.isPlaying != true) ringtone?.play()
+            } catch (e: Exception) {
+            }
+            handler.postDelayed(this, 1500)
+        }
+    }
 
-    // Plays the phone's ringtone while an incoming call is on screen.
+    private fun vibrator(): Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+    else
+        @Suppress("DEPRECATION") (getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator)
+
+    private fun startRinging() {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val mode = am?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+        if (mode == AudioManager.RINGER_MODE_SILENT) return // silent mode: the screen shows the call, no sound
+        if (!vibrating) {
+            try {
+                val pattern = longArrayOf(0, 900, 700)
+                val v = vibrator()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) v?.vibrate(VibrationEffect.createWaveform(pattern, 0))
+                else @Suppress("DEPRECATION") v?.vibrate(pattern, 0)
+                vibrating = true
+            } catch (e: Exception) {
+            }
+        }
+        if (mode == AudioManager.RINGER_MODE_VIBRATE) return
+        try {
+            if (ringtone == null) {
+                ringtone = RingtoneManager.getRingtone(applicationContext, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
+                    ?: RingtoneManager.getRingtone(applicationContext, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
+                ringtone?.audioAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) ringtone?.isLooping = true
+            }
+            if (ringtone?.isPlaying != true) ringtone?.play()
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                handler.removeCallbacks(ringLoop)
+                handler.postDelayed(ringLoop, 1500)
+            }
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun stopRinging() {
+        handler.removeCallbacks(ringLoop)
+        try {
+            ringtone?.stop()
+        } catch (e: Exception) {
+        }
+        ringtone = null
+        if (vibrating) {
+            try {
+                vibrator()?.cancel()
+            } catch (e: Exception) {
+            }
+            vibrating = false
+        }
+    }
+
+    // What the caller hears while the other phone is ringing.
+    private fun startRingback() {
+        try {
+            if (tone == null) tone = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 85)
+            tone?.startTone(ToneGenerator.TONE_SUP_RINGTONE)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun stopRingback() {
+        try {
+            tone?.stopTone()
+            tone?.release()
+        } catch (e: Exception) {
+        }
+        tone = null
+    }
+
+    // zaventra/ringtone: play/stop = incoming ring + vibration, ringback_start/ringback_stop = outgoing tone.
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "zaventra/ringtone").setMethodCallHandler { call, result ->
             when (call.method) {
-                "play" -> {
-                    try {
-                        if (ringtone == null) {
-                            ringtone = RingtoneManager.getRingtone(applicationContext, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
-                            ringtone?.audioAttributes = AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                .build()
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) ringtone?.isLooping = true
-                        }
-                        if (ringtone?.isPlaying != true) ringtone?.play()
-                    } catch (e: Exception) {
-                    }
-                    result.success(null)
-                }
-                "stop" -> {
-                    try {
-                        ringtone?.stop()
-                    } catch (e: Exception) {
-                    }
-                    result.success(null)
-                }
+                "play" -> { startRinging(); result.success(null) }
+                "stop" -> { stopRinging(); result.success(null) }
+                "ringback_start" -> { startRingback(); result.success(null) }
+                "ringback_stop" -> { stopRingback(); result.success(null) }
                 else -> result.notImplemented()
             }
         }
     }
 
     override fun onDestroy() {
-        try {
-            ringtone?.stop()
-        } catch (e: Exception) {
-        }
+        stopRinging()
+        stopRingback()
         super.onDestroy()
     }
 

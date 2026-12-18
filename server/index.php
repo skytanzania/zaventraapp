@@ -22,7 +22,7 @@ define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('UPLOAD_URL', 'uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 8);
-define('SCHEMA_REV', '2.5.0');
+define('SCHEMA_REV', '2.6.0');
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
 
 @ini_set('memory_limit', '256M');
@@ -107,6 +107,7 @@ function schema()
         'visits' => ['cols' => ['id' => $id, 'visitor_id' => $uid, 'visited_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_visit (visitor_id, visited_id)', 'KEY k_visited (visited_id, created_at)']],
         'favorites' => ['cols' => ['id' => $id, 'user_id' => $uid, 'fav_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_fav (user_id, fav_id)']],
         'follows' => ['cols' => ['id' => $id, 'follower_id' => $uid, 'followed_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_follow (follower_id, followed_id)', 'KEY k_followed (followed_id)']],
+        'sync_events' => ['cols' => ['id' => $id, 'user_id' => $uid, 'kind' => "VARCHAR(20) NOT NULL", 'created_at' => $ts], 'idx' => ['KEY k_user (user_id, id)', 'KEY k_time (created_at)']],
         'blocks' => ['cols' => ['id' => $id, 'blocker_id' => $uid, 'blocked_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_block (blocker_id, blocked_id)', 'KEY k_blocked (blocked_id)']],
         'reports' => ['cols' => ['id' => $id, 'reporter_id' => $uid, 'reported_id' => $uid, 'reason' => "VARCHAR(60) NOT NULL", 'details' => "TEXT NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'open'", 'created_at' => $ts], 'idx' => ['KEY k_status (status)']],
         'plans' => ['cols' => ['id' => $id, 'name' => "VARCHAR(60) NOT NULL", 'days' => "INT UNSIGNED NOT NULL DEFAULT 30", 'price' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'features' => "TEXT NULL", 'active' => "TINYINT(1) NOT NULL DEFAULT 1", 'sort' => "INT NOT NULL DEFAULT 0", 'google_product_id' => "VARCHAR(100) NULL"], 'idx' => []],
@@ -330,8 +331,27 @@ function send_mail($to, $subject, $html)
     return @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $body, $headers);
 }
 
+/* ---------------- REAL-TIME SYNC ----------------
+ * Every change that another screen should show at once (new message, read receipt, notification,
+ * like, match, follow, call) adds a tiny event for that member. The app asks "anything new since
+ * event N?" every few seconds (api.php?r=sync) and refreshes only what changed. Events older than
+ * an hour are pruned. */
+function sync_bump($uids, $kind)
+{
+    static $seen = [];
+    foreach ((array)$uids as $uid) {
+        $uid = (int)$uid;
+        if ($uid <= 0 || isset($seen[$uid . $kind])) continue;
+        $seen[$uid . $kind] = true;
+        try { q("INSERT INTO sync_events (user_id, kind) VALUES (?,?)", [$uid, substr($kind, 0, 20)]); } catch (Throwable $e) {}
+    }
+}
 function notify($uid, $type, $from = null, $data = '')
 {
+    $sk = ['like' => 'likes', 'superlike' => 'likes', 'match' => 'matches', 'automatch' => 'matches', 'follow' => 'follow', 'visit' => 'likes',
+        'premium' => 'me', 'verified' => 'me', 'photo_approved' => 'me', 'photo_rejected' => 'me', 'purchase' => 'me', 'missed_call' => 'message', 'capsule' => 'message'];
+    sync_bump($uid, 'notify'); if (isset($sk[$type])) sync_bump($uid, $sk[$type]);
+
     q("INSERT INTO notifications (user_id, type, from_id, data) VALUES (?,?,?,?)", [$uid, $type, $from, mb_substr((string)$data, 0, 255)]);
     push_for_notify($uid, $type, $from, (string)$data);
 }
@@ -420,6 +440,7 @@ function follow_set($me, $id, $on)
     } else {
         q("DELETE FROM follows WHERE follower_id=? AND followed_id=?", [$me['id'], $id]);
     }
+    sync_bump([$me['id'], $id], 'follow');
     return ['following' => is_following($me['id'], $id), 'follows_me' => is_following($id, $me['id'])] + follow_counts($id);
 }
 const APP_PLAY_URL = 'https://play.google.com/store/apps/details?id=tz.co.salesmaster.zaventra';
@@ -911,6 +932,7 @@ if (isset($_GET['ajax'])) {
         $days = (int)($_POST['capsule_days'] ?? 0);
         $unlock = in_array($days, [1, 3, 7, 30, 365], true) ? date('Y-m-d H:i:s', time() + $days * 86400) : null;
         q("INSERT INTO messages (sender_id, receiver_id, body, flag, kind, unlock_at) VALUES (?,?,?,?,?,?)", [$u['id'], $to, $body, $flag, $unlock ? 'capsule' : null, $unlock]);
+        sync_bump([$u['id'], $to], 'message');
         $m = row("SELECT * FROM messages WHERE id=?", [db()->lastInsertId()]);
         push_user($to, $unlock ? '⏳ ' . $u['name'] . ' sent you a time capsule' : $u['name'], $unlock ? 'It opens in ' . $days . ' day' . ($days === 1 ? '' : 's') . '. No peeking!' : ($flag ? 'New message' : mb_substr($body, 0, 140)),
             ['type' => 'message', 'from' => (string)$u['id']]);
@@ -931,6 +953,7 @@ if (isset($_GET['ajax'])) {
         q("INSERT INTO duels (a_id, b_id, qs) VALUES (?,?,?)", [$u['id'], $to, implode(',', array_slice($idx, 0, 5))]);
         $did = (int)db()->lastInsertId();
         q("INSERT INTO messages (sender_id, receiver_id, body, kind, ref_id) VALUES (?,?,?,?,?)", [$u['id'], $to, '⚔️ This or That — I challenged you to a duel!', 'duel', $did]);
+        sync_bump([$u['id'], $to], 'message');
         notify($to, 'duel', $u['id']);
         json_out(['ok' => true, 'duel' => $did]);
     }
@@ -945,7 +968,7 @@ if (isset($_GET['ajax'])) {
     if ($a === 'poll') {
         $w = (int)($_POST['with'] ?? 0);
         $after = (int)($_POST['after'] ?? 0);
-        q("UPDATE messages SET is_read=1 WHERE sender_id=? AND receiver_id=? AND is_read=0", [$w, $u['id']]);
+        if (q("UPDATE messages SET is_read=1 WHERE sender_id=? AND receiver_id=? AND is_read=0", [$w, $u['id']])->rowCount()) { sync_bump($w, 'read'); sync_bump($u['id'], 'counts'); }
         $ms = rows("SELECT * FROM messages WHERE id>? AND ((sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?)) ORDER BY id ASC LIMIT 200", [$after, $u['id'], $w, $w, $u['id']]);
         $other = row("SELECT last_active FROM users WHERE id=?", [$w]);
         json_out(['ok' => true,
@@ -1231,6 +1254,7 @@ function act_block($u)
         q("DELETE FROM matches WHERE user1=? AND user2=?", [min($u['id'], $id), max($u['id'], $id)]);
         q("DELETE FROM favorites WHERE (user_id=? AND fav_id=?) OR (user_id=? AND fav_id=?)", [$u['id'], $id, $id, $u['id']]);
         q("DELETE FROM follows WHERE (follower_id=? AND followed_id=?) OR (follower_id=? AND followed_id=?)", [$u['id'], $id, $id, $u['id']]);
+        sync_bump([$u['id'], $id], 'matches');
         flash('Member blocked. They can no longer see your profile or contact you.');
     }
     redirect('?page=discover');
@@ -2628,7 +2652,7 @@ function page_chat()
     $me = me(); $oid = (int)($_GET['id'] ?? 0);
     $o = row("SELECT * FROM users WHERE id=? AND status='active'", [$oid]);
     if (!$o || $oid === (int)$me['id'] || blocked($me['id'], $oid)) { flash('This conversation is not available.', 'error'); redirect('?page=messages'); }
-    q("UPDATE messages SET is_read=1 WHERE sender_id=? AND receiver_id=? AND is_read=0", [$oid, $me['id']]);
+    if (q("UPDATE messages SET is_read=1 WHERE sender_id=? AND receiver_id=? AND is_read=0", [$oid, $me['id']])->rowCount()) { sync_bump($oid, 'read'); sync_bump($me['id'], 'counts'); }
     $msgs = rows("SELECT * FROM (SELECT * FROM messages WHERE (sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?) ORDER BY id DESC LIMIT 300) t ORDER BY id ASC", [$me['id'], $oid, $oid, $me['id']]);
     $can = can_message($me, $oid);
     $isMatch = matched($me['id'], $oid);
@@ -2728,7 +2752,7 @@ function page_notifications()
 {
     $me = me(); $prem = premium($me);
     $list = rows("SELECT n.*, u.name, u.photo, u.id AS uid, u.status AS ustatus FROM notifications n LEFT JOIN users u ON u.id=n.from_id WHERE n.user_id=? ORDER BY n.id DESC LIMIT 100", [$me['id']]);
-    q("UPDATE notifications SET is_read=1 WHERE user_id=? AND is_read=0", [$me['id']]);
+    if (q("UPDATE notifications SET is_read=1 WHERE user_id=? AND is_read=0", [$me['id']])->rowCount()) sync_bump($me['id'], 'counts');
     layout_top('Notifications');
     ?>
 <main class="container page narrow">

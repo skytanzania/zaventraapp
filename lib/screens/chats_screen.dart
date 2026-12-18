@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/realtime.dart';
 import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/notif_bell.dart';
 import 'call_history_screen.dart';
 import 'chat_screen.dart';
 import 'search_screen.dart';
@@ -27,13 +30,24 @@ class _ChatsScreenState extends State<ChatsScreen> {
   bool _hasMore = false;
   bool _loadingMore = false;
 
+  StreamSubscription<Set<String>>? _rt; // live updates
+
   @override
   void initState() {
     super.initState();
+    _rt = onRealtime({'message', 'matches', 'read'}, () {
+      if (mounted) _load();
+    });
     if (context.read<AppState>().loggedIn) {
       _requested = true;
       _load();
     }
+  }
+
+  @override
+  void dispose() {
+    _rt?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -88,7 +102,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
       _new = [];
       _loading = true;
       return Scaffold(
-        appBar: AppBar(title: Text(tr('Chats'))),
+        appBar: AppBar(title: Text(tr('Chats')), actions: [NotifBell()]),
         body: GuestPrompt(icon: Icons.chat_bubble_outline_rounded, title: tr('Chat with anyone'), text: tr('Create a free account to message any member, see your matches and keep your conversations.')),
       );
     }
@@ -102,7 +116,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
       _lastUnread = unread;
     }
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Chats')), actions: [
+      appBar: AppBar(title: Text(tr('Chats')), actions: [NotifBell(), 
         IconButton(tooltip: tr('Call history'), icon: Icon(Icons.call_rounded), onPressed: () => push(context, CallHistoryScreen())),
       ]),
       floatingActionButton: FloatingActionButton.extended(

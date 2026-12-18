@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/realtime.dart';
 import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/notif_bell.dart';
 import 'premium_screen.dart';
 import 'profile_screen.dart';
 import '../core/i18n.dart';
@@ -17,7 +20,7 @@ class LikesScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!context.watch<AppState>().loggedIn) {
       return Scaffold(
-        appBar: AppBar(title: Text(tr('Likes & interest'))),
+        appBar: AppBar(title: Text(tr('Likes & interest')), actions: [NotifBell()]),
         body: GuestPrompt(icon: Icons.favorite_border_rounded, title: tr('See who likes you'), text: tr('Create a free account to like people, get liked back and see who visited your profile.')),
       );
     }
@@ -31,7 +34,7 @@ class LikesScreen extends StatelessWidget {
             tabAlignment: TabAlignment.start,
             labelStyle: TextStyle(fontWeight: FontWeight.w800),
             tabs: [Tab(text: tr('Liked me')), Tab(text: tr('Visitors')), Tab(text: tr('Favorites')), Tab(text: tr('I liked'))],
-          ),
+          ), actions: [NotifBell()],
         ),
         body: TabBarView(children: [_LikesTab('likes'), _LikesTab('visitors'), _LikesTab('favorites'), _LikesTab('sent')]),
       ),
@@ -55,10 +58,21 @@ class _LikesTabState extends State<_LikesTab> with AutomaticKeepAliveClientMixin
   @override
   bool get wantKeepAlive => true;
 
+  StreamSubscription<Set<String>>? _rt; // live updates
+
   @override
   void initState() {
     super.initState();
+    _rt = onRealtime({'likes', 'matches'}, () {
+      if (mounted) _load();
+    });
     _load();
+  }
+
+  @override
+  void dispose() {
+    _rt?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {

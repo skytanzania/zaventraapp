@@ -12,6 +12,7 @@ import '../core/models.dart';
 import '../ui/google_button.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/notif_bell.dart';
 import 'dna_screen.dart';
 import 'edit_profile_screen.dart';
 import 'follows_screen.dart';
@@ -46,7 +47,7 @@ class MeScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: Text(tr('My ZAVENTRA')),
-        actions: [IconButton(icon: Icon(Icons.settings_outlined), onPressed: () => push(context, SettingsScreen()))],
+        actions: [NotifBell(), IconButton(icon: Icon(Icons.settings_outlined), onPressed: () => push(context, SettingsScreen()))],
       ),
       body: RefreshIndicator(
         onRefresh: () => s.refreshMe(),
@@ -212,7 +213,7 @@ class _VerifyScreenState extends State<VerifyScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Get verified'))),
+      appBar: AppBar(title: Text(tr('Get verified')), actions: [NotifBell()]),
       body: ListView(padding: EdgeInsets.all(22), children: [
         Center(
           child: Container(
