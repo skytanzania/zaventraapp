@@ -9,6 +9,9 @@ on:
   push:
     branches: [smoke]
 
+permissions:
+  contents: write
+
 jobs:
   smoke:
     runs-on: ubuntu-latest
@@ -52,6 +55,16 @@ jobs:
             adb shell input tap 540 2100; sleep 15; adb exec-out screencap -p > shot3.png
             adb logcat -d > logcat.txt
             adb logcat -d -s flutter:V AndroidRuntime:E > flutter.txt || true
+            echo "===== FLUTTER / CRASH LOG ====="; cat flutter.txt | tail -150
+            echo "===== APP LINES ====="; grep -iE "zaventra|flutter|FATAL|ANR in|Exception" logcat.txt | grep -viE "selinux|audit" | tail -150
+      - name: Publish results to the smoke-results branch
+        if: always()
+        run: |
+          mkdir -p /tmp/res && cp shot*.png logcat.txt flutter.txt /tmp/res/ 2>/dev/null || true
+          cd /tmp/res && git init -q && git checkout -q -b smoke-results
+          git config user.email ci@zaventra && git config user.name ci
+          git add -A && git commit -qm "smoke ${{ github.run_number }}" || true
+          git push -f -q "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" smoke-results
       - uses: actions/upload-artifact@v4
         if: always()
         with:
