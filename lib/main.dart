@@ -17,7 +17,7 @@ import 'ui/theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // The chosen language is ready before the first screen is drawn.
-  await I18n.load();
+  await I18n.load().timeout(const Duration(seconds: 3), onTimeout: () {});
   unawaited(Monitor.init());
   final state = AppState();
   runApp(ChangeNotifierProvider<AppState>.value(value: state, child: ZaventraApp()));

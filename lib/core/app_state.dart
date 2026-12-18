@@ -11,6 +11,7 @@ import 'calls.dart';
 import 'i18n.dart';
 import 'push.dart';
 import 'models.dart';
+import 'monitor.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
@@ -65,31 +66,51 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> init() async {
-    Api.onUnauthorized = _clear;
     final billing = Billing.instance;
-    billing.onPremiumChanged = () async {
-      try {
-        await refreshMe();
-      } catch (_) {}
-    };
-    final prefs = await SharedPreferences.getInstance();
-    Api.token = prefs.getString(_kToken);
-    themeMode = prefs.getString(_kTheme) ?? 'light';
-    permOnboarded = prefs.getBool(_kPerm) ?? false;
-    await loadConfig();
-    if (Api.token != null) {
-      try {
-        await refreshMe();
-        offline = false;
-      } on ApiException catch (e) {
-        offline = e.status == 0;
+    try {
+      Api.onUnauthorized = _clear;
+      billing.onPremiumChanged = () async {
+        try {
+          await refreshMe();
+        } catch (_) {}
+      };
+      final prefs = await SharedPreferences.getInstance();
+      Api.token = prefs.getString(_kToken);
+      themeMode = prefs.getString(_kTheme) ?? 'light';
+      permOnboarded = prefs.getBool(_kPerm) ?? false;
+      // Last known settings and profile: the app opens instantly, even on a slow network.
+      final cc = await JsonCache.read('config');
+      if (cc != null) config = cc;
+      if (Api.token != null) {
+        final cm = await JsonCache.read('me');
+        if (cm != null) user = cm;
       }
+      final net = () async {
+        debugPrint('ZAVENTRA startup: loading config');
+        await loadConfig();
+        debugPrint('ZAVENTRA startup: config loaded (${config.isNotEmpty})');
+        if (Api.token != null) {
+          try {
+            await refreshMe();
+            offline = false;
+          } on ApiException catch (e) {
+            offline = e.status == 0;
+          } catch (_) {}
+        }
+      }();
+      // Never keep the splash screen up waiting for the server.
+      await net.timeout(Duration(seconds: (cc != null || user != null) ? 2 : 6), onTimeout: () {});
+    } catch (e, st) {
+      // whatever happens, open the app
+      Monitor.report('startup', e.toString(), st);
+    } finally {
+      debugPrint('ZAVENTRA startup: ready (config ${config.isNotEmpty}, user ${user != null})');
+      ready = true;
+      notifyListeners();
     }
-    ready = true;
-    notifyListeners();
-    unawaited(billing.init().then((_) => _restoreOnce()));
+    unawaited(billing.init().then((_) => _restoreOnce()).catchError((_) {}));
     unawaited(updateLocation());
-    if (permOnboarded) unawaited(Push.init(this));
+    if (permOnboarded) unawaited(Push.init(this).catchError((_) {}));
   }
 
   Future<void> setThemeMode(String mode) async {
@@ -139,8 +160,11 @@ class AppState extends ChangeNotifier {
   Future<void> loadConfig() async {
     try {
       config = await Api.get('config');
+      unawaited(JsonCache.write('config', config));
       notifyListeners();
-    } catch (_) {}
+    } catch (e, st) {
+      Monitor.report('config', e.toString(), st);
+    }
   }
 
   Future<void> _onAuth(Map<String, dynamic> r) async {
@@ -177,6 +201,7 @@ class AppState extends ChangeNotifier {
   Future<void> refreshMe() async {
     final r = await Api.get('me', {'tz_offset': myTzOffset()});
     user = asMap(r['user']);
+    unawaited(JsonCache.write('me', user!));
     _startPolling();
     notifyListeners();
   }
