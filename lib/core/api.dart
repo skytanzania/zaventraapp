@@ -67,7 +67,12 @@ class Api {
         _etags[key] = (tag, res.body);
       }
       return res;
-    }).whenComplete(() => _inflight.remove(key));
+    });
+    // NOTE: the callback must not return the removed Future — whenComplete would then wait
+    // for this same request to finish and it would never complete (the v1.6.0 "stuck on splash" bug).
+    f.whenComplete(() {
+      _inflight.remove(key);
+    }).ignore();
     _inflight[key] = f;
     return f;
   }
