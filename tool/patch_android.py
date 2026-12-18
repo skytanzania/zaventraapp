@@ -253,6 +253,17 @@ def patch_proguard():
     print('proguard rules written')
 
 
+def patch_gradle_properties():
+    # Some plugins (tflite_flutter) compile Java for 11 and Kotlin for the JDK's version; Android's
+    # D8 handles both, so report the mismatch as a warning instead of failing the build.
+    p = os.path.join(A, 'gradle.properties')
+    s = read(p) if os.path.exists(p) else ''
+    if 'kotlin.jvm.target.validation.mode' not in s:
+        s = s.rstrip('\n') + '\nkotlin.jvm.target.validation.mode=warning\n'
+        write(p, s)
+    print('gradle.properties patched')
+
+
 def patch_gradle():
     g = os.path.join(A, 'app/build.gradle')
     k = os.path.join(A, 'app/build.gradle.kts')
@@ -328,5 +339,6 @@ if __name__ == '__main__':
     patch_manifest()
     patch_activity()
     patch_proguard()
+    patch_gradle_properties()
     patch_gradle()
     verify()
