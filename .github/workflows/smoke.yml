@@ -59,7 +59,10 @@ jobs:
             sleep 20; adb exec-out screencap -p > shot2.png
             SZ=$(adb shell wm size | tail -1 | sed 's/.*: //'); W=${SZ%x*}; H=${SZ#*x}
             T="adb shell input swipe $((W/2)) $((H*94/100)) $((W/2)) $((H*94/100)) 150"
-            $T; sleep 3; $T; sleep 12; adb exec-out screencap -p > shot3.png
+            adb shell input tap $((W/2)) $((H*40/100)); sleep 4; adb exec-out screencap -p > shot3.png
+            adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml ui.xml || true
+            adb shell getevent -pl 2>/dev/null | grep -iE "add device|name:|ABS_MT_POSITION" | head -20 > input.txt || true
+            $T; sleep 12; adb exec-out screencap -p > shot3b.png
             $T; sleep 15; adb exec-out screencap -p > shot4.png
             sleep 20; adb exec-out screencap -p > shot5.png
             adb logcat -d > logcat.txt
@@ -69,7 +72,7 @@ jobs:
       - name: Publish results to the smoke-results branch
         if: always()
         run: |
-          mkdir -p /tmp/res && cp shot*.png logcat.txt flutter.txt net.txt /tmp/res/ 2>/dev/null || true
+          mkdir -p /tmp/res && cp shot*.png logcat.txt flutter.txt net.txt ui.xml input.txt /tmp/res/ 2>/dev/null || true
           cd /tmp/res && git init -q && git checkout -q -b smoke-results
           git config user.email ci@zaventra && git config user.name ci
           git add -A && git commit -qm "smoke ${{ github.run_number }}" || true

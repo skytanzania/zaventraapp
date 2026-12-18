@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -25,6 +26,9 @@ Future<void> main() async {
   // Test builds only (--dart-define=SMOKE=true): a heartbeat proves the app is still responsive.
   if (const bool.fromEnvironment('SMOKE')) {
     Timer.periodic(const Duration(seconds: 5), (t) => debugPrint('ZAVENTRA tick ${t.tick * 5}s'));
+    GestureBinding.instance.pointerRouter.addGlobalRoute((e) {
+      if (e is PointerDownEvent || e is PointerUpEvent) debugPrint('ZAVENTRA touch ${e.runtimeType} at ${e.position}');
+    });
   }
 }
 
