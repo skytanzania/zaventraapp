@@ -113,6 +113,7 @@ class Api {
     } catch (_) {
       throw ApiException(trf('Unexpected server response ({0}).', [res.statusCode]), status: res.statusCode);
     }
+    if (_smoke) print('ZAVENTRA net decoded ok=${data['ok']} keys=${data.length}'); // i18n-skip
     if (data['ok'] == true) return data;
     final code = data['code']?.toString();
     if (res.statusCode == 401 || code == 'auth') {

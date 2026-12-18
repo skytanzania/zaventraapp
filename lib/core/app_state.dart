@@ -159,10 +159,14 @@ class AppState extends ChangeNotifier {
 
   Future<void> loadConfig() async {
     try {
-      config = await Api.get('config');
+      final c = await Api.get('config');
+      if (const bool.fromEnvironment('SMOKE')) print('ZAVENTRA config reply received'); // i18n-skip
+      config = c;
       unawaited(JsonCache.write('config', config));
       notifyListeners();
+      if (const bool.fromEnvironment('SMOKE')) print('ZAVENTRA config applied'); // i18n-skip
     } catch (e, st) {
+      if (const bool.fromEnvironment('SMOKE')) print('ZAVENTRA config failed: $e'); // i18n-skip
       Monitor.report('config', e.toString(), st);
     }
   }
