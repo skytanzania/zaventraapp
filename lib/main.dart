@@ -22,6 +22,10 @@ Future<void> main() async {
   final state = AppState();
   runApp(ChangeNotifierProvider<AppState>.value(value: state, child: ZaventraApp()));
   state.init();
+  // Test builds only (--dart-define=SMOKE=true): a heartbeat proves the app is still responsive.
+  if (const bool.fromEnvironment('SMOKE')) {
+    Timer.periodic(const Duration(seconds: 5), (t) => debugPrint('ZAVENTRA tick ${t.tick * 5}s'));
+  }
 }
 
 class ZaventraApp extends StatefulWidget {

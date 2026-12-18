@@ -86,17 +86,24 @@ class Api {
     }, timeout: 90);
   }
 
+  static const _smoke = bool.fromEnvironment('SMOKE');
+
   static Future<Map<String, dynamic>> _handle(Future<http.Response> Function() fn, {int timeout = 40}) async {
     http.Response res;
+    final sw = Stopwatch()..start();
     try {
       res = await fn().timeout(Duration(seconds: timeout));
-    } on SocketException {
+      if (_smoke) print('ZAVENTRA net ${res.statusCode} in ${sw.elapsedMilliseconds}ms ${res.request?.url.query}'); // i18n-skip
+    } on SocketException catch (e) {
+      if (_smoke) print('ZAVENTRA net socket error after ${sw.elapsedMilliseconds}ms: $e'); // i18n-skip
       throw ApiException(tr('No internet connection. Please check your network and try again.'));
     } on TimeoutException {
+      if (_smoke) print('ZAVENTRA net timeout after ${sw.elapsedMilliseconds}ms'); // i18n-skip
       throw ApiException(tr('The server is taking too long. Please try again.'));
     } on HandshakeException {
       throw ApiException(tr('Secure connection failed. Please try again.'));
-    } catch (_) {
+    } catch (e) {
+      if (_smoke) print('ZAVENTRA net error after ${sw.elapsedMilliseconds}ms: $e'); // i18n-skip
       throw ApiException(tr('Could not reach ZAVENTRA. Please try again.'));
     }
     Map<String, dynamic> data;

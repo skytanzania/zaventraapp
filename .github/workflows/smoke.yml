@@ -36,8 +36,12 @@ jobs:
           flutter pub get
           flutter create --platforms=android --org tz.co.salesmaster --project-name zaventra . >/dev/null 2>&1 || true
           python3 tool/patch_android.py || true
-          flutter build apk --release --target-platform android-x64
+          flutter build apk --release --target-platform android-x64 --dart-define=SMOKE=true
           cp build/app/outputs/flutter-apk/app-release.apk app.apk
+      - name: Time the live API from this machine
+        run: |
+          for r in ping config; do curl -s -o /dev/null --compressed -m 60 -w "$r: http=%{http_code} dns=%{time_namelookup}s connect=%{time_connect}s tls=%{time_appconnect}s first-byte=%{time_starttransfer}s total=%{time_total}s bytes=%{size_download}\n" "https://zaventra.salesmaster.co.tz/api.php?r=$r" | tee -a net.txt || echo "$r failed" | tee -a net.txt; done
+          curl -sI --compressed -m 60 "https://zaventra.salesmaster.co.tz/api.php?r=config" | tee -a net.txt || true
       - name: Run on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -50,9 +54,12 @@ jobs:
             adb install -r app.apk
             adb logcat -c
             adb shell am start -n tz.co.salesmaster.zaventra/.MainActivity
-            sleep 25; adb exec-out screencap -p > shot1.png
-            sleep 30; adb exec-out screencap -p > shot2.png
-            adb shell input tap 540 2100; sleep 15; adb exec-out screencap -p > shot3.png
+            adb shell wm size
+            sleep 20; adb exec-out screencap -p > shot1.png
+            sleep 20; adb exec-out screencap -p > shot2.png
+            SZ=$(adb shell wm size | tail -1 | sed 's/.*: //'); W=${SZ%x*}; H=${SZ#*x}
+            adb shell input tap $((W/2)) $((H*94/100)); sleep 10; adb exec-out screencap -p > shot3.png
+            adb shell input tap $((W/2)) $((H*94/100)); sleep 15; adb exec-out screencap -p > shot4.png
             adb logcat -d > logcat.txt
             adb logcat -d -s flutter:V AndroidRuntime:E > flutter.txt || true
             echo "===== FLUTTER / CRASH LOG ====="; cat flutter.txt | tail -150
@@ -60,7 +67,7 @@ jobs:
       - name: Publish results to the smoke-results branch
         if: always()
         run: |
-          mkdir -p /tmp/res && cp shot*.png logcat.txt flutter.txt /tmp/res/ 2>/dev/null || true
+          mkdir -p /tmp/res && cp shot*.png logcat.txt flutter.txt net.txt /tmp/res/ 2>/dev/null || true
           cd /tmp/res && git init -q && git checkout -q -b smoke-results
           git config user.email ci@zaventra && git config user.name ci
           git add -A && git commit -qm "smoke ${{ github.run_number }}" || true
