@@ -58,8 +58,10 @@ jobs:
             sleep 20; adb exec-out screencap -p > shot1.png
             sleep 20; adb exec-out screencap -p > shot2.png
             SZ=$(adb shell wm size | tail -1 | sed 's/.*: //'); W=${SZ%x*}; H=${SZ#*x}
-            adb shell input tap $((W/2)) $((H*94/100)); sleep 10; adb exec-out screencap -p > shot3.png
-            adb shell input tap $((W/2)) $((H*94/100)); sleep 15; adb exec-out screencap -p > shot4.png
+            T="adb shell input swipe $((W/2)) $((H*94/100)) $((W/2)) $((H*94/100)) 150"
+            $T; sleep 3; $T; sleep 12; adb exec-out screencap -p > shot3.png
+            $T; sleep 15; adb exec-out screencap -p > shot4.png
+            sleep 20; adb exec-out screencap -p > shot5.png
             adb logcat -d > logcat.txt
             adb logcat -d -s flutter:V AndroidRuntime:E > flutter.txt || true
             echo "===== FLUTTER / CRASH LOG ====="; cat flutter.txt | tail -150
