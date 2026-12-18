@@ -11,6 +11,9 @@ import '../core/calls.dart';
 import '../core/i18n.dart';
 import '../core/models.dart';
 import '../core/monitor.dart';
+import '../core/safety.dart';
+import '../core/app_state.dart';
+import 'package:provider/provider.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
@@ -212,6 +215,74 @@ class _CallScreenState extends State<CallScreen> {
     _clockT = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && _since != null) setState(() => _dur = DateTime.now().difference(_since!));
     });
+    _startSafety();
+  }
+
+  // ---------------- free on-device nudity check (video calls) ----------------
+  // Every ~2 s one frame of the other person's video and one of my own camera is scored on
+  // this phone by the open-source nudity model. Frames never leave the phone. Three high scores
+  // in the last four checks end the call, and the server bans the person shown.
+  Timer? _safetyT;
+  bool _safetyBusy = false;
+  final List<bool> _hitsPeer = [], _hitsSelf = [];
+  static const _nudeScore = 0.90;
+
+  void _startSafety() {
+    if (!widget.video || _safetyT != null) return;
+    Nudity.load();
+    _safetyT = Timer.periodic(const Duration(milliseconds: 2000), (_) => _safetyTick());
+  }
+
+  bool _strike(List<bool> hits, bool hit) {
+    hits.add(hit);
+    if (hits.length > 4) hits.removeAt(0);
+    return hits.where((h) => h).length >= 3;
+  }
+
+  Future<double?> _frameScore(MediaStreamTrack? t) async {
+    if (t == null || t.enabled == false) return null;
+    try {
+      final b = await t.captureFrame();
+      return await Nudity.score(b.asUint8List());
+    } catch (_) {
+      return null; // this phone cannot grab frames: no check
+    }
+  }
+
+  Future<void> _safetyTick() async {
+    if (_safetyBusy || _closing || _phase != _Phase.active) return;
+    _safetyBusy = true;
+    try {
+      if (_remoteVideo && !_peerCamOff) {
+        final tracks = _remoteR.srcObject?.getVideoTracks() ?? const <MediaStreamTrack>[];
+        final s = await _frameScore(tracks.isEmpty ? null : tracks.first);
+        if (s != null && _strike(_hitsPeer, s >= _nudeScore)) return _violation('peer', s);
+      }
+      if (_cam && !_closing) {
+        final tracks = _local?.getVideoTracks() ?? const <MediaStreamTrack>[];
+        final s = await _frameScore(tracks.isEmpty ? null : tracks.first);
+        if (s != null && _strike(_hitsSelf, s >= _nudeScore)) return _violation('self', s);
+      }
+    } finally {
+      _safetyBusy = false;
+    }
+  }
+
+  Future<void> _violation(String who, double score) async {
+    _safetyT?.cancel();
+    final app = context.read<AppState>();
+    Monitor.event('call_nudity', {'who': who});
+    String? banned;
+    try {
+      final r = await Api.post('call/violation', {'id': widget.callId, 'who': who, 'score': score.toStringAsFixed(3)});
+      banned = asStr(r['banned']);
+    } catch (_) {}
+    _finish(who == 'self'
+        ? tr('Call ended: nudity was detected on your camera. Nudity and sexual content are not allowed.')
+        : tr('Call ended: nudity or sexual content was detected. The account has been reported and banned.'));
+    if (banned == 'me') {
+      Future.delayed(const Duration(milliseconds: 1800), () => app.showBanned(tr('Your account has been suspended for showing nudity in a video call.')));
+    }
   }
 
   // ---------------- signalling through the server ----------------
@@ -310,7 +381,9 @@ class _CallScreenState extends State<CallScreen> {
       case 'mute':
         if (mounted) setState(() => _peerMuted = p['on'] == true);
       case 'bye':
-        _finish(_phase == _Phase.active ? tr('Call ended') : tr('Call cancelled'));
+        _finish(p['reason'] == 'nudity'
+            ? tr('Call ended for safety: nudity or sexual content was detected.')
+            : (_phase == _Phase.active ? tr('Call ended') : tr('Call cancelled')));
     }
   }
 
@@ -382,6 +455,7 @@ class _CallScreenState extends State<CallScreen> {
     _pollT?.cancel();
     _flushT?.cancel();
     _clockT?.cancel();
+    _safetyT?.cancel();
     _dropT?.cancel();
     for (final t in _local?.getTracks() ?? <MediaStreamTrack>[]) {
       try {
@@ -563,6 +637,11 @@ class _CallScreenState extends State<CallScreen> {
       ]),
       const SizedBox(height: 8),
       Text(_status, style: TextStyle(color: Colors.white.withValues(alpha: .85), fontSize: _phase == _Phase.active ? 20 : 16, fontWeight: FontWeight.w700, letterSpacing: _phase == _Phase.active ? 1.2 : 0)),
+      if (widget.video && _phase != _Phase.active && _phase != _Phase.ended)
+        Padding(
+          padding: const EdgeInsets.only(top: 14),
+          child: GlassChip(icon: Icons.shield_rounded, text: tr('Protected call: nudity ends the call and bans the account')),
+        ),
       if (_phase == _Phase.active && (_peerMuted || (widget.video && _peerCamOff)))
         Padding(
           padding: const EdgeInsets.only(top: 12),
@@ -591,20 +670,35 @@ class _CallScreenState extends State<CallScreen> {
       if (widget.video) _GlassRound(icon: Icons.cameraswitch_rounded, label: tr('Flip'), onTap: _cam ? _switchCam : null),
       if (widget.video) _GlassRound(icon: _cam ? Icons.videocam_rounded : Icons.videocam_off_rounded, label: tr('Camera'), on: !_cam, onTap: _toggleCam),
       if (!widget.video) _GlassRound(icon: _speaker ? Icons.volume_up_rounded : Icons.volume_down_rounded, label: tr('Speaker'), on: _speaker, onTap: _toggleSpeaker),
-      _BigRound(color: ZColors.red, icon: Icons.call_end_rounded, label: tr('End'), onTap: _hangUp, size: 72),
+      _BigRound(color: ZColors.red, icon: Icons.call_end_rounded, label: tr('End'), onTap: _hangUp, size: 58),
       _GlassRound(icon: _mic ? Icons.mic_rounded : Icons.mic_off_rounded, label: _mic ? tr('Mute') : tr('Unmute'), on: !_mic, onTap: _toggleMic),
       if (widget.video) _GlassRound(icon: _speaker ? Icons.volume_up_rounded : Icons.hearing_rounded, label: tr('Speaker'), on: _speaker, onTap: _toggleSpeaker),
     ];
+    // Compact bar that always fits: centred when there is room, scrolls sideways on narrow phones.
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 10),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(40),
+        borderRadius: BorderRadius.circular(32),
         child: BackdropFilter(
           filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
           child: Container(
-            padding: const EdgeInsets.fromLTRB(10, 14, 10, 10),
-            decoration: BoxDecoration(color: Colors.white.withValues(alpha: .12), borderRadius: BorderRadius.circular(40), border: Border.all(color: Colors.white24)),
-            child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, crossAxisAlignment: CrossAxisAlignment.start, children: buttons),
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            decoration: BoxDecoration(color: Colors.white.withValues(alpha: .12), borderRadius: BorderRadius.circular(32), border: Border.all(color: Colors.white24)),
+            child: LayoutBuilder(
+              builder: (context, box) => SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minWidth: box.maxWidth - 16),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [for (final b in buttons) Padding(padding: const EdgeInsets.symmetric(horizontal: 3), child: b)],
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -630,11 +724,11 @@ class _GlassRound extends StatelessWidget {
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: onTap,
-            child: SizedBox(width: 56, height: 56, child: Icon(icon, color: on ? const Color(0xFF4E1580) : Colors.white, size: 26)),
+            child: SizedBox(width: 46, height: 46, child: Icon(icon, color: on ? const Color(0xFF4E1580) : Colors.white, size: 22)),
           ),
         ),
-        const SizedBox(height: 6),
-        SizedBox(width: 70, child: Text(label, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600))),
+        const SizedBox(height: 5),
+        SizedBox(width: 56, child: Text(label, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600))),
       ]),
     );
   }
@@ -685,8 +779,8 @@ class _BigRoundState extends State<_BigRound> with SingleTickerProviderStateMixi
           ),
         ),
       ),
-      const SizedBox(height: 8),
-      Text(widget.label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
+      SizedBox(height: widget.size < 66 ? 5 : 8),
+      Text(widget.label, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: widget.size < 66 ? 10.5 : 13)),
     ]);
   }
 }

@@ -20,6 +20,8 @@ class ApiException implements Exception {
 class Api {
   static String? token;
   static void Function()? onUnauthorized;
+  /// The account was suspended (e.g. automatic ban for nudity in a video call).
+  static void Function(String message)? onBanned;
 
   /// One shared client keeps the HTTPS connection open between requests (much faster than a new connection each time).
   static final http.Client _client = http.Client();
@@ -81,10 +83,11 @@ class Api {
     return _handle(() => _client.post(_uri(route), headers: _headers(), body: jsonEncode(body ?? <String, dynamic>{})));
   }
 
-  static Future<Map<String, dynamic>> upload(String route, String field, File file) {
+  static Future<Map<String, dynamic>> upload(String route, String field, File file, [Map<String, String> fields = const {}]) {
     return _handle(() async {
       final req = http.MultipartRequest('POST', _uri(route));
       req.headers.addAll(_headers(json: false));
+      req.fields.addAll(fields);
       req.files.add(await http.MultipartFile.fromPath(field, file.path));
       final streamed = await _client.send(req);
       return http.Response.fromStream(streamed);
@@ -124,6 +127,10 @@ class Api {
     if (res.statusCode == 401 || code == 'auth') {
       final cb = onUnauthorized;
       if (cb != null) cb();
+    }
+    if (code == 'banned') {
+      final cb = onBanned;
+      if (cb != null) cb(data['error']?.toString() ?? '');
     }
     throw ApiException(data['error']?.toString() ?? tr('Something went wrong.'), status: res.statusCode, code: code);
   }

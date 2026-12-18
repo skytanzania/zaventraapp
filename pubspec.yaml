@@ -1,7 +1,7 @@
 name: zaventra
 description: "ZAVENTRA — meet someone worth meeting, anywhere in the world."
 publish_to: 'none'
-version: 1.8.0+1
+version: 1.9.0+1
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -29,6 +29,10 @@ dependencies:
   in_app_purchase: '>=3.2.0 <4.0.0'
   # One-to-one voice & video calls (WebRTC). The ringtone is played natively (MainActivity).
   flutter_webrtc: '>=1.6.3 <1.8.0'
+  # free on-device safety checks (no internet, no API): nudity model + face detector
+  tflite_flutter: '>=0.11.0 <0.13.0'
+  google_mlkit_face_detection: '>=0.13.0 <0.14.0'
+  image: '>=4.2.0 <5.0.0'
 
 dev_dependencies:
   flutter_test:
@@ -49,3 +53,4 @@ flutter:
   assets:
     - assets/images/
     - assets/i18n/
+    - assets/models/

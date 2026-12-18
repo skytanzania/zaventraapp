@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/safety.dart';
 import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
@@ -115,19 +116,38 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     }
   }
 
+  Future<void> _refuse(String why) => showDialog(
+        context: context,
+        builder: (c) => AlertDialog(
+          icon: Icon(Icons.face_retouching_off_rounded, color: ZColors.red, size: 40),
+          title: Text(tr('Photo not accepted')),
+          content: Text(why),
+          actions: [FilledButton(onPressed: () => Navigator.pop(c), child: Text(tr('Choose another photo')))],
+        ),
+      );
+
   Future<void> _addPhoto() async {
     final x = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1600, imageQuality: 88);
     if (x == null) return;
     setState(() => _uploading = true);
     try {
-      final r = await Api.upload('me/photos', 'photo', File(x.path));
+      // Free on-device check first: the photo must show a real person, and no nudity.
+      final check = await PhotoCheck.run(File(x.path));
+      if (!mounted) return;
+      if (check.noFace || check.nude) {
+        await _refuse(check.nude
+            ? tr('Photos with nudity or sexual content are not allowed on ZAVENTRA.')
+            : tr('We could not find a face in this photo. Profile photos must clearly show you — please choose a photo of yourself.'));
+        return;
+      }
+      final r = await Api.upload('me/photos', 'photo', File(x.path), check.fields);
       if (!mounted) return;
       context.read<AppState>().setUser(r['user']);
       final approved = r['status'] == 'approved';
       showSnack(context, r['message']?.toString() ?? (approved ? tr('Photo added!') : tr('Photo is under review.')));
     } on ApiException catch (e) {
       if (!mounted) return;
-      if (e.code == 'nsfw') {
+      if (e.code == 'nsfw' || e.code == 'no_face') {
         await showDialog(
           context: context,
           builder: (c) => AlertDialog(

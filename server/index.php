@@ -23,6 +23,7 @@ define('UPLOAD_URL', 'uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 8);
 define('SCHEMA_REV', '2.6.0');
+const AUTO_NUDITY_REASON = 'Nudity in a video call (auto-detected)';
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
 
 @ini_set('memory_limit', '256M');
@@ -639,6 +640,25 @@ function tags($s, $max = 15)
 }
 function split_tags($s) { return array_filter(array_map('trim', explode(',', (string)$s)), 'strlen'); }
 
+/* On-device checks sent by the app (and the website's browser check) with each photo:
+ *   face  = number of human faces found (-1 / missing = not checked)
+ *   nsfw  = nudity score 0..1 from the on-device model (missing = not checked)
+ * A photo must show a real person. Without a check it waits for a moderator. */
+function apply_device_checks($m, $face, $nsfw)
+{
+    if ($face === 0) return ['status' => 'rejected', 'score' => $m['score'], 'note' => 'No human face found', 'code' => 'no_face'];
+    if ($nsfw !== null && $nsfw >= 0.85) return ['status' => 'rejected', 'score' => $nsfw, 'note' => 'Nudity detected on the device', 'code' => 'nsfw'];
+    if ($m['status'] === 'rejected') return $m;
+    if ($face < 0) return $m['status'] === 'approved' ? ['status' => 'pending', 'score' => $m['score'], 'note' => 'No face check — a moderator will review this photo'] : $m;
+    // face found: with no paid AI check, the free on-device check decides
+    if (strtolower((string)MODERATION_PROVIDER) === 'none' && $nsfw !== null && $m['status'] === 'pending' && strpos((string)$m['note'], 'Awaiting human review') === 0) {
+        return $nsfw < 0.5 ? ['status' => 'approved', 'score' => $nsfw, 'note' => 'On-device check passed: face found, no nudity'] : ['status' => 'pending', 'score' => $nsfw, 'note' => 'Borderline on-device score — needs human review'];
+    }
+    return $m;
+}
+function device_face() { $v = $_POST['face'] ?? null; return ($v === null || $v === '') ? -1 : max(0, (int)$v); }
+function device_nsfw() { $v = $_POST['nsfw'] ?? null; return ($v === null || $v === '' || !is_numeric($v)) ? null : max(0.0, min(1.0, (float)$v)); }
+
 function save_image($tmp, $prefix)
 {
     if (!is_uploaded_file($tmp) || filesize($tmp) > MAX_UPLOAD_MB * 1048576) return null;
@@ -1192,14 +1212,17 @@ function act_upload_photos($u)
     $count = (int)val("SELECT COUNT(*) FROM photos WHERE user_id=?", [$u['id']]);
     $files = $_FILES['photos'] ?? null;
     if (!$files || !is_array($files['name'])) { flash('Choose at least one photo.', 'error'); redirect('?page=edit#photos'); }
-    $added = 0; $failed = 0; $pending = 0; $rejected = 0;
+    $added = 0; $failed = 0; $pending = 0; $rejected = 0; $noface = 0;
+    // faces per file from the browser's free face check ("1,0,2"); missing = not checked -> moderator review
+    $faces = array_map(function ($v) { return $v === '' || !is_numeric($v) ? -1 : max(-1, (int)$v); }, explode(',', (string)($_POST['faces'] ?? '')));
     foreach ($files['name'] as $i => $n) {
         if ($files['error'][$i] === UPLOAD_ERR_NO_FILE) continue;
         if ($count >= MAX_PHOTOS) { flash('You can have up to ' . MAX_PHOTOS . ' photos.', 'info'); break; }
         if ($files['error'][$i] !== UPLOAD_ERR_OK) { $failed++; continue; }
         $fn = save_image($files['tmp_name'][$i], 'p' . $u['id']);
         if (!$fn) { $failed++; continue; }
-        $m = moderate_image(UPLOAD_DIR . $fn);
+        $m = apply_device_checks(moderate_image(UPLOAD_DIR . $fn), $faces[$i] ?? -1, null);
+        if (($m['code'] ?? '') === 'no_face') { unlink_upload($fn); $noface++; continue; }
         if ((int)$u['mod_strikes'] >= 3 && $m['status'] === 'approved') { $m['status'] = 'pending'; $m['note'] = 'Account under review'; }
         if ($m['status'] === 'rejected') { unlink_upload($fn); q("UPDATE users SET mod_strikes=mod_strikes+1 WHERE id=?", [$u['id']]); $rejected++; continue; }
         q("INSERT INTO photos (user_id, filename, status, mod_score, mod_note) VALUES (?,?,?,?,?)", [$u['id'], $fn, $m['status'], $m['score'], $m['note']]);
@@ -1209,6 +1232,7 @@ function act_upload_photos($u)
     if ($added) flash($added . ' photo' . ($added > 1 ? 's' : '') . ' uploaded.');
     if ($pending) flash($pending . ' photo' . ($pending > 1 ? 's are' : ' is') . ' being reviewed and will appear once approved.', 'info');
     if ($rejected) flash($rejected . ' photo' . ($rejected > 1 ? 's were' : ' was') . ' not accepted. Nudity, sexual or graphic content is not allowed on ' . site() . '.', 'error');
+    if ($noface) flash($noface . ' photo' . ($noface > 1 ? 's were' : ' was') . ' not added: profile photos must clearly show your face.', 'error');
     if ($failed) flash($failed . ' file(s) could not be uploaded. Use JPG, PNG or WEBP images under ' . MAX_UPLOAD_MB . ' MB.', 'error');
     redirect('?page=edit#photos');
 }
@@ -1393,6 +1417,7 @@ function act_admin_report($u)
     if ($op === 'ban') { q("UPDATE users SET status='banned' WHERE id=?", [$r['reported_id']]); q("UPDATE reports SET status='resolved' WHERE reported_id=? AND status='open'", [$r['reported_id']]); flash('Member banned and reports resolved.'); }
     elseif ($op === 'resolve') { q("UPDATE reports SET status='resolved' WHERE id=?", [$r['id']]); flash('Report resolved.'); }
     elseif ($op === 'dismiss') { q("UPDATE reports SET status='dismissed' WHERE id=?", [$r['id']]); flash('Report dismissed.'); }
+    elseif ($op === 'unban') { q("UPDATE users SET status='active' WHERE id=?", [$r['reported_id']]); q("UPDATE reports SET status='dismissed' WHERE id=?", [$r['id']]); flash('Member unbanned — marked as a false alarm.'); }
     back('?page=admin&tab=reports');
 }
 function act_admin_payment($u)
@@ -2510,12 +2535,12 @@ function page_edit()
           <?php endforeach; ?>
           <?php if (count($photos) < MAX_PHOTOS): ?>
           <form method="post" enctype="multipart/form-data" class="ph ph-add" id="uploadForm">
-            <?= csrf_field() ?><input type="hidden" name="action" value="upload_photos">
+            <?= csrf_field() ?><input type="hidden" name="action" value="upload_photos"><input type="hidden" name="faces" id="facesField" value="">
             <label><input type="file" name="photos[]" accept="image/jpeg,image/png,image/webp,image/gif" multiple id="photoInput"><i class="fa-solid fa-plus"></i><span>Add photos</span></label>
           </form>
           <?php endif; ?>
         </div>
-        <p class="muted small mt-sm">Use clear photos of yourself. JPG, PNG or WEBP, up to <?= MAX_UPLOAD_MB ?> MB each. Hidden photo data like GPS location is removed automatically.</p><p class="small mt-sm shield-note"><i class="fa-solid fa-shield-halved"></i> Every photo is screened before anyone can see it. Nudity, sexual or graphic photos are never allowed.</p>
+        <p class="muted small mt-sm">Use clear photos of yourself. JPG, PNG or WEBP, up to <?= MAX_UPLOAD_MB ?> MB each. Hidden photo data like GPS location is removed automatically.</p><p class="small mt-sm shield-note"><i class="fa-solid fa-shield-halved"></i> Every photo must clearly show your face, and is screened before anyone can see it. Nudity, sexual or graphic photos are never allowed.</p>
       </div>
 
       <form method="post" class="card" id="basics">
@@ -3041,7 +3066,7 @@ function page_admin()
       <td><?= in_array($r['reason'], [CHILD_SAFETY_REASON, 'Appears to be under 18'], true) ? '<span class="status s-banned">URGENT</span> ' : '' ?><b><?= e($r['reason']) ?></b><?= $r['details'] ? '<br><small class="muted">' . nl2br(e($r['details'])) . '</small>' : '' ?></td>
       <td><?= e($r['rname'] ?: '—') ?></td><td><small><?= e(date('M j, Y H:i', strtotime($r['created_at']))) ?></small></td>
       <td><span class="status s-<?= e($r['status']) ?>"><?= e($r['status']) ?></span></td>
-      <td class="acts"><?php if ($r['status'] === 'open'): ?><?= $btn('admin_report', $r['id'], 'ban', 'Ban member', 'btn-danger', 'Ban this member?') ?><?= $btn('admin_report', $r['id'], 'resolve', 'Resolve', 'btn-ok') ?><?= $btn('admin_report', $r['id'], 'dismiss', 'Dismiss') ?><?php endif; ?></td></tr>
+      <td class="acts"><?php if ($r['status'] === 'open'): ?><?= $btn('admin_report', $r['id'], 'ban', 'Ban member', 'btn-danger', 'Ban this member?') ?><?= $btn('admin_report', $r['id'], 'resolve', 'Resolve', 'btn-ok') ?><?= $btn('admin_report', $r['id'], 'dismiss', 'Dismiss') ?><?php if ($r['reason'] === AUTO_NUDITY_REASON && $r['dstatus'] === 'banned'): ?><?= $btn('admin_report', $r['id'], 'unban', 'Unban (false alarm)', 'btn-soft', 'Restore this member\'s account?') ?><?php endif; ?><?php endif; ?></td></tr>
   <?php endforeach; ?></tbody></table></div></div>
   <?php }
     } elseif ($tab === 'verifications') {
@@ -3858,8 +3883,56 @@ document.addEventListener('click', e => {
 /* gallery */
 $$('.g-thumb').forEach(t => t.addEventListener('click', () => { $('#gMain').style.backgroundImage = "url('" + t.dataset.src + "')"; $$('.g-thumb').forEach(x => x.classList.remove('active')); t.classList.add('active'); }));
 
-/* photo upload auto submit */
-const pi = $('#photoInput'); if (pi) pi.addEventListener('change', () => { if (pi.files.length){ pi.closest('label').querySelector('span').textContent = 'Uploading ' + pi.files.length + '…'; $('#uploadForm').submit(); } });
+/* photo upload: free face check in the browser, then auto submit */
+/* ZAVENTRA website: profile photos must show a real person. Runs in the browser with the free,
+   open-source face detector (face-api, MIT). Nothing is sent anywhere. */
+window.zvFaceCheck = (function () {
+  let ready = null;
+  function load(base) {
+    if (ready) return ready;
+    ready = new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = base + 'dist/face-api.js';
+      s.onload = () => faceapi.nets.tinyFaceDetector.loadFromUri(base + 'model').then(res, rej);
+      s.onerror = rej;
+      document.head.appendChild(s);
+    });
+    return ready;
+  }
+  function img(file) {
+    return new Promise((res, rej) => { const u = URL.createObjectURL(file); const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = u; });
+  }
+  // number of faces in each file, or null when the detector could not load
+  async function count(files, base) {
+    try { await load(base); } catch (e) { return null; }
+    const out = [];
+    for (const f of files) {
+      try {
+        const i = await img(f);
+        const faces = await faceapi.detectAllFaces(i, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 }));
+        // ignore tiny faces (posters, crowds in the background)
+        const big = faces.filter(d => d.box.width >= i.naturalWidth * 0.06);
+        out.push(big.length);
+      } catch (e) { out.push(-1); }
+    }
+    return out;
+  }
+  return { count: count };
+})();
+const FACE_LIB = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/';
+const pi = $('#photoInput'); if (pi) pi.addEventListener('change', async () => {
+  if (!pi.files.length) return;
+  const span = pi.closest('label').querySelector('span'), files = Array.from(pi.files);
+  span.textContent = 'Checking ' + files.length + '…';
+  const r = await zvFaceCheck.count(files, FACE_LIB);
+  if (r && r.some(n => n === 0)) {
+    pi.value = ''; span.textContent = 'Add photos';
+    toast(files.length > 1 ? 'One of these photos has no face. Profile photos must clearly show you.' : 'Please choose a clear photo of yourself. Profile photos must show your face.');
+    return;
+  }
+  $('#facesField').value = r ? r.join(',') : '';
+  span.textContent = 'Uploading ' + files.length + '…'; $('#uploadForm').submit();
+});
 
 /* interest suggestions */
 $$('[data-tag]').forEach(b => b.addEventListener('click', () => { const i = $('#interestsInput'); const cur = i.value.split(',').map(s => s.trim()).filter(Boolean); if (!cur.map(s => s.toLowerCase()).includes(b.dataset.tag.toLowerCase())) cur.push(b.dataset.tag); i.value = cur.join(', '); b.style.opacity = .4; }));

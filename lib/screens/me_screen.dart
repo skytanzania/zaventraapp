@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api.dart';
+import '../core/safety.dart';
 import '../core/app_state.dart';
 import '../core/config.dart';
 import '../core/models.dart';
@@ -196,7 +197,13 @@ class _VerifyScreenState extends State<VerifyScreen> {
     if (x == null) return;
     setState(() => _busy = true);
     try {
-      final r = await Api.upload('me/verify', 'selfie', File(x.path));
+      final faces = await Faces.count(x.path);
+      if (!mounted) return;
+      if (faces == 0) {
+        showSnack(context, tr('We could not see your face. Take the selfie in good light, looking at the camera.'), error: true);
+        return;
+      }
+      final r = await Api.upload('me/verify', 'selfie', File(x.path), {if (faces > 0) 'face': '$faces'});
       if (!mounted) return;
       context.read<AppState>().setUser(r['user']);
       showSnack(context, r['message']?.toString() ?? tr('Sent!'));

@@ -9,7 +9,8 @@
  *  Route: api.php?r=<route>               e.g. api.php?r=auth/login
  * ===================================================================== */
 
-define('API_VERSION', '1.8.0');
+define('API_VERSION', '1.9.0');
+const AUTO_NUDITY_REASON = 'Nudity in a video call (auto-detected)';
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
 define('SCHEMA_REV', '3.6.0');
 define('UPLOAD_DIR', __DIR__ . '/uploads/');
@@ -818,6 +819,25 @@ function moderate_image($path)
     return MODERATION_STRICT ? ['status' => 'pending', 'score' => null, 'note' => 'Awaiting human review'] : ['status' => 'approved', 'score' => null, 'note' => 'No AI check configured'];
 }
 
+/* On-device checks sent by the app (and the website's browser check) with each photo:
+ *   face  = number of human faces found (-1 / missing = not checked)
+ *   nsfw  = nudity score 0..1 from the on-device model (missing = not checked)
+ * A photo must show a real person. Without a check it waits for a moderator. */
+function apply_device_checks($m, $face, $nsfw)
+{
+    if ($face === 0) return ['status' => 'rejected', 'score' => $m['score'], 'note' => 'No human face found', 'code' => 'no_face'];
+    if ($nsfw !== null && $nsfw >= 0.85) return ['status' => 'rejected', 'score' => $nsfw, 'note' => 'Nudity detected on the device', 'code' => 'nsfw'];
+    if ($m['status'] === 'rejected') return $m;
+    if ($face < 0) return $m['status'] === 'approved' ? ['status' => 'pending', 'score' => $m['score'], 'note' => 'No face check — a moderator will review this photo'] : $m;
+    // face found: with no paid AI check, the free on-device check decides
+    if (strtolower((string)MODERATION_PROVIDER) === 'none' && $nsfw !== null && $m['status'] === 'pending' && strpos((string)$m['note'], 'Awaiting human review') === 0) {
+        return $nsfw < 0.5 ? ['status' => 'approved', 'score' => $nsfw, 'note' => 'On-device check passed: face found, no nudity'] : ['status' => 'pending', 'score' => $nsfw, 'note' => 'Borderline on-device score — needs human review'];
+    }
+    return $m;
+}
+function device_face() { $v = $_POST['face'] ?? null; return ($v === null || $v === '') ? -1 : max(0, (int)$v); }
+function device_nsfw() { $v = $_POST['nsfw'] ?? null; return ($v === null || $v === '' || !is_numeric($v)) ? null : max(0.0, min(1.0, (float)$v)); }
+
 function save_image($tmp, $prefix)
 {
     if (!is_uploaded_file($tmp) || filesize($tmp) > MAX_UPLOAD_MB * 1048576) return null;
@@ -1292,8 +1312,9 @@ case 'me/photos':
     if (empty($_FILES['photo']['tmp_name']) || $_FILES['photo']['error'] !== UPLOAD_ERR_OK) fail('Please choose a photo (JPG, PNG or WEBP, max ' . MAX_UPLOAD_MB . ' MB).');
     $fn = save_image($_FILES['photo']['tmp_name'], 'p' . $u['id']);
     if (!$fn) fail('That file could not be used. Please choose a JPG, PNG or WEBP photo.');
-    $m = moderate_image(UPLOAD_DIR . $fn);
+    $m = apply_device_checks(moderate_image(UPLOAD_DIR . $fn), device_face(), device_nsfw());
     if ((int)$u['mod_strikes'] >= 3 && $m['status'] === 'approved') { $m['status'] = 'pending'; $m['note'] = 'Account under review — a moderator will check this photo'; }
+    if (($m['code'] ?? '') === 'no_face') { unlink_upload($fn); fail('Please choose a clear photo of yourself. Profile photos must show your face.', 422, ['code' => 'no_face']); }
     if ($m['status'] === 'rejected') {
         unlink_upload($fn);
         q("UPDATE users SET mod_strikes=mod_strikes+1 WHERE id=?", [$u['id']]);
@@ -1606,6 +1627,35 @@ case 'call/end':
     q("INSERT INTO call_signals (call_id, from_id, kind, payload) VALUES (?,?,?,?)", [$c['id'], $me['id'], 'bye', '{}']);
     sync_bump([$c['caller_id'], $c['callee_id']], 'call');
     ok(['call' => call_json(row("SELECT * FROM calls WHERE id=?", [$c['id']]), $me['id'])]);
+
+case 'call/violation':
+    // The app's free on-device check saw nudity / sexual content in a video call.
+    // who=self: my own camera (my app caught me)  ·  who=peer: the other person's video.
+    // The call ends at once and the person shown is banned; admins can undo it in Reports.
+    $me = auth_user(); $c = call_for(inp_int('id'), $me);
+    $who = inp('who') === 'self' ? 'self' : 'peer';
+    $score = max(0.0, min(1.0, (float)inp('score', 0)));
+    $peer = (int)$c['caller_id'] === (int)$me['id'] ? (int)$c['callee_id'] : (int)$c['caller_id'];
+    if ($c['type'] !== 'video' || !$c['answered_at']) fail('Only answered video calls can be reported this way.', 409, ['code' => 'call_over']);
+    if ($c['ended_at'] && strtotime($c['ended_at']) < time() - 300) fail('This call ended too long ago.', 409, ['code' => 'call_over']);
+    if ($score < 0.85) fail('Score too low.', 422);
+    if ($c['status'] === 'accepted') call_finish($c, 'ended', $me['id']);
+    q("INSERT INTO call_signals (call_id, from_id, kind, payload) VALUES (?,?,?,?)", [$c['id'], $me['id'], 'bye', '{"reason":"nudity"}']);
+    sync_bump([$c['caller_id'], $c['callee_id']], 'call');
+    $target = $who === 'self' ? (int)$me['id'] : $peer;
+    $tag = 'call #' . (int)$c['id'];
+    if (val("SELECT 1 FROM reports WHERE reported_id=? AND reason=? AND details LIKE ?", [$target, AUTO_NUDITY_REASON, '%' . $tag . '%'])) ok(['banned' => $who === 'self' ? 'me' : 'peer']);
+    // someone reporting other people's nudity many times: send it to a moderator instead of banning
+    $flood = $who === 'peer' && (int)val("SELECT COUNT(*) FROM reports WHERE reporter_id=? AND reason=? AND created_at > NOW() - INTERVAL 30 DAY", [$me['id'], AUTO_NUDITY_REASON]) >= 3;
+    $t = row("SELECT * FROM users WHERE id=?", [$target]);
+    $ban = $t && $t['role'] !== 'admin' && !$flood;
+    if ($ban) q("UPDATE users SET status='banned' WHERE id=?", [$target]); // every request now answers "account suspended"
+    q("INSERT INTO reports (reporter_id, reported_id, reason, details) VALUES (?,?,?,?)", [$me['id'], $target, AUTO_NUDITY_REASON,
+        'Seen on ' . ($who === 'self' ? 'their own camera by their app' : 'their video by the other member\'s app') . ' · score ' . number_format($score, 2) . ' · ' . $tag
+        . ($ban ? ' · account banned automatically' : ($flood ? ' · not banned automatically (many reports from this member)' : ' · not banned automatically (administrator account)') . ' — please review')
+        . '. Video frames are checked on the phone and never uploaded or stored.']);
+    foreach (rows("SELECT id FROM users WHERE role='admin'") as $ad) notify($ad['id'], 'system', $target, 'Member #' . $target . ($ban ? ' was banned automatically for' : ' was reported for') . ' nudity in a video call. Check Admin → Reports.');
+    ok(['banned' => $ban ? ($who === 'self' ? 'me' : 'peer') : null]);
 
 case 'call/signal':
     // WebRTC offer / answer / ICE candidates. Several can be sent in one request.

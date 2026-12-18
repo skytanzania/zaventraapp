@@ -245,6 +245,11 @@ def patch_proguard():
     if 'org.webrtc' not in s:
         s += '\n# ZAVENTRA: voice & video calls\n-keep class org.webrtc.** { *; }\n-keep class com.cloudwebrtc.webrtc.** { *; }\n-dontwarn org.webrtc.**\n'
         write(p, s)
+    if 'org.tensorflow' not in s:
+        s += ('\n# ZAVENTRA: on-device safety checks (nudity model + face detector)\n'
+              '-keep class org.tensorflow.** { *; }\n-dontwarn org.tensorflow.**\n'
+              '-keep class com.google.mlkit.** { *; }\n-dontwarn com.google.mlkit.**\n')
+        write(p, s)
     print('proguard rules written')
 
 

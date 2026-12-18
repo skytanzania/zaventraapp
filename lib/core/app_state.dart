@@ -73,6 +73,7 @@ class AppState extends ChangeNotifier {
     final billing = Billing.instance;
     try {
       Api.onUnauthorized = _clear;
+      Api.onBanned = (m) => showBanned(m.isEmpty ? tr('Your account has been suspended.') : m);
       billing.onPremiumChanged = () async {
         try {
           await refreshMe();
@@ -327,6 +328,29 @@ class AppState extends ChangeNotifier {
       await Api.post('auth/logout', {if (Push.token != null) 'push_token': Push.token});
     } catch (_) {}
     _clear();
+  }
+
+  bool _showingBan = false;
+
+  /// The account was suspended: sign out on this phone and say why.
+  void showBanned(String message) {
+    if (_showingBan || user == null) return;
+    _showingBan = true;
+    _clear();
+    final ctx = navigatorKey.currentState?.overlay?.context;
+    if (ctx == null) {
+      _showingBan = false;
+      return;
+    }
+    showDialog<void>(
+      context: ctx,
+      builder: (c) => AlertDialog(
+        icon: const Icon(Icons.block_rounded, color: Color(0xFFDC2626), size: 40),
+        title: Text(tr('Account suspended')),
+        content: Text('$message\n\n${tr('If you think this is a mistake, contact ZAVENTRA support. A moderator reviews every automatic ban.')}'),
+        actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+      ),
+    ).whenComplete(() => _showingBan = false);
   }
 
   void _clear() {
