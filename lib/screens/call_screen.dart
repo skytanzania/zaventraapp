@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_ringtone_player/flutter_ringtone_player.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../core/api.dart';
@@ -84,16 +83,14 @@ class _CallScreenState extends State<CallScreen> {
     if (mounted) setState(() => _renderers = true);
   }
 
+  /// The phone's own ringtone while a call is coming in (silent / vibrate mode is respected).
+  static const _ringtone = MethodChannel('zaventra/ringtone');
+
   void _ring(bool on) {
-    try {
-      if (on && !_ringing) {
-        FlutterRingtonePlayer().play(android: AndroidSounds.ringtone, ios: IosSounds.electronic, looping: true, asAlarm: false);
-        _ringing = true;
-      } else if (!on && _ringing) {
-        FlutterRingtonePlayer().stop();
-        _ringing = false;
-      }
-    } catch (_) {}
+    if (on == _ringing) return;
+    _ringing = on;
+    _ringtone.invokeMethod(on ? 'play' : 'stop').catchError((_) => null);
+    if (on) HapticFeedback.heavyImpact();
   }
 
   // ---------------- media & connection ----------------

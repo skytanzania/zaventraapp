@@ -27,9 +27,8 @@ dependencies:
   permission_handler: ^13.0.0
   # Google Play Billing (Android implementation 0.5+ ships Play Billing Library 8/9)
   in_app_purchase: '>=3.2.0 <4.0.0'
-  # One-to-one voice & video calls (WebRTC) and the ringtone for incoming calls
+  # One-to-one voice & video calls (WebRTC). The ringtone is played natively (MainActivity).
   flutter_webrtc: '>=1.6.3 <1.8.0'
-  flutter_ringtone_player: ^4.0.0
 
 dev_dependencies:
   flutter_test:
