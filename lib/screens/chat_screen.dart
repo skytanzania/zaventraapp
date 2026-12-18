@@ -289,7 +289,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-              child: Text(trf('{0} will see a sealed capsule with a countdown until then.', [_other?.name ?? 'They']), style: TextStyle(color: ZColors.muted)),
+              child: Text(trf('{0} will see a sealed capsule with a countdown until then.', [_other?.name ?? tr('They')]), style: TextStyle(color: ZColors.muted)),
             ),
             for (final d in const [1, 3, 7, 30, 365])
               ListTile(
@@ -739,7 +739,7 @@ class _ChatScreenState extends State<ChatScreen> {
           Icon(Icons.mark_email_unread_outlined, size: 18, color: ZColors.brand),
           SizedBox(width: 8),
           Expanded(
-            child: Text(trf('{0} free message{1} left', [_left, _left == 1 ? '' : 's']), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: ZColors.ink)),
+            child: Text((_left == 1 ? tr('1 free message left') : trf('{0} free messages left', [_left])), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: ZColors.ink)),
           ),
           TextButton(
             style: TextButton.styleFrom(visualDensity: VisualDensity.compact),

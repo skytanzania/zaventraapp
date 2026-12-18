@@ -178,11 +178,11 @@ class _ShopScreenState extends State<ShopScreen> {
                 child: Icon(_icon(asStr(it['icon'])), color: color, size: 26),
               ),
               SizedBox(width: 12),
-              Expanded(child: Text(asStr(it['name']) ?? '', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5))),
+              Expanded(child: Text(tr(asStr(it['name']) ?? ''), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5))),
               if (!ownsVerify) Text(price, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17)),
             ]),
             SizedBox(height: 10),
-            Text(asStr(it['desc']) ?? '', style: TextStyle(color: ZColors.muted, height: 1.4, fontSize: 13.5)),
+            Text(tr(asStr(it['desc']) ?? ''), style: TextStyle(color: ZColors.muted, height: 1.4, fontSize: 13.5)),
             if (pd == null && _billing.available && !_billing.loadingProducts && !ownsVerify)
               Padding(
                 padding: EdgeInsets.only(top: 6),

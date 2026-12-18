@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
-import '../core/api.dart';
 import '../core/app_state.dart';
 import '../core/i18n.dart';
 import '../core/monitor.dart';
@@ -22,7 +21,6 @@ class _LanguageScreenState extends State<LanguageScreen> {
   final _q = TextEditingController();
   late String _sel = I18n.chosen ? I18n.lang : 'en';
   bool _busy = false;
-  double? _progress;
 
   @override
   void dispose() {
@@ -44,14 +42,9 @@ class _LanguageScreenState extends State<LanguageScreen> {
   }
 
   Future<void> _apply() async {
-    setState(() {
-      _busy = true;
-      _progress = null;
-    });
+    setState(() => _busy = true);
     try {
-      await I18n.setLang(_sel, onProgress: (p) {
-        if (mounted) setState(() => _progress = p);
-      });
+      await I18n.setLang(_sel);
       Monitor.event('language_set', {'lang': _sel});
       if (!mounted) return;
       await context.read<AppState>().loadConfig();
@@ -62,8 +55,8 @@ class _LanguageScreenState extends State<LanguageScreen> {
       } else {
         Navigator.pop(context, true);
       }
-    } on ApiException catch (e) {
-      if (mounted) showSnack(context, e.message, error: true);
+    } catch (_) {
+      if (mounted) showSnack(context, tr('Something went wrong.'), error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -111,15 +104,6 @@ class _LanguageScreenState extends State<LanguageScreen> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              if (_busy && _sel != 'en')
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Column(children: [
-                    LinearProgressIndicator(value: _progress, borderRadius: BorderRadius.circular(8)),
-                    const SizedBox(height: 6),
-                    Text('${tr('Preparing')} ${I18n.nameOf(_sel)}…', style: TextStyle(color: ZColors.muted, fontSize: 13)),
-                  ]),
-                ),
               GradientButton(
                 label: _busy ? tr('Please wait…') : tr('Continue'),
                 icon: Icons.arrow_forward_rounded,

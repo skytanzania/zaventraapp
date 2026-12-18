@@ -208,7 +208,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       SliverToBoxAdapter(
                         child: Padding(
                           padding: EdgeInsets.fromLTRB(18, 4, 18, 0),
-                          child: Text(trf('{0} member{1} found', [_total, _total == 1 ? '' : 's']), style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600)),
+                          child: Text((_total == 1 ? tr('1 member found') : trf('{0} members found', [_total])), style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600)),
                         ),
                       ),
                       SliverPadding(

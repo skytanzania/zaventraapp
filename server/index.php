@@ -14,9 +14,7 @@ if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
 foreach (['DB_HOST' => 'localhost', 'DB_NAME' => '', 'DB_USER' => '', 'DB_PASS' => '', 'SITE_URL' => '', 'MODERATION_PROVIDER' => 'none',
              'SIGHTENGINE_USER' => '', 'SIGHTENGINE_SECRET' => '', 'SAFETY_CONTACT_EMAIL' => '', 'OPENAI_API_KEY' => '', 'MODERATION_STRICT' => true,
              'GOOGLE_SERVICE_ACCOUNT_FILE' => '', 'GP_OAUTH_URL' => 'https://oauth2.googleapis.com/token', 'FIREBASE_PROJECT_ID' => '', 'FIREBASE_SERVICE_ACCOUNT_FILE' => '',
-             'FCM_API_BASE' => 'https://fcm.googleapis.com/v1', 'GOOGLE_WEB_CLIENT_ID' => '', 'GOOGLE_TOKENINFO_URL' => 'https://oauth2.googleapis.com/tokeninfo',
-             'GOOGLE_TRANSLATE_API_KEY' => '', 'GOOGLE_CLOUD_PROJECT' => '', 'GOOGLE_TRANSLATE_URL' => 'https://translation.googleapis.com/language/translate/v2',
-             'GOOGLE_TRANSLATE_V3_BASE' => 'https://translation.googleapis.com/v3'] as $k => $v) {
+             'FCM_API_BASE' => 'https://fcm.googleapis.com/v1', 'GOOGLE_WEB_CLIENT_ID' => '', 'GOOGLE_TOKENINFO_URL' => 'https://oauth2.googleapis.com/tokeninfo'] as $k => $v) {
     if (!defined($k)) define($k, $v);
 }
 define('APP_NAME', 'ZAVENTRA');
@@ -24,7 +22,7 @@ define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('UPLOAD_URL', 'uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 8);
-define('SCHEMA_REV', '2.4.0');
+define('SCHEMA_REV', '2.4.1');
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
 
 @ini_set('memory_limit', '256M');
@@ -133,8 +131,6 @@ function schema()
             'idx' => ['KEY k_call_callee (callee_id, status)', 'KEY k_call_caller (caller_id, status)', 'KEY k_call_created (created_at)']],
         'call_signals' => ['cols' => ['id' => $id, 'call_id' => "INT UNSIGNED NOT NULL", 'from_id' => $uid, 'kind' => "VARCHAR(10) NOT NULL", 'payload' => "MEDIUMTEXT NOT NULL", 'created_at' => $ts],
             'idx' => ['KEY k_sig (call_id, id)']],
-        'i18n' => ['cols' => ['id' => $id, 'lang' => "VARCHAR(12) NOT NULL", 'src_hash' => "CHAR(40) NOT NULL", 'src' => "TEXT NOT NULL", 'txt' => "TEXT NOT NULL", 'created_at' => $ts],
-            'idx' => ['UNIQUE KEY uq_i18n (lang, src_hash)']],
         'app_events' => ['cols' => ['id' => $id, 'user_id' => "INT UNSIGNED NULL", 'device' => "VARCHAR(64) NULL", 'name' => "VARCHAR(60) NOT NULL", 'props' => "VARCHAR(500) NULL", 'created_at' => $ts],
             'idx' => ['KEY k_ev_name (name, created_at)', 'KEY k_ev_created (created_at)', 'KEY k_ev_user (user_id, created_at)']],
         'app_errors' => ['cols' => ['id' => $id, 'hash' => "CHAR(40) NOT NULL", 'kind' => "VARCHAR(20) NOT NULL", 'message' => "VARCHAR(500) NOT NULL", 'stack' => "TEXT NULL",
@@ -388,7 +384,7 @@ function push_flush()
         $devices = rows("SELECT t.id, t.token, u.lang FROM push_tokens t JOIN users u ON u.id=t.user_id WHERE t.user_id=? AND u.push_enabled=1 AND u.status='active' ORDER BY t.id DESC LIMIT 5", [$uid]);
         $isCall = ($data['type'] ?? '') === 'call';
         foreach ($devices as $d) {
-            $lt = $d['lang'] ? tr_text($title, $d['lang']) : $title; $lb = $d['lang'] ? tr_text($body, $d['lang']) : $body;
+            $lt = $title; $lb = $body;
             $an = ['priority' => 'high', 'notification' => ['channel_id' => $isCall ? 'zaventra_calls' : 'zaventra_main', 'sound' => 'default', 'tag' => (string)($data['type'] ?? 'zaventra') . (string)($data['from'] ?? '')]];
             if ($isCall) $an['ttl'] = '40s';
             $msg = ['message' => ['token' => $d['token'], 'notification' => ['title' => $lt, 'body' => $lb],
@@ -464,57 +460,6 @@ function use_boost($u)
     if ($u['boost_until'] && strtotime($u['boost_until']) > time()) return [false, 'Your Boost is already running.'];
     q("UPDATE users SET boost_until=DATE_ADD(NOW(), INTERVAL 30 MINUTE)" . ($daily ? '' : ', credit_boosts=credit_boosts-1') . " WHERE id=?", [$u['id']]);
     return [true, 'Boost activated! You are shown first for 30 minutes ⚡'];
-}
-
-/* ---------------- TRANSLATIONS (Google Cloud Translation, cached forever in the i18n table) ---------------- */
-function tr_configured() { return function_exists('curl_init') && (GOOGLE_TRANSLATE_API_KEY !== '' || ((GOOGLE_CLOUD_PROJECT !== '' || FIREBASE_PROJECT_ID !== '') && fcm_sa_file() !== '')); }
-function tr_lang_ok($l) { return is_string($l) && preg_match('/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/', $l); }
-function tr_token()
-{
-    $tok = val("SELECT v FROM settings WHERE k='tr_token'"); $exp = (int)val("SELECT v FROM settings WHERE k='tr_token_exp'");
-    if ($tok && $exp > time() + 120) return $tok;
-    $sa = json_decode((string)file_get_contents(fcm_sa_file()), true);
-    $now = time();
-    $jwt = fcm_b64(json_encode(['alg' => 'RS256', 'typ' => 'JWT'])) . '.' . fcm_b64(json_encode(['iss' => $sa['client_email'], 'scope' => 'https://www.googleapis.com/auth/cloud-translation', 'aud' => GP_OAUTH_URL, 'iat' => $now, 'exp' => $now + 3600]));
-    if (!openssl_sign($jwt, $sig, $sa['private_key'], OPENSSL_ALGO_SHA256)) throw new Exception('Could not sign translation JWT');
-    list($code, $r) = fcm_http('POST', GP_OAUTH_URL, ['Content-Type: application/x-www-form-urlencoded'], http_build_query(['grant_type' => 'urn:ietf:params:oauth:grant-type:jwt-bearer', 'assertion' => $jwt . '.' . fcm_b64($sig)]));
-    if ($code !== 200 || empty($r['access_token'])) throw new Exception('Translation OAuth failed');
-    q("REPLACE INTO settings (k, v) VALUES ('tr_token', ?), ('tr_token_exp', ?)", [$r['access_token'], (string)($now + (int)($r['expires_in'] ?? 3600))]);
-    return $r['access_token'];
-}
-// Placeholders like {name} must survive translation untouched.
-function tr_protect($s) { return preg_replace('/\{(\w+)\}/', '<span translate="no">{$1}</span>', htmlspecialchars($s, ENT_NOQUOTES, 'UTF-8')); }
-function tr_unprotect($s) { return html_entity_decode(preg_replace('#<span translate="no">\s*(\{\w+\})\s*</span>#', '$1', $s), ENT_QUOTES | ENT_HTML5, 'UTF-8'); }
-/* Translate a list of English strings; returns [src => translation] for those that worked. */
-function tr_batch($strings, $lang)
-{
-    if (!$strings || !tr_configured()) return [];
-    $target = $lang === 'zh' ? 'zh-CN' : $lang;
-    $in = array_map('tr_protect', array_values($strings));
-    if (GOOGLE_TRANSLATE_API_KEY !== '') {
-        list($code, $r) = fcm_http('POST', GOOGLE_TRANSLATE_URL . '?key=' . urlencode(GOOGLE_TRANSLATE_API_KEY), ['Content-Type: application/json'],
-            json_encode(['q' => $in, 'source' => 'en', 'target' => $target, 'format' => 'html']));
-        $outs = ($code === 200 && isset($r['data']['translations'])) ? array_column($r['data']['translations'], 'translatedText') : [];
-    } else {
-        list($code, $r) = fcm_http('POST', GOOGLE_TRANSLATE_V3_BASE . '/projects/' . (GOOGLE_CLOUD_PROJECT !== '' ? GOOGLE_CLOUD_PROJECT : FIREBASE_PROJECT_ID) . '/locations/global:translateText', ['Authorization: Bearer ' . tr_token(), 'Content-Type: application/json'],
-            json_encode(['contents' => $in, 'sourceLanguageCode' => 'en', 'targetLanguageCode' => $target, 'mimeType' => 'text/html']));
-        $outs = ($code === 200 && isset($r['translations'])) ? array_column($r['translations'], 'translatedText') : [];
-    }
-    if ($code !== 200) error_log('ZAVENTRA translate ' . $code . ' ' . json_encode($r));
-    $res = []; $src = array_values($strings);
-    foreach ($outs as $i => $t) if (isset($src[$i]) && is_string($t) && $t !== '') {
-        $res[$src[$i]] = tr_unprotect($t);
-        q("INSERT IGNORE INTO i18n (lang, src_hash, src, txt) VALUES (?,?,?,?)", [$lang, sha1($src[$i]), $src[$i], $res[$src[$i]]]);
-    }
-    return $res;
-}
-// One string (used for push notifications): cache first, then Google; English if anything fails.
-function tr_text($s, $lang)
-{
-    if ($s === '' || !tr_lang_ok($lang) || $lang === 'en' || strpos($lang, 'en-') === 0) return $s;
-    $t = val("SELECT txt FROM i18n WHERE lang=? AND src_hash=?", [$lang, sha1($s)]);
-    if ($t !== false && $t !== null) return $t;
-    try { $r = tr_batch([$s], $lang); return $r[$s] ?? $s; } catch (Throwable $e) { return $s; }
 }
 
 /* ---------------- THIS OR THAT DUEL ---------------- */
@@ -3032,7 +2977,7 @@ function page_admin()
         $daily = rows("SELECT DATE(created_at) d, COUNT(DISTINCT COALESCE(user_id, device)) u FROM app_events WHERE created_at > $since GROUP BY DATE(created_at) ORDER BY d");
         $errs = rows("SELECT * FROM app_errors ORDER BY last_seen DESC LIMIT 40");
         $langs = rows("SELECT lang, COUNT(*) c FROM users WHERE lang IS NOT NULL GROUP BY lang ORDER BY c DESC LIMIT 12");
-        $trCount = (int)val("SELECT COUNT(DISTINCT lang) FROM i18n");
+        $trCount = (int)val("SELECT COUNT(DISTINCT lang) FROM users WHERE lang IS NOT NULL");
         $maxU = max(1, max(array_merge([1], array_map(function ($x) { return (int)$x['u']; }, $daily))));
         $fmt = function ($s) { $s = (int)$s; return $s >= 3600 ? floor($s / 3600) . 'h ' . floor($s % 3600 / 60) . 'm' : floor($s / 60) . 'm ' . ($s % 60) . 's'; };
         ?>
@@ -3044,7 +2989,7 @@ function page_admin()
     <div class="stat"><i class="fa-solid fa-phone-volume"></i><div><b><?= (int)$calls['total'] ? round(100 * (int)$calls['answered'] / (int)$calls['total']) : 0 ?>%</b><span>Answered · <?= (int)$calls['missed'] ?> missed · <?= (int)$calls['rejected'] ?> declined</span></div></div>
     <div class="stat"><i class="fa-solid fa-stopwatch"></i><div><b><?= $fmt($calls['secs']) ?></b><span>Talk time · avg <?= $fmt($calls['avgsecs']) ?></span></div></div>
     <div class="stat"><i class="fa-solid fa-bug"></i><div><b><?= (int)val("SELECT COALESCE(SUM(count),0) FROM app_errors WHERE last_seen > $since") ?></b><span>Errors (<?= $d ?> d)</span></div></div>
-    <div class="stat"><i class="fa-solid fa-language"></i><div><b><?= $trCount ?></b><span>Languages translated</span></div></div>
+    <div class="stat"><i class="fa-solid fa-language"></i><div><b><?= $trCount ?></b><span>Languages in use</span></div></div>
   </div>
   <div class="grid g2 mt">
     <div class="card"><h3><i class="fa-solid fa-chart-column"></i> Daily app users</h3><?php if (!$daily) echo '<p class="muted">No app activity yet.</p>'; foreach ($daily as $x): ?>
@@ -3053,7 +2998,7 @@ function page_admin()
       <div class="bar-row"><span><?= e(str_replace('_', ' ', $x['name'])) ?></span><b><?= number_format((int)$x['c']) ?> <span class="muted small">· <?= (int)$x['u'] ?> users</span></b></div><?php endforeach; ?></div>
   </div>
   <div class="card mt"><h3><i class="fa-solid fa-language"></i> Member languages</h3><?php if (!$langs) echo '<p class="muted">Everyone uses English so far.</p>'; foreach ($langs as $x): ?><div class="bar-row"><span><?= e(strtoupper($x['lang'])) ?></span><b><?= (int)$x['c'] ?></b></div><?php endforeach; ?>
-    <p class="small muted mt-sm">App texts are translated by Google Cloud Translation on first use of each language and cached. <?= tr_configured() ? '<b style="color:var(--ok)">Translation is set up.</b>' : '<b style="color:var(--err)">Translation is not set up yet</b> — add GOOGLE_TRANSLATE_API_KEY (or enable the Cloud Translation API for the service account) in config.php.' ?></p></div>
+    <p class="small muted mt-sm">The app's translations are built into the app — no translation service or extra cost.</p></div>
   <div class="card mt"><div class="row-between"><h3><i class="fa-solid fa-bug"></i> Crashes & errors</h3><?php if ($errs): ?><?= $btn('admin_errors', 0, 'clear', '<i class="fa-solid fa-broom"></i> Clear all', 'btn-ghost', 'Clear all error reports?') ?><?php endif; ?></div>
     <?php if (!$errs) echo '<p class="muted">No errors reported. 🎉</p>'; foreach ($errs as $x): ?>
     <details class="mt-sm"><summary><b><?= e($x['message']) ?></b> <span class="badge"><?= (int)$x['count'] ?>×</span> <span class="small muted"><?= e($x['kind']) ?> · v<?= e($x['app_version'] ?: '?') ?> · <?= e($x['os'] ?: '') ?> <?= e($x['device'] ?: '') ?> · last <?= e(ago($x['last_seen'] ?: $x['first_seen'])) ?></span></summary>

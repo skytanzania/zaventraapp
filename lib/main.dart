@@ -21,7 +21,7 @@ Future<void> main() async {
   unawaited(Monitor.init());
   final state = AppState();
   runApp(ChangeNotifierProvider<AppState>.value(value: state, child: ZaventraApp()));
-  state.init().then((_) => I18n.refreshIfOutdated().then((_) => rebuildWholeApp()));
+  state.init();
 }
 
 class ZaventraApp extends StatefulWidget {

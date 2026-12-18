@@ -132,7 +132,7 @@ class _LikesTabState extends State<_LikesTab> with AutomaticKeepAliveClientMixin
                             Text(
                               widget.tab == 'likes'
                                   ? '${_items.length} ${_items.length == 1 ? 'person likes' : 'people like'} you'
-                                  : trf('{0} {1} viewed your profile', [_items.length, _items.length == 1 ? 'person' : 'people']),
+                                  : (_items.length == 1 ? tr('1 person viewed your profile') : trf('{0} people viewed your profile', [_items.length])),
                               style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16),
                             ),
                             Text(tr('See exactly who with Premium — and match instantly.'), style: TextStyle(color: Colors.white)),

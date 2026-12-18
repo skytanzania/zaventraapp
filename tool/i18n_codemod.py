@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Wraps the app's English UI texts in tr()/trf() so they can be translated, and writes
-the list of all texts to server/i18n_catalog.json (the server translates that list).
+the list of all texts to tool/i18n/catalog.json (translated by hand in tool/i18n/src/).
 
   python3 tool/i18n_codemod.py          # wrap new texts + rebuild the catalog
   python3 tool/i18n_codemod.py --check  # only rebuild the catalog
@@ -280,7 +280,11 @@ def catalog():
                     lit = m.group(1)[1:-1]
                     lit = lit.replace("\\'", "'").replace('\\"', '"').replace('\\$', '$').replace('\\n', '\n')
                     keys.add(lit)
-    out = os.path.join(ROOT, 'server', 'i18n_catalog.json')
+    # Texts the server sends that the app shows (profile options, vibes, Values DNA, plans, Extras)
+    srv = json.load(open(os.path.join(ROOT, 'tool', 'i18n', 'server_strings.json'), encoding='utf-8'))
+    keys.update(x for x in srv if isinstance(x, str) and x.strip())
+    keys = {k for k in keys if re.search(r'[^\W\d_]', k, re.UNICODE)}
+    out = os.path.join(ROOT, 'tool', 'i18n', 'catalog.json')
     with open(out, 'w', encoding='utf-8') as fh:
         json.dump(sorted(keys), fh, ensure_ascii=False, indent=0)
     return len(keys)

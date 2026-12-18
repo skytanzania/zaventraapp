@@ -47,7 +47,7 @@ class _SafeDatesScreenState extends State<SafeDatesScreen> {
       if (!mounted) return;
       showSnack(context, r['message']?.toString() ?? tr('Checked in'));
       final name = asStr(d['contact_name']);
-      await SharePlus.instance.share(ShareParams(text: trf('{0}I’m home safe after my date 💚 — sent from ZAVENTRA Safe Date', [name != null ? 'Hi $name! ' : ''])));
+      await SharePlus.instance.share(ShareParams(text: trf('{0}I’m home safe after my date 💚 — sent from ZAVENTRA Safe Date', [name != null ? trf('Hi {0}! ', [name]) : ''])));
       _load();
     } on ApiException catch (e) {
       if (mounted) showSnack(context, e.message, error: true);

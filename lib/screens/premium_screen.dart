@@ -210,7 +210,7 @@ class _PremiumScreenState extends State<PremiumScreen> {
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              Text(asStr(p['name']) ?? '', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+              Text(tr(asStr(p['name']) ?? ''), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
               Spacer(),
               if (popular) Pill(tr('Best value'), color: Colors.white, bg: ZColors.brand),
             ]),
@@ -225,7 +225,7 @@ class _PremiumScreenState extends State<PremiumScreen> {
                     child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Icon(Icons.check_circle_rounded, color: ZColors.ok, size: 19),
                       SizedBox(width: 8),
-                      Expanded(child: Text(f, style: TextStyle(fontWeight: FontWeight.w600, height: 1.3))),
+                      Expanded(child: Text(tr(f), style: TextStyle(fontWeight: FontWeight.w600, height: 1.3))),
                     ]),
                   )),
             ],
@@ -236,7 +236,7 @@ class _PremiumScreenState extends State<PremiumScreen> {
               ),
             SizedBox(height: 14),
             GradientButton(
-              label: prem ? trf('Switch to {0}', [asStr(p['name'])]) : tr('Subscribe'),
+              label: prem ? trf('Switch to {0}', [tr(asStr(p['name']) ?? '')]) : tr('Subscribe'),
               icon: Icons.shop_rounded,
               gradient: popular ? zGradient : zGoldGradient,
               height: 50,

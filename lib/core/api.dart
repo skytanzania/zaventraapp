@@ -27,11 +27,9 @@ class Api {
   static Map<String, String> _headers({bool json = true}) {
     final h = <String, String>{'Accept': 'application/json'};
     if (json) h['Content-Type'] = 'application/json';
-    // Server messages (errors) come back in the member's language.
-    if (I18n.lang != 'en') h['X-Lang'] = I18n.lang;
     final t = token;
     if (t != null) {
-      h['Authorization'] = trf('Bearer {0}', [t]);
+      h['Authorization'] = 'Bearer $t'; // i18n-skip
       h['X-Auth-Token'] = t;
     }
     return h;
@@ -62,7 +60,7 @@ class Api {
       final saved = _etags[key];
       if (saved != null) h['If-None-Match'] = saved.$1;
       final res = await _client.get(uri, headers: h);
-      if (res.statusCode == 304 && saved != null) return http.Response(saved.$2, 200, headers: {'content-type': tr('application/json; charset=utf-8')});
+      if (res.statusCode == 304 && saved != null) return http.Response(saved.$2, 200, headers: {'content-type': 'application/json; charset=utf-8'}); // i18n-skip
       final tag = res.headers['etag'];
       if (res.statusCode == 200 && tag != null && res.body.length < 400000) {
         if (_etags.length > 60) _etags.remove(_etags.keys.first);

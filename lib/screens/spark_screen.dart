@@ -186,7 +186,7 @@ class _SparkScreenState extends State<SparkScreen> {
               SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  total > 0 ? trf('{0} {1} answered. Share yours to unlock their answers and reply to the ones you love.', [total, total == 1 ? 'person has' : 'people have']) : tr('Be the first to answer today — others will see your answer when they unlock theirs.'),
+                  total > 0 ? (total == 1 ? tr('1 person has answered. Share yours to unlock their answer and reply if you love it.') : trf('{0} people have answered. Share yours to unlock their answers and reply to the ones you love.', [total])) : tr('Be the first to answer today — others will see your answer when they unlock theirs.'),
                   style: TextStyle(fontWeight: FontWeight.w600, height: 1.4),
                 ),
               ),

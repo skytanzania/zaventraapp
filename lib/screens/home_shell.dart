@@ -67,7 +67,7 @@ class _HomeShellState extends State<HomeShell> {
     _celebrating = true;
     final m = s.takeAutoMatch();
     if (m != null && mounted) {
-      showSnack(context, trf('📍 Auto-match nearby: {0}{1}', [m.name, m.distance != null ? ' · ${m.distance} km away' : '']));
+      showSnack(context, trf('📍 Auto-match nearby: {0}{1}', [m.name, m.distance != null ? trf(' · {0} km away', [m.distance]) : '']));
       await showMatchDialog(context, m);
     }
     _celebrating = false;
