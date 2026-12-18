@@ -1,0 +1,62 @@
+name: Smoke test on emulator
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag whose APK to test (empty = build from this commit)
+        required: false
+  push:
+    branches: [smoke]
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Build release APK (same settings as the store build, debug-signed)
+        run: |
+          flutter pub get
+          flutter create --platforms=android --org tz.co.salesmaster --project-name zaventra . >/dev/null 2>&1 || true
+          python3 tool/patch_android.py || true
+          flutter build apk --release --target-platform android-x64
+          cp build/app/outputs/flutter-apk/app-release.apk app.apk
+      - name: Run on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            adb install -r app.apk
+            adb logcat -c
+            adb shell am start -n tz.co.salesmaster.zaventra/.MainActivity
+            sleep 25; adb exec-out screencap -p > shot1.png
+            sleep 30; adb exec-out screencap -p > shot2.png
+            adb shell input tap 540 2100; sleep 15; adb exec-out screencap -p > shot3.png
+            adb logcat -d > logcat.txt
+            adb logcat -d -s flutter:V AndroidRuntime:E > flutter.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke
+          path: |
+            shot*.png
+            logcat.txt
+            flutter.txt
