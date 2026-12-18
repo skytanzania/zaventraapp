@@ -22,7 +22,7 @@ define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('UPLOAD_URL', 'uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 8);
-define('SCHEMA_REV', '2.4.1');
+define('SCHEMA_REV', '2.5.0');
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
 
 @ini_set('memory_limit', '256M');
@@ -106,6 +106,7 @@ function schema()
             'idx' => ['KEY k_user (user_id, is_read)']],
         'visits' => ['cols' => ['id' => $id, 'visitor_id' => $uid, 'visited_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_visit (visitor_id, visited_id)', 'KEY k_visited (visited_id, created_at)']],
         'favorites' => ['cols' => ['id' => $id, 'user_id' => $uid, 'fav_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_fav (user_id, fav_id)']],
+        'follows' => ['cols' => ['id' => $id, 'follower_id' => $uid, 'followed_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_follow (follower_id, followed_id)', 'KEY k_followed (followed_id)']],
         'blocks' => ['cols' => ['id' => $id, 'blocker_id' => $uid, 'blocked_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_block (blocker_id, blocked_id)', 'KEY k_blocked (blocked_id)']],
         'reports' => ['cols' => ['id' => $id, 'reporter_id' => $uid, 'reported_id' => $uid, 'reason' => "VARCHAR(60) NOT NULL", 'details' => "TEXT NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'open'", 'created_at' => $ts], 'idx' => ['KEY k_status (status)']],
         'plans' => ['cols' => ['id' => $id, 'name' => "VARCHAR(60) NOT NULL", 'days' => "INT UNSIGNED NOT NULL DEFAULT 30", 'price' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'features' => "TEXT NULL", 'active' => "TINYINT(1) NOT NULL DEFAULT 1", 'sort' => "INT NOT NULL DEFAULT 0", 'google_product_id' => "VARCHAR(100) NULL"], 'idx' => []],
@@ -398,6 +399,31 @@ function push_flush()
     }
     $ZPUSH = [];
 }
+/* ---------------- FOLLOWS (same rules as the app API) ---------------- */
+function follow_counts($uid)
+{
+    $uid = (int)$uid;
+    $r = row("SELECT (SELECT COUNT(*) FROM follows f JOIN users u ON u.id=f.follower_id AND u.status='active' WHERE f.followed_id=?) AS followers,
+                     (SELECT COUNT(*) FROM follows f JOIN users u ON u.id=f.followed_id AND u.status='active' WHERE f.follower_id=?) AS following", [$uid, $uid]);
+    return ['followers_count' => (int)($r['followers'] ?? 0), 'following_count' => (int)($r['following'] ?? 0)];
+}
+function is_following($a, $b) { return (bool)val("SELECT 1 FROM follows WHERE follower_id=? AND followed_id=?", [(int)$a, (int)$b]); }
+function follow_set($me, $id, $on)
+{
+    $id = (int)$id;
+    if (!$id || $id === (int)$me['id']) return null;
+    $t = row("SELECT id, status FROM users WHERE id=?", [$id]);
+    if (!$t || $t['status'] !== 'active' || blocked($me['id'], $id)) return null;
+    if ($on) {
+        $added = q("INSERT IGNORE INTO follows (follower_id, followed_id) VALUES (?,?)", [$me['id'], $id])->rowCount() > 0;
+        if ($added && !val("SELECT 1 FROM notifications WHERE user_id=? AND from_id=? AND type='follow' AND created_at > NOW() - INTERVAL 1 DAY", [$id, $me['id']])) notify($id, 'follow', $me['id']);
+    } else {
+        q("DELETE FROM follows WHERE follower_id=? AND followed_id=?", [$me['id'], $id]);
+    }
+    return ['following' => is_following($me['id'], $id), 'follows_me' => is_following($id, $me['id'])] + follow_counts($id);
+}
+const APP_PLAY_URL = 'https://play.google.com/store/apps/details?id=tz.co.salesmaster.zaventra';
+
 /* Text of the push sent for each kind of notification (likes stay anonymous: who liked you is a Premium feature). */
 function push_for_notify($uid, $type, $from, $data)
 {
@@ -415,6 +441,7 @@ function push_for_notify($uid, $type, $from, $data)
         'duel' => ['⚔️ This or That challenge', "$n challenged you. Play now!"],
         'duel_done' => ['⚔️ Duel results are in', "See how in sync you are with $n."],
         'purchase' => ['✅ Your purchase is ready', ($data !== '' ? $data : 'Your extra') . ' has been added to your account.'],
+        'follow' => ['👋 New follower', "$n started following you."],
         'missed_call' => ['📞 Missed ' . ($data === 'video' ? 'video' : 'voice') . ' call', "You missed a call from $n. Call back?"]][$type] ?? null;
     if ($t) push_user($uid, $t[0], $t[1], ['type' => $type, 'from' => (string)(int)$from]);
 }
@@ -759,6 +786,7 @@ function delete_user($id)
     q("DELETE FROM verifications WHERE user_id=?", [$id]);
     q("DELETE FROM likes WHERE from_id=? OR to_id=?", [$id, $id]);
     q("DELETE FROM matches WHERE user1=? OR user2=?", [$id, $id]);
+    q("DELETE FROM follows WHERE follower_id=? OR followed_id=?", [$id, $id]);
     q("DELETE FROM messages WHERE sender_id=? OR receiver_id=?", [$id, $id]);
     q("DELETE FROM notifications WHERE user_id=? OR from_id=?", [$id, $id]);
     q("DELETE FROM visits WHERE visitor_id=? OR visited_id=?", [$id, $id]);
@@ -848,6 +876,11 @@ if (isset($_GET['ajax'])) {
         }
         $left = $prem ? -1 : max(0, (int)setting('free_daily_likes', 25) - likes_today($u['id']));
         json_out(['ok' => true, 'match' => $isMatch, 'left' => $left, 'user' => ['id' => $to, 'name' => $t['name'], 'photo' => avatar($t)], 'me' => avatar($u)]);
+    }
+
+    if ($a === 'follow') {
+        $r = follow_set($u, (int)($_POST['id'] ?? 0), ($_POST['on'] ?? '1') !== '0');
+        json_out($r ? ['ok' => true] + $r : ['ok' => false, 'error' => 'This member is no longer available.']);
     }
 
     if ($a === 'fav') {
@@ -1197,6 +1230,7 @@ function act_block($u)
         q("INSERT IGNORE INTO blocks (blocker_id, blocked_id) VALUES (?,?)", [$u['id'], $id]);
         q("DELETE FROM matches WHERE user1=? AND user2=?", [min($u['id'], $id), max($u['id'], $id)]);
         q("DELETE FROM favorites WHERE (user_id=? AND fav_id=?) OR (user_id=? AND fav_id=?)", [$u['id'], $id, $id, $u['id']]);
+        q("DELETE FROM follows WHERE (follower_id=? AND followed_id=?) OR (follower_id=? AND followed_id=?)", [$u['id'], $id, $id, $u['id']]);
         flash('Member blocked. They can no longer see your profile or contact you.');
     }
     redirect('?page=discover');
@@ -1443,7 +1477,7 @@ if ($page === 'logout') {
     redirect('?page=home');
 }
 $PUBLIC = ['home', 'login', 'register', 'forgot', 'reset', 'terms', 'privacy', 'safety', 'child_safety', 'google_finish'];
-$PRIVATE = ['people', 'discover', 'search', 'profile', 'edit', 'matches', 'messages', 'chat', 'likes', 'notifications', 'premium', 'settings', 'admin', 'duel'];
+$PRIVATE = ['people', 'discover', 'search', 'profile', 'follows', 'edit', 'matches', 'messages', 'chat', 'likes', 'notifications', 'premium', 'settings', 'admin', 'duel'];
 if ($page === '') $page = me() ? 'people' : 'home';
 if (me() && in_array($page, ['home', 'login', 'register', 'forgot', 'google_finish'], true)) redirect('?page=people');
 if (in_array($page, $PRIVATE, true)) { require_login(); if ($page === 'admin' && !is_admin()) redirect('?page=people'); }
@@ -2260,6 +2294,10 @@ function page_profile()
     $isMatch = !$self && matched($me['id'], $uid);
     $isFav = !$self && val("SELECT 1 FROM favorites WHERE user_id=? AND fav_id=?", [$me['id'], $uid]);
     $canMsg = !$self && can_message($me, $uid);
+    $fc = follow_counts($uid);
+    $iFollow = !$self && is_following($me['id'], $uid);
+    $followsMe = !$self && is_following($uid, $me['id']);
+    $canCall = $canMsg && ($isMatch || premium($me));
     $g = opts('gender'); $lf = opts('looking_for');
     $details = array_filter([
         ['fa-venus-mars', 'Gender', $g[$u['gender']] ?? ''],
@@ -2293,6 +2331,11 @@ function page_profile()
             <h1><?= e($u['name']) ?><?= ($a && (!$u['hide_age'] || $self)) ? ', ' . $a : '' ?> <?= $u['is_verified'] ? '<i class="fa-solid fa-circle-check verified" title="Verified"></i>' : '' ?> <?= premium($u) ? '<span class="premium-badge">PREMIUM</span>' : '' ?></h1>
             <p class="muted"><i class="fa-solid fa-location-dot"></i> <?= e(trim(($u['city'] ? $u['city'] . ', ' : '') . $u['country'])) ?><?= $d !== null && !$self ? ' · ' . $d . ' km away' : '' ?> · <?= e(last_seen($u)) ?></p>
             <?php if ($u['headline']): ?><p class="p-headline">“<?= e($u['headline']) ?>”</p><?php endif; ?>
+            <div class="p-stats">
+              <a href="?page=follows&id=<?= $uid ?>&tab=followers"><b id="followersCount"><?= $fc['followers_count'] ?></b> <?= $fc['followers_count'] === 1 ? 'Follower' : 'Followers' ?></a>
+              <a href="?page=follows&id=<?= $uid ?>&tab=following"><b><?= $fc['following_count'] ?></b> Following</a>
+              <?php if ($followsMe): ?><span class="chip chip-soft"><i class="fa-solid fa-user-check"></i> Follows you</span><?php endif; ?>
+            </div>
           </div>
         </div>
         <?php if ($self): ?>
@@ -2305,8 +2348,16 @@ function page_profile()
               <button class="btn btn-primary" data-like="<?= $uid ?>" data-type="like"><i class="fa-solid fa-heart"></i> Like</button>
               <button class="btn btn-soft" data-like="<?= $uid ?>" data-type="super"><i class="fa-solid fa-star"></i> Super Like</button>
             <?php endif; ?>
+            <button class="btn <?= $iFollow ? 'btn-soft following' : 'btn-primary' ?>" data-follow="<?= $uid ?>" data-on="<?= $iFollow ? '1' : '0' ?>"><?= $iFollow ? '<i class="fa-solid fa-user-check"></i> Following' : '<i class="fa-solid fa-user-plus"></i> ' . ($followsMe ? 'Follow back' : 'Follow') ?></button>
             <?php if ($canMsg): ?><a class="btn btn-ghost" href="?page=chat&id=<?= $uid ?>"><i class="fa-solid fa-comment"></i> Message</a>
             <?php else: ?><a class="btn btn-ghost" href="?page=premium" title="Match first, or message anyone with Premium"><i class="fa-solid fa-lock"></i> Message</a><?php endif; ?>
+            <?php if ($canCall): ?>
+              <button class="btn btn-ghost icon-btn" data-open="callAppModal" title="Voice call"><i class="fa-solid fa-phone"></i></button>
+              <button class="btn btn-ghost icon-btn" data-open="callAppModal" title="Video call"><i class="fa-solid fa-video"></i></button>
+            <?php elseif ($canMsg): ?>
+              <a class="btn btn-ghost icon-btn" href="?page=premium" title="Calls are free with your matches. Go Premium to call anyone you can message."><i class="fa-solid fa-phone"></i></a>
+              <a class="btn btn-ghost icon-btn" href="?page=premium" title="Calls are free with your matches. Go Premium to call anyone you can message."><i class="fa-solid fa-video"></i></a>
+            <?php endif; ?>
             <button class="btn btn-ghost icon-btn<?= $isFav ? ' faved' : '' ?>" data-fav="<?= $uid ?>" title="Favorite"><i class="fa-<?= $isFav ? 'solid' : 'regular' ?> fa-bookmark"></i></button>
             <details class="dropdown">
               <summary class="btn btn-ghost icon-btn"><i class="fa-solid fa-ellipsis"></i></summary>
@@ -2327,6 +2378,13 @@ function page_profile()
   </div>
 </main>
 <?php if (!$self): ?>
+<div class="modal" id="callAppModal"><div class="modal-box center">
+  <div class="empty-ico"><i class="fa-solid fa-phone-volume"></i></div>
+  <h2>Call <?= e($u['name']) ?> in the app</h2>
+  <p class="muted mb">Voice and video calls work in the ZAVENTRA app for Android. Open <?= e($u['name']) ?>'s profile there and tap the phone or camera button.</p>
+  <a class="btn btn-primary btn-lg btn-block" href="<?= e(APP_PLAY_URL) ?>" target="_blank" rel="noopener"><i class="fa-brands fa-google-play"></i> Get the app on Google Play</a>
+  <button class="btn btn-ghost btn-block mt-sm" data-close>Close</button>
+</div></div>
 <div class="modal" id="reportModal"><div class="modal-box">
   <h2>Report <?= e($u['name']) ?></h2><p class="muted mb">Reports are confidential. <?= e($u['name']) ?> won't know who reported them.</p>
   <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="report"><input type="hidden" name="id" value="<?= $uid ?>">
@@ -2344,6 +2402,57 @@ function page_profile()
 </div></div>
 <div class="modal" id="limitModal"><div class="modal-box center"><div class="empty-ico gold-bg"><i class="fa-solid fa-crown"></i></div><h2>Want more?</h2><p class="muted mb" id="limitMsg"></p><a href="?page=premium" class="btn btn-gold btn-lg btn-block">See Premium plans</a><button class="btn btn-ghost btn-block mt-sm" data-close>Maybe later</button></div></div>
 <?php endif; ?>
+    <?php
+    layout_bottom();
+}
+
+function page_follows()
+{
+    $me = me(); $mid = (int)$me['id'];
+    $uid = (int)($_GET['id'] ?? $mid);
+    $tab = ($_GET['tab'] ?? '') === 'following' ? 'following' : 'followers';
+    $pg = max(1, (int)($_GET['p'] ?? 1)); $per = 60;
+    $u = row("SELECT * FROM users WHERE id=?", [$uid]);
+    $self = $uid === $mid;
+    if (!$u || $u['status'] !== 'active' || (!$self && blocked($mid, $uid))) {
+        layout_top('Not available');
+        echo '<main class="container page">'; empty_state('fa-user-slash', 'Profile unavailable', 'This member is no longer available.', '<a class="btn btn-primary" href="?page=people">Back to People</a>'); echo '</main>';
+        layout_bottom(); return;
+    }
+    $fc = follow_counts($uid);
+    $join = $tab === 'followers' ? 'f.follower_id' : 'f.followed_id';
+    $where = $tab === 'followers' ? 'f.followed_id=?' : 'f.follower_id=?';
+    $list = rows("SELECT u.* FROM follows f JOIN users u ON u.id=$join WHERE $where AND u.status='active'
+        AND u.id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=$mid) AND u.id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id=$mid)
+        ORDER BY f.id DESC LIMIT " . ($per + 1) . " OFFSET " . (($pg - 1) * $per), [$uid]);
+    $more = count($list) > $per; $list = array_slice($list, 0, $per);
+    $mine = [];
+    if ($list) { $in = implode(',', array_map(function ($c) { return (int)$c['id']; }, $list)); foreach (rows("SELECT followed_id FROM follows WHERE follower_id=? AND followed_id IN ($in)", [$mid]) as $r) $mine[(int)$r['followed_id']] = true; }
+    $who = $self ? 'You' : $u['name'];
+    layout_top(($tab === 'followers' ? 'Followers' : 'Following') . ' · ' . $u['name']);
+    ?>
+<main class="container page">
+  <div class="page-head"><div><h1><?= e($self ? 'Your connections' : $u['name']) ?></h1><p><?= $tab === 'followers' ? e($self ? 'People who follow you.' : 'People who follow ' . $u['name'] . '.') : e($who . ($self ? ' follow' : ' follows') . ' these people.') ?></p></div>
+    <a class="btn btn-ghost" href="?page=profile&id=<?= $uid ?>"><i class="fa-regular fa-user"></i> <?= $self ? 'My profile' : 'View profile' ?></a></div>
+  <div class="tabs">
+    <a href="?page=follows&id=<?= $uid ?>&tab=followers" class="<?= $tab === 'followers' ? 'active' : '' ?>"><i class="fa-solid fa-users"></i> Followers <span class="badge"><?= $fc['followers_count'] ?></span></a>
+    <a href="?page=follows&id=<?= $uid ?>&tab=following" class="<?= $tab === 'following' ? 'active' : '' ?>"><i class="fa-solid fa-user-check"></i> Following <span class="badge"><?= $fc['following_count'] ?></span></a>
+  </div>
+  <?php if (!$list):
+      if ($tab === 'followers') empty_state('fa-users', 'No followers yet', $self ? 'When people follow you, they show up here. A great photo and bio help.' : $u['name'] . ' has no followers yet.', $self ? '<a class="btn btn-primary" href="?page=edit">Improve my profile</a>' : '');
+      else empty_state('fa-user-plus', 'Not following anyone yet', $self ? 'Tap Follow on any profile to keep up with them.' : $u['name'] . " isn't following anyone yet.", $self ? '<a class="btn btn-primary" href="?page=people">Find people</a>' : '');
+  else: ?>
+  <div class="ugrid mt"><?php foreach ($list as $c) {
+      $cid = (int)$c['id']; $extra = '';
+      if ($cid !== $mid) { $f = isset($mine[$cid]); $extra = '<div class="ucard-actions"><button class="btn ' . ($f ? 'btn-soft following' : 'btn-primary') . ' btn-sm btn-block" data-follow="' . $cid . '" data-on="' . ($f ? '1' : '0') . '">' . ($f ? '<i class="fa-solid fa-user-check"></i> Following' : '<i class="fa-solid fa-user-plus"></i> Follow') . '</button></div>'; }
+      user_card($c, $me, $extra);
+  } ?></div>
+  <div class="row-gap mt center-row">
+    <?php if ($pg > 1): ?><a class="btn btn-ghost" href="?page=follows&id=<?= $uid ?>&tab=<?= $tab ?>&p=<?= $pg - 1 ?>"><i class="fa-solid fa-arrow-left"></i> Newer</a><?php endif; ?>
+    <?php if ($more): ?><a class="btn btn-ghost" href="?page=follows&id=<?= $uid ?>&tab=<?= $tab ?>&p=<?= $pg + 1 ?>">Older <i class="fa-solid fa-arrow-right"></i></a><?php endif; ?>
+  </div>
+  <?php endif; ?>
+</main>
     <?php
     layout_bottom();
 }
@@ -2648,6 +2757,7 @@ function page_notifications()
             'duel' => ['fa-bolt', 'pink', "⚔️ $who challenged you to This or That. Play it in the ZAVENTRA app!", '?page=chat&id=' . (int)$n['from_id']],
             'duel_done' => ['fa-bolt', 'pink', "⚔️ Your This or That results with $who are ready in the ZAVENTRA app.", '?page=chat&id=' . (int)$n['from_id']],
             'purchase' => ['fa-bag-shopping', 'gold', '✅ Your purchase is ready: ' . e($n['data']) . '.', '?page=premium#extras'],
+            'follow' => ['fa-user-plus', 'pink', "$who started following you 👋", '?page=profile&id=' . (int)$n['from_id']],
         ];
         $m = $map[$n['type']] ?? ['fa-bell', 'violet', e($n['data'] ?: 'Notification'), '#'];
         $showAv = $n['from_id'] && !$hidden && $n['name'];
@@ -3364,6 +3474,10 @@ textarea{min-height:100px;resize:vertical}
 .p-head p{margin-top:6px}
 .p-headline{font-size:16px;font-style:italic;color:#4b4263;margin-top:12px}
 .p-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px;align-items:center}
+.p-stats{display:flex;gap:18px;flex-wrap:wrap;align-items:center;margin-top:12px;font-size:15px}
+.p-stats a{color:inherit;text-decoration:none}.p-stats a:hover{text-decoration:underline}.p-stats b{font-size:17px}
+.chip-soft{background:rgba(225,29,116,.1);color:#e11d74}
+.center-row{justify-content:center}
 .bio{white-space:normal;font-size:15px;color:#3a3150}
 .details{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
 .details>div{display:flex;gap:12px;align-items:center}
@@ -3701,6 +3815,20 @@ document.addEventListener('click', e => {
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-fav]'); if (!b) return;
   zpost('fav', {id: b.dataset.fav}).then(r => { if (!r.ok) return; b.classList.toggle('faved', r.fav); b.innerHTML = '<i class="fa-' + (r.fav ? 'solid' : 'regular') + ' fa-bookmark"></i>'; toast(r.fav ? 'Added to favorites' : 'Removed from favorites'); });
+});
+
+/* follow / unfollow */
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-follow]'); if (!b) return;
+  const on = b.dataset.on === '1' ? '0' : '1'; b.disabled = true;
+  zpost('follow', {id: b.dataset.follow, on: on}).then(r => {
+    b.disabled = false; if (!r.ok) { toast(r.error || 'Please try again'); return; }
+    b.dataset.on = r.following ? '1' : '0';
+    b.classList.toggle('btn-primary', !r.following); b.classList.toggle('btn-soft', r.following); b.classList.toggle('following', r.following);
+    b.innerHTML = r.following ? '<i class="fa-solid fa-user-check"></i> Following' : '<i class="fa-solid fa-user-plus"></i> ' + (r.follows_me ? 'Follow back' : 'Follow');
+    const fc = $('#followersCount'); if (fc && b.closest('.p-actions')) { fc.textContent = r.followers_count; fc.nextSibling.textContent = r.followers_count === 1 ? ' Follower' : ' Followers'; }
+    toast(r.following ? 'Following' : 'Unfollowed');
+  }).catch(() => { b.disabled = false; toast('Network error'); });
 });
 
 /* gallery */

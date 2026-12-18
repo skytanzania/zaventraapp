@@ -9,9 +9,9 @@
  *  Route: api.php?r=<route>               e.g. api.php?r=auth/login
  * ===================================================================== */
 
-define('API_VERSION', '1.6.0');
+define('API_VERSION', '1.7.0');
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
-define('SCHEMA_REV', '3.4.1');
+define('SCHEMA_REV', '3.5.0');
 define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 10);
@@ -122,6 +122,7 @@ function schema()
             'idx' => ['KEY k_user (user_id, is_read)']],
         'visits' => ['cols' => ['id' => $id, 'visitor_id' => $uid, 'visited_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_visit (visitor_id, visited_id)', 'KEY k_visited (visited_id, created_at)']],
         'favorites' => ['cols' => ['id' => $id, 'user_id' => $uid, 'fav_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_fav (user_id, fav_id)']],
+        'follows' => ['cols' => ['id' => $id, 'follower_id' => $uid, 'followed_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_follow (follower_id, followed_id)', 'KEY k_followed (followed_id)']],
         'blocks' => ['cols' => ['id' => $id, 'blocker_id' => $uid, 'blocked_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_block (blocker_id, blocked_id)', 'KEY k_blocked (blocked_id)']],
         'reports' => ['cols' => ['id' => $id, 'reporter_id' => $uid, 'reported_id' => $uid, 'reason' => "VARCHAR(60) NOT NULL", 'details' => "TEXT NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'open'", 'created_at' => $ts], 'idx' => ['KEY k_status (status)']],
         'plans' => ['cols' => ['id' => $id, 'name' => "VARCHAR(60) NOT NULL", 'days' => "INT UNSIGNED NOT NULL DEFAULT 30", 'price' => "DECIMAL(10,2) NOT NULL DEFAULT 0", 'currency' => "VARCHAR(8) NOT NULL DEFAULT 'USD'", 'features' => "TEXT NULL", 'active' => "TINYINT(1) NOT NULL DEFAULT 1", 'sort' => "INT NOT NULL DEFAULT 0", 'google_product_id' => "VARCHAR(100) NULL"], 'idx' => []],
@@ -260,6 +261,32 @@ function dist_sql($lat, $lng)
 {
     $la = sprintf('%.6F', (float)$lat); $lo = sprintf('%.6F', (float)$lng);
     return "(6371*2*ASIN(LEAST(1,SQRT(POW(SIN(RADIANS(u.lat-$la)/2),2)+COS(RADIANS($la))*COS(RADIANS(u.lat))*POW(SIN(RADIANS(u.lng-$lo)/2),2)))))";
+}
+/* ---------------- FOLLOWS ----------------
+ * Anyone can follow any active member (free). Blocking removes follows both ways. */
+function follow_counts($uid)
+{
+    $uid = (int)$uid;
+    $r = row("SELECT (SELECT COUNT(*) FROM follows f JOIN users u ON u.id=f.follower_id AND u.status='active' WHERE f.followed_id=?) AS followers,
+                     (SELECT COUNT(*) FROM follows f JOIN users u ON u.id=f.followed_id AND u.status='active' WHERE f.follower_id=?) AS following", [$uid, $uid]);
+    return ['followers_count' => (int)($r['followers'] ?? 0), 'following_count' => (int)($r['following'] ?? 0)];
+}
+function is_following($a, $b) { return (bool)val("SELECT 1 FROM follows WHERE follower_id=? AND followed_id=?", [(int)$a, (int)$b]); }
+function do_follow($me, $id, $on)
+{
+    $id = (int)$id;
+    if (!$id || $id === (int)$me['id']) fail('Invalid member.');
+    $t = row("SELECT id, status FROM users WHERE id=?", [$id]);
+    if (!$t || $t['status'] !== 'active' || blocked($me['id'], $id)) fail('This member is no longer available.', 404);
+    if ($on) {
+        $added = q("INSERT IGNORE INTO follows (follower_id, followed_id) VALUES (?,?)", [$me['id'], $id])->rowCount() > 0;
+        // one notification a day per follower, so follow/unfollow taps don't spam
+        if ($added &&
+            !val("SELECT 1 FROM notifications WHERE user_id=? AND from_id=? AND type='follow' AND created_at > NOW() - INTERVAL 1 DAY", [$id, $me['id']])) notify($id, 'follow', $me['id']);
+    } else {
+        q("DELETE FROM follows WHERE follower_id=? AND followed_id=?", [$me['id'], $id]);
+    }
+    return ['following' => is_following($me['id'], $id), 'follows_me' => is_following($id, $me['id'])] + follow_counts($id);
 }
 function notify($uid, $type, $from = null, $data = '') { q("INSERT INTO notifications (user_id, type, from_id, data) VALUES (?,?,?,?)", [$uid, $type, $from, mb_substr((string)$data, 0, 255)]); push_for_notify($uid, $type, $from, (string)$data); }
 function likes_today($uid, $super = false) { return (int)val("SELECT COUNT(*) FROM likes WHERE from_id=? AND created_at>=CURDATE() AND " . ($super ? "type='super'" : "type<>'pass'"), [$uid]); }
@@ -419,6 +446,7 @@ function push_for_notify($uid, $type, $from, $data)
         'duel' => ['⚔️ This or That challenge', "$n challenged you. Play now!"],
         'duel_done' => ['⚔️ Duel results are in', "See how in sync you are with $n."],
         'purchase' => ['✅ Your purchase is ready', ($data !== '' ? $data : 'Your extra') . ' has been added to your account.'],
+        'follow' => ['👋 New follower', "$n started following you."],
         'missed_call' => ['📞 Missed ' . ($data === 'video' ? 'video' : 'voice') . ' call', "You missed a call from $n. Call back?"]][$type] ?? null;
     if ($t) push_user($uid, $t[0], $t[1], ['type' => $type, 'from' => (string)(int)$from]);
 }
@@ -830,7 +858,7 @@ function me_json($u)
     foreach (['id', 'email', 'name', 'gender', 'looking_for', 'dob', 'country', 'city', 'headline', 'bio', 'occupation', 'education', 'height_cm', 'body_type', 'relationship_goal',
                  'marital_status', 'children', 'religion', 'smoking', 'drinking', 'languages', 'interests', 'pref_age_min', 'pref_age_max', 'pref_country', 'role', 'dna'] as $k) $out[$k] = $u[$k];
     foreach (['id', 'height_cm', 'pref_age_min', 'pref_age_max'] as $k) $out[$k] = $out[$k] === null ? null : (int)$out[$k];
-    return $out + [
+    return $out + follow_counts($u['id']) + [
         'age' => age($u['dob']), 'photo' => img_url($u['photo']), 'photos' => $photos, 'verified' => (bool)$u['is_verified'], 'verification' => $ver['status'] ?? null,
         'premium' => $prem, 'premium_until' => iso($u['premium_until']), 'boost_until' => iso($u['boost_until']),
         'hide_age' => (bool)$u['hide_age'], 'show_distance' => (bool)$u['show_distance'], 'email_notify' => (bool)$u['email_notify'], 'incognito' => (bool)$u['incognito'] && $prem,
@@ -926,7 +954,7 @@ function delete_user($id)
     foreach (rows("SELECT filename FROM photos WHERE user_id=?", [$id]) as $p) unlink_upload($p['filename']);
     foreach (rows("SELECT filename FROM verifications WHERE user_id=?", [$id]) as $p) unlink_upload($p['filename']);
     foreach (['photos' => 'user_id=?', 'verifications' => 'user_id=?', 'likes' => 'from_id=? OR to_id=?', 'matches' => 'user1=? OR user2=?', 'messages' => 'sender_id=? OR receiver_id=?',
-                 'notifications' => 'user_id=? OR from_id=?', 'visits' => 'visitor_id=? OR visited_id=?', 'favorites' => 'user_id=? OR fav_id=?', 'blocks' => 'blocker_id=? OR blocked_id=?',
+                 'notifications' => 'user_id=? OR from_id=?', 'visits' => 'visitor_id=? OR visited_id=?', 'favorites' => 'user_id=? OR fav_id=?', 'follows' => 'follower_id=? OR followed_id=?', 'blocks' => 'blocker_id=? OR blocked_id=?',
                  'reports' => 'reporter_id=? OR reported_id=?', 'api_tokens' => 'user_id=?', 'spark_answers' => 'user_id=?', 'safe_dates' => 'user_id=?', 'users' => 'id=?'] as $t => $w) {
         q("DELETE FROM `$t` WHERE $w", array_fill(0, substr_count($w, '?'), $id));
     }
@@ -1646,7 +1674,7 @@ case 'user':
     }
     $myLike = ($self || $guest) ? null : val("SELECT type FROM likes WHERE from_id=? AND to_id=?", [$me['id'], $uid]);
     $g = opts();
-    ok(['user' => $c + [
+    ok(['user' => $c + follow_counts($uid) + [
         'bio' => $u['bio'], 'photos' => $photos, 'interests' => split_tags($u['interests']), 'languages' => split_tags($u['languages']),
         'gender_label' => $g['gender'][$u['gender']] ?? '', 'looking_for_label' => $g['looking_for'][$u['looking_for']] ?? '',
         'details' => array_values(array_filter([
@@ -1659,6 +1687,10 @@ case 'user':
         'liked' => $myLike && $myLike !== 'pass', 'matched' => !$self && !$guest && matched($me['id'], $uid),
         'favorite' => !$self && !$guest && (bool)val("SELECT 1 FROM favorites WHERE user_id=? AND fav_id=?", [$me['id'], $uid]),
         'can_message' => !$self && !$guest && can_message($me, $uid), 'is_me' => $self, 'guest' => $guest,
+        'following' => !$self && !$guest && is_following($me['id'], $uid), 'follows_me' => !$self && !$guest && is_following($uid, $me['id']),
+        // voice/video calls: free between matches, Premium can call anyone who accepts their messages
+        'can_call' => !$self && !$guest && can_message($me, $uid) && (matched($me['id'], $uid) || premium($me)),
+        'call_locked' => !$self && !$guest && can_message($me, $uid) && !matched($me['id'], $uid) && !premium($me),
         'spark_answer' => val("SELECT answer FROM spark_answers WHERE user_id=? AND qdate=?", [$uid, gmdate('Y-m-d')]) ?: null,
         'revealed' => !$u['soul_first'] || $self || (!$guest && revealed($me['id'], $uid)),
     ]]);
@@ -1676,12 +1708,47 @@ case 'fav':
     q("INSERT IGNORE INTO favorites (user_id, fav_id) VALUES (?,?)", [$me['id'], $id]);
     ok(['favorite' => true]);
 
+case 'follow':
+    $me = auth_user();
+    ok(do_follow($me, inp_int('id'), inp('on', '1') !== '0'));
+
+case 'unfollow':
+    $me = auth_user();
+    ok(do_follow($me, inp_int('id'), false));
+
+case 'followers':
+case 'following':
+    // ?id= (default: me) &offset=&limit=   ->  members who follow id / members id follows
+    $me = auth_user(); $id = inp_int('id') ?: (int)$me['id'];
+    $limit = max(1, min(50, inp_int('limit') ?: 30)); $offset = max(0, inp_int('offset'));
+    $t = row("SELECT id, status FROM users WHERE id=?", [$id]);
+    if (!$t || $t['status'] !== 'active' || ($id !== (int)$me['id'] && blocked($me['id'], $id))) fail('This member is no longer available.', 404);
+    $mid = (int)$me['id'];
+    $join = $route === 'followers' ? 'f.follower_id' : 'f.followed_id';
+    $where = $route === 'followers' ? 'f.followed_id=?' : 'f.follower_id=?';
+    $list = rows("SELECT u.*, f.created_at AS followed_at FROM follows f JOIN users u ON u.id=$join
+        WHERE $where AND u.status='active' AND u.id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=$mid) AND u.id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id=$mid)
+        ORDER BY f.id DESC LIMIT " . ($limit + 1) . " OFFSET $offset", [$id]);
+    $more = count($list) > $limit; $list = array_slice($list, 0, $limit);
+    $ids = array_map(function ($u) { return (int)$u['id']; }, $list);
+    $mine = $theirs = [];
+    if ($ids) {
+        $in = implode(',', $ids);
+        foreach (rows("SELECT followed_id FROM follows WHERE follower_id=? AND followed_id IN ($in)", [$mid]) as $r) $mine[(int)$r['followed_id']] = true;
+        foreach (rows("SELECT follower_id FROM follows WHERE followed_id=? AND follower_id IN ($in)", [$mid]) as $r) $theirs[(int)$r['follower_id']] = true;
+    }
+    ok(['users' => array_map(function ($u) use ($me, $mine, $theirs, $mid) {
+        $uid = (int)$u['id'];
+        return card($u, $me) + ['following' => isset($mine[$uid]), 'follows_me' => isset($theirs[$uid]), 'is_me' => $uid === $mid, 'followed_at' => iso($u['followed_at'])];
+    }, $list), 'has_more' => $more, 'next_offset' => $offset + count($list)] + follow_counts($id));
+
 case 'block':
     $me = auth_user(); $id = inp_int('id');
     if ($id && $id !== (int)$me['id']) {
         q("INSERT IGNORE INTO blocks (blocker_id, blocked_id) VALUES (?,?)", [$me['id'], $id]);
         q("DELETE FROM matches WHERE user1=? AND user2=?", [min($me['id'], $id), max($me['id'], $id)]);
         q("DELETE FROM favorites WHERE (user_id=? AND fav_id=?) OR (user_id=? AND fav_id=?)", [$me['id'], $id, $id, $me['id']]);
+        q("DELETE FROM follows WHERE (follower_id=? AND followed_id=?) OR (follower_id=? AND followed_id=?)", [$me['id'], $id, $id, $me['id']]);
     }
     ok(['message' => 'Member blocked.']);
 
@@ -1806,7 +1873,7 @@ case 'notifications':
             'verification_rejected' => 'Your verification selfie was not approved. Please try again.', 'photo_approved' => 'Your photo was approved and is now visible.',
             'photo_rejected' => 'A photo you uploaded was removed because it broke our photo rules.', 'system' => (string)$n['data'], 'admin_payment' => "New payment from $who: " . $n['data'],
             'capsule' => "⏳ A time capsule from $who just opened. Read it now!", 'duel' => "⚔️ $who challenged you to This or That. Play now!",
-            'duel_done' => "⚔️ Your This or That results with $who are ready!", 'purchase' => '✅ Your purchase is ready: ' . $n['data'] . '.'];
+            'duel_done' => "⚔️ Your This or That results with $who are ready!", 'follow' => "$who started following you 👋", 'purchase' => '✅ Your purchase is ready: ' . $n['data'] . '.'];
         $out[] = ['id' => (int)$n['id'], 'type' => $n['type'], 'text' => $texts[$n['type']] ?? (string)$n['data'], 'read' => (bool)$n['is_read'], 'ts' => iso($n['created_at']),
             'gated' => $hidden, 'user_id' => (!$hidden && $n['uid'] && $n['ustatus'] === 'active') ? (int)$n['uid'] : null,
             'photo' => (!$hidden && $n['photo'] && !$n['soul_first']) ? img_url($n['photo']) : null, 'name' => $hidden ? null : $n['name']];

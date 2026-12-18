@@ -14,6 +14,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'dna_screen.dart';
 import 'edit_profile_screen.dart';
+import 'follows_screen.dart';
 import 'notifications_screen.dart';
 import 'premium_screen.dart';
 import 'profile_screen.dart';
@@ -68,6 +69,12 @@ class MeScreen extends StatelessWidget {
               ]),
               SizedBox(height: 4),
               Text(trf('Profile {0}% complete · {1} views', [completeness, asInt(u['profile_views']) ?? 0]), style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600)),
+              SizedBox(height: 10),
+              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                _FollowStat(n: asInt(u['followers_count']) ?? 0, one: tr('Follower'), many: tr('Followers'), onTap: () => push(context, FollowsScreen(userId: s.myId, name: s.myName, isMe: true)).then((_) => s.refreshMe())),
+                Container(width: 1, height: 26, margin: EdgeInsets.symmetric(horizontal: 18), color: ZColors.line),
+                _FollowStat(n: asInt(u['following_count']) ?? 0, one: trc('following_count', 'Following'), many: trc('following_count', 'Following'), onTap: () => push(context, FollowsScreen(userId: s.myId, name: s.myName, isMe: true, following: true)).then((_) => s.refreshMe())),
+              ]),
               SizedBox(height: 14),
               Row(children: [
                 Expanded(child: OutlinedButton.icon(onPressed: () => push(context, ProfileScreen(userId: s.myId)), icon: Icon(Icons.visibility_outlined), label: Text(tr('Preview')))),
@@ -375,4 +382,24 @@ class _GuestMe extends StatelessWidget {
       ),
     );
   }
+}
+
+
+class _FollowStat extends StatelessWidget {
+  final int n;
+  final String one, many;
+  final VoidCallback onTap;
+  const _FollowStat({required this.n, required this.one, required this.many, required this.onTap});
+  @override
+  Widget build(BuildContext context) => InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          child: Column(children: [
+            Text('$n', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+            Text(n == 1 ? one : many, style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600, fontSize: 13)),
+          ]),
+        ),
+      );
 }

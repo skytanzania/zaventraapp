@@ -85,6 +85,10 @@ void rebuildWholeApp() => rebuildAppHook?.call();
 /// Translates an English UI text into the chosen language.
 String tr(String s) => I18n.dict[s] ?? s;
 
+/// For an English word used with two meanings: [id] picks the translation ("@id" in the
+/// language file), [english] is shown when there is none. trc('following_count', 'Following').
+String trc(String id, String english) => I18n.dict['@$id'] ?? tr(english);
+
 /// Same, for texts with values: trf('Hi {0}!', [name]).
 String trf(String s, List<Object?> args) {
   var t = I18n.dict[s] ?? s;

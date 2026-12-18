@@ -9,6 +9,7 @@ import '../core/push.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'chat_screen.dart';
+import 'profile_screen.dart';
 import 'chats_screen.dart';
 import 'discover_screen.dart';
 import 'likes_screen.dart';
@@ -45,6 +46,8 @@ class _HomeShellState extends State<HomeShell> {
       if (toChat.contains(type) && from != null && from > 0) {
         nav?.popUntil((r) => r.isFirst);
         nav?.push(MaterialPageRoute(builder: (_) => ChatScreen(userId: from)));
+      } else if (type == 'follow' && from != null && from > 0) {
+        nav?.push(MaterialPageRoute(builder: (_) => ProfileScreen(userId: from)));
       } else if (type == 'like' || type == 'superlike' || type == 'spark') {
         nav?.popUntil((r) => r.isFirst);
         setState(() => _index = 2);

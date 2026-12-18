@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/calls.dart';
 import '../core/i18n.dart';
 import '../core/app_state.dart';
 import '../core/models.dart';
@@ -9,6 +10,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'chat_screen.dart';
 import 'dna_screen.dart';
+import 'follows_screen.dart';
 import 'safe_date_screen.dart';
 
 /// Full profile of another member. Pops with 'done' when the member should leave the Discover deck.
@@ -25,6 +27,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String? _error;
   int _photo = 0;
   bool _acting = false;
+  bool _following = false; // follow request in flight
 
   @override
   void initState() {
@@ -83,6 +86,131 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (mounted) showSnack(context, e.message, error: true);
     }
   }
+
+  Future<void> _follow() async {
+    final u = _u;
+    if (u == null || _following) return;
+    if (!requireAuth(context, trf('Create a free account to follow {0}.', [u['name'] ?? 'members']))) return;
+    final on = !asBool(u['following']);
+    final before = asInt(u['followers_count']) ?? 0;
+    setState(() {
+      _following = true;
+      u['following'] = on;
+      u['followers_count'] = before + (on ? 1 : -1);
+    });
+    try {
+      final r = await Api.post('follow', {'id': widget.userId, 'on': on ? 1 : 0});
+      if (!mounted) return;
+      setState(() {
+        u['following'] = asBool(r['following']);
+        u['follows_me'] = asBool(r['follows_me']);
+        u['followers_count'] = asInt(r['followers_count']) ?? u['followers_count'];
+      });
+      if (on) showSnack(context, trf('You are now following {0}', [u['name'] ?? '']));
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        u['following'] = !on;
+        u['followers_count'] = before;
+      });
+      showSnack(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => _following = false);
+    }
+  }
+
+  void _call(Map<String, dynamic> u, Member m, String type) {
+    if (!requireAuth(context, trf('Create a free account to call {0}.', [m.name]))) return;
+    if (asBool(u['can_call'])) {
+      Calls.start(context, m, type);
+    } else if (asBool(u['call_locked'])) {
+      showPremiumUpsell(context, tr('Calls are free with your matches. Go Premium to call anyone you can message.'));
+    } else {
+      showSnack(context, trf('{0} only accepts calls and messages from matches.', [m.name]), error: true);
+    }
+  }
+
+  Widget _stat(int n, String one, String many, VoidCallback onTap) => InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          child: Text.rich(TextSpan(children: [
+            TextSpan(text: '$n ', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: ZColors.ink)),
+            TextSpan(text: n == 1 ? one : many, style: TextStyle(color: ZColors.muted, fontWeight: FontWeight.w600, fontSize: 15)),
+          ])),
+        ),
+      );
+
+  Widget _social(Map<String, dynamic> u, Member m, bool isMe) {
+    final followers = asInt(u['followers_count']) ?? 0;
+    final following = asInt(u['following_count']) ?? 0;
+    final iFollow = asBool(u['following']);
+    final followsMe = asBool(u['follows_me']);
+    final guest = asBool(u['guest']);
+    final showCalls = !isMe && (asBool(u['can_call']) || asBool(u['call_locked']) || guest);
+    void open(bool followingTab) {
+      if (!requireAuth(context, tr('Create a free account to see followers.'))) return;
+      push(context, FollowsScreen(userId: m.id, name: m.name, isMe: isMe, following: followingTab)).then((_) => _load());
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Wrap(spacing: 14, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        _stat(followers, tr('Follower'), tr('Followers'), () => open(false)),
+        _stat(following, trc('following_count', 'Following'), trc('following_count', 'Following'), () => open(true)),
+        if (followsMe && !isMe) Pill(tr('Follows you'), icon: Icons.how_to_reg_rounded, color: ZColors.brand, bg: ZColors.tint(Color(0xFFFDE7F1))),
+      ]),
+      if (!isMe) ...[
+        SizedBox(height: 12),
+        Row(children: [
+          Expanded(
+            child: SizedBox(
+              height: 46,
+              child: iFollow
+                  ? OutlinedButton.icon(
+                      onPressed: _follow,
+                      icon: Icon(Icons.how_to_reg_rounded),
+                      label: Text(tr('Following'), style: TextStyle(fontWeight: FontWeight.w800)),
+                      style: OutlinedButton.styleFrom(shape: StadiumBorder()),
+                    )
+                  : FilledButton.icon(
+                      onPressed: _follow,
+                      icon: Icon(Icons.person_add_alt_1_rounded),
+                      label: Text(followsMe ? tr('Follow back') : tr('Follow'), style: TextStyle(fontWeight: FontWeight.w800)),
+                      style: FilledButton.styleFrom(backgroundColor: ZColors.brand, foregroundColor: Colors.white, shape: StadiumBorder()),
+                    ),
+            ),
+          ),
+          if (showCalls) ...[
+            SizedBox(width: 10),
+            _callBtn(Icons.call_rounded, tr('Voice call'), asBool(u['call_locked']), () => _call(u, m, 'voice')),
+            SizedBox(width: 10),
+            _callBtn(Icons.videocam_rounded, tr('Video call'), asBool(u['call_locked']), () => _call(u, m, 'video')),
+          ],
+        ]),
+      ],
+    ]);
+  }
+
+  Widget _callBtn(IconData icon, String tip, bool locked, VoidCallback onTap) => Tooltip(
+        message: tip,
+        child: Material(
+          color: ZColors.tint(Color(0xFFFDE7F1)),
+          shape: CircleBorder(),
+          child: InkWell(
+            customBorder: CircleBorder(),
+            onTap: onTap,
+            child: SizedBox(
+              width: 46,
+              height: 46,
+              child: Stack(alignment: Alignment.center, children: [
+                Icon(icon, color: ZColors.brand, size: 24),
+                if (locked) Positioned(right: 6, bottom: 6, child: Icon(Icons.lock_rounded, size: 12, color: ZColors.amberText)),
+              ]),
+            ),
+          ),
+        ),
+      );
 
   Future<void> _block(String name) async {
     final ok = await showDialog<bool>(
@@ -257,6 +385,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 if (m.vibeLabel != null) Pill(m.vibeLabel!, bg: ZColors.tint(Color(0xFFFFF3DC)), color: ZColors.amberText),
                 if (m.goal != null) Pill('💞 ${m.goal}'),
               ]),
+              SizedBox(height: 14),
+              _social(u, m, isMe),
               if (m.headline != null) ...[
                 SizedBox(height: 16),
                 Text('“${m.headline}”', style: TextStyle(fontSize: 17, fontStyle: FontStyle.italic, color: Color(0xFF4B4263))),
