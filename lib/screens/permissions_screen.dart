@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:provider/provider.dart';
 
 import '../core/app_state.dart';
@@ -40,9 +43,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
   Future<void> _check() async {
     final ok = await Perms.all();
     final bl = <AppPerm, bool>{};
-    for (final p in AppPerm.values) {
-      bl[p] = !(ok[p] ?? false) && await Perms.blocked(p);
-    }
+    await Future.wait(AppPerm.values.map((p) async => bl[p] = !(ok[p] ?? false) && await Perms.blocked(p)));
     if (mounted) {
       setState(() {
         _ok = ok;
@@ -61,7 +62,12 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
       case AppPerm.notifications:
         await Push.requestPermission();
       case AppPerm.location:
-        await s.updateLocation(prompt: true);
+        // ask, then fetch the position in the background — never wait for GPS here
+        if (!await Geolocator.isLocationServiceEnabled()) {
+          await Geolocator.openLocationSettings();
+        } else if (await Perms.request(AppPerm.location)) {
+          unawaited(s.updateLocation());
+        }
       default:
         await Perms.request(p);
     }

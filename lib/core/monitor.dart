@@ -11,7 +11,7 @@ import 'api.dart';
 /// Crash reporting, error monitoring and usage analytics, sent to our own server
 /// (shown to admins under Admin → Insights on the website). Small, batched and silent.
 class Monitor {
-  static const appVersion = '1.9.0';
+  static const appVersion = '2.0.0';
   static String _device = '';
   static final List<Map<String, dynamic>> _queue = [];
   static final Map<String, DateTime> _recent = {};

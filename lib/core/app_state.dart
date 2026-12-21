@@ -241,17 +241,26 @@ class AppState extends ChangeNotifier {
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied && prompt) perm = await Geolocator.requestPermission();
       if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) return false;
-      final pos = await Geolocator.getCurrentPosition(
+      // Fast: use the phone's last known position at once, then refine in the background.
+      // (Waiting for a fresh GPS fix could take up to 20 s — that made "Continue" feel stuck.)
+      final last = await Geolocator.getLastKnownPosition().catchError((_) => null);
+      if (last != null) _setPos(last.latitude, last.longitude);
+      final fresh = Geolocator.getCurrentPosition(
         locationSettings: LocationSettings(accuracy: LocationAccuracy.low, timeLimit: Duration(seconds: 20)),
-      );
-      lat = pos.latitude;
-      lng = pos.longitude;
-      if (loggedIn) await _sendLocation();
-      notifyListeners();
-      return true;
+      ).then((pos) => _setPos(pos.latitude, pos.longitude)).catchError((_) {});
+      if (last == null) await fresh.timeout(const Duration(seconds: 6), onTimeout: () {});
+      return lat != null;
     } catch (_) {
       return false;
     }
+  }
+
+  void _setPos(double la, double ln) {
+    final moved = lat == null || (la - lat!).abs() > .001 || (ln - lng!).abs() > .001;
+    lat = la;
+    lng = ln;
+    if (moved && loggedIn) unawaited(_sendLocation());
+    notifyListeners();
   }
 
   Future<void> _sendLocation() async {

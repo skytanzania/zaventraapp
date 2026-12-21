@@ -22,7 +22,7 @@ define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('UPLOAD_URL', 'uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 8);
-define('SCHEMA_REV', '2.6.0');
+define('SCHEMA_REV', '2.7.0');
 const AUTO_NUDITY_REASON = 'Nudity in a video call (auto-detected)';
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
 
@@ -88,7 +88,7 @@ function schema()
             'reset_expires' => "DATETIME NULL", 'last_active' => "DATETIME NULL", 'last_ip' => "VARCHAR(45) NULL", 'created_at' => $ts,
             // app features
             'tz_offset' => "SMALLINT NULL", 'vibe' => "VARCHAR(20) NULL", 'vibe_until' => "DATETIME NULL", 'soul_first' => "TINYINT(1) NOT NULL DEFAULT 0",
-            'dna' => "VARCHAR(20) NULL", 'mod_strikes' => "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+            'dna' => "VARCHAR(20) NULL", 'mod_strikes' => "TINYINT UNSIGNED NOT NULL DEFAULT 0", 'suspended_until' => "DATETIME NULL",
             'auto_match' => "TINYINT(1) NOT NULL DEFAULT 0", 'auto_km' => "SMALLINT UNSIGNED NOT NULL DEFAULT 25",
             'msg_privacy' => "VARCHAR(10) NOT NULL DEFAULT 'everyone'", 'public_profile' => "TINYINT(1) NOT NULL DEFAULT 1",
             'google_sub' => "VARCHAR(64) NULL", 'push_enabled' => "TINYINT(1) NOT NULL DEFAULT 1",
@@ -101,13 +101,15 @@ function schema()
             'idx' => ['UNIQUE KEY uq_pair (from_id, to_id)', 'KEY k_to (to_id, type)', 'KEY k_from_date (from_id, created_at)']],
         'matches' => ['cols' => ['id' => $id, 'user1' => $uid, 'user2' => $uid, 'created_at' => $ts, 'source' => "VARCHAR(10) NOT NULL DEFAULT 'like'"], 'idx' => ['UNIQUE KEY uq_match (user1, user2)', 'KEY k_user2 (user2)']],
         'messages' => ['cols' => ['id' => $id, 'sender_id' => $uid, 'receiver_id' => $uid, 'body' => "TEXT NOT NULL", 'is_read' => "TINYINT(1) NOT NULL DEFAULT 0", 'created_at' => $ts, 'flag' => "VARCHAR(20) NULL",
-            'kind' => "VARCHAR(12) NULL", 'ref_id' => "INT UNSIGNED NULL", 'unlock_at' => "DATETIME NULL", 'capsule_notified' => "TINYINT(1) NOT NULL DEFAULT 0"],
+            'kind' => "VARCHAR(12) NULL", 'ref_id' => "INT UNSIGNED NULL", 'unlock_at' => "DATETIME NULL", 'capsule_notified' => "TINYINT(1) NOT NULL DEFAULT 0",
+            'reply_to' => "INT UNSIGNED NULL", 'react_s' => "VARCHAR(16) NULL", 'react_r' => "VARCHAR(16) NULL", 'deleted' => "TINYINT(1) NOT NULL DEFAULT 0"],
             'idx' => ['KEY k_conv (sender_id, receiver_id, id)', 'KEY k_recv (receiver_id, is_read)', 'KEY k_capsule (capsule_notified, unlock_at)']],
         'notifications' => ['cols' => ['id' => $id, 'user_id' => $uid, 'type' => "VARCHAR(24) NOT NULL", 'from_id' => "INT UNSIGNED NULL", 'data' => "VARCHAR(255) NULL", 'is_read' => "TINYINT(1) NOT NULL DEFAULT 0", 'created_at' => $ts],
             'idx' => ['KEY k_user (user_id, is_read)']],
         'visits' => ['cols' => ['id' => $id, 'visitor_id' => $uid, 'visited_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_visit (visitor_id, visited_id)', 'KEY k_visited (visited_id, created_at)']],
         'favorites' => ['cols' => ['id' => $id, 'user_id' => $uid, 'fav_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_fav (user_id, fav_id)']],
         'follows' => ['cols' => ['id' => $id, 'follower_id' => $uid, 'followed_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_follow (follower_id, followed_id)', 'KEY k_followed (followed_id)']],
+        'safety_hashes' => ['cols' => ['id' => $id, 'hash' => "CHAR(16) NOT NULL", 'category' => "VARCHAR(40) NOT NULL", 'note' => "VARCHAR(160) NULL", 'added_by' => "INT UNSIGNED NULL", 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_hash (hash)']],
         'sync_events' => ['cols' => ['id' => $id, 'user_id' => $uid, 'kind' => "VARCHAR(20) NOT NULL", 'created_at' => $ts], 'idx' => ['KEY k_user (user_id, id)', 'KEY k_time (created_at)']],
         'blocks' => ['cols' => ['id' => $id, 'blocker_id' => $uid, 'blocked_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_block (blocker_id, blocked_id)', 'KEY k_blocked (blocked_id)']],
         'reports' => ['cols' => ['id' => $id, 'reporter_id' => $uid, 'reported_id' => $uid, 'reason' => "VARCHAR(60) NOT NULL", 'details' => "TEXT NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'open'", 'created_at' => $ts], 'idx' => ['KEY k_status (status)']],
@@ -254,8 +256,9 @@ function me($refresh = false)
         $u = null;
         if (!empty($_SESSION['uid'])) {
             $u = row("SELECT * FROM users WHERE id = ?", [(int)$_SESSION['uid']]);
+            lift_suspension($u);
             if (!$u || $u['status'] !== 'active') {
-                if ($u && $u['status'] === 'banned') flash('Your account has been suspended. Contact support if you think this is a mistake.', 'error');
+                if ($u && in_array($u['status'], ['banned', 'suspended'], true)) flash(suspended_text($u) . ' Contact support if you think this is a mistake.', 'error');
                 $u = null;
                 unset($_SESSION['uid']);
             }
@@ -330,6 +333,71 @@ function send_mail($to, $subject, $html)
     $headers = "MIME-Version: 1.0\r\nContent-type: text/html; charset=UTF-8\r\nFrom: " . site() . " <$from>\r\nReply-To: " . (setting('contact_email') ?: $from) . "\r\n";
     $body = '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;padding:24px;border:1px solid #eee;border-radius:14px"><h2 style="color:#e11d74;margin:0 0 16px">' . e(site()) . '</h2>' . $html . '<p style="color:#999;font-size:12px;margin-top:28px">You received this email because you have an account on ' . e(site()) . '.</p></div>';
     return @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $body, $headers);
+}
+
+/* ---------------- SAFETY (free, on-device + image fingerprints) ----------------
+ * Video calls: the app checks frames on the phone with two free open-source models
+ * (open_nsfw + NudeNet body-part detector). Admins tune them in Admin → Safety.
+ * Example images that admins add are turned into a 64-bit fingerprint (dHash) and
+ * deleted at once — the pictures themselves are never stored. Any profile photo that
+ * matches a fingerprint is refused, and the app also compares video frames with them. */
+function safety_settings()
+{
+    $sens = setting('safety_sensitivity', 'normal');
+    $t = ['relaxed' => [0.75, 0.95], 'normal' => [0.6, 0.9], 'strict' => [0.45, 0.8]][$sens] ?? [0.6, 0.9];
+    return ['sensitivity' => $sens, 'parts' => $t[0], 'nsfw' => $t[1], 'belly' => setting('safety_belly', 'suspend') === 'blur' ? 'blur' : 'suspend',
+        'face_required' => setting('safety_face', '1') === '1', 'first' => setting('safety_first', 'suspend') === 'ban' ? 'ban' : 'suspend',
+        'suspend_days' => max(1, min(365, (int)setting('safety_suspend_days', 7)))];
+}
+function dhash_image($path)
+{
+    if (!function_exists('imagecreatefromstring')) return null;
+    $data = @file_get_contents($path); if ($data === false) return null;
+    $im = @imagecreatefromstring($data); if (!$im) return null;
+    $s = imagecreatetruecolor(9, 8);
+    imagecopyresampled($s, $im, 0, 0, 0, 0, 9, 8, imagesx($im), imagesy($im));
+    imagedestroy($im);
+    $bits = '';
+    for ($y = 0; $y < 8; $y++) {
+        $prev = null;
+        for ($x = 0; $x < 9; $x++) {
+            $c = imagecolorat($s, $x, $y);
+            $g = (($c >> 16) & 255) * 299 + (($c >> 8) & 255) * 587 + ($c & 255) * 114;
+            if ($prev !== null) $bits .= $g > $prev ? '1' : '0';
+            $prev = $g;
+        }
+    }
+    imagedestroy($s);
+    $hex = '';
+    foreach (str_split($bits, 4) as $n) $hex .= dechex(bindec($n));
+    return $hex;
+}
+function hash_distance($a, $b)
+{
+    $d = 0;
+    for ($i = 0; $i < 16; $i++) { $x = hexdec($a[$i]) ^ hexdec($b[$i]); $d += ($x & 1) + (($x >> 1) & 1) + (($x >> 2) & 1) + (($x >> 3) & 1); }
+    return $d;
+}
+/* Returns the matching example (category) when the photo looks like a known nudity example. */
+function known_bad_image($path)
+{
+    $h = dhash_image($path);
+    if (!$h) return null;
+    foreach (rows("SELECT hash, category FROM safety_hashes") as $r) if (hash_distance($h, $r['hash']) <= 8) return $r['category'];
+    return null;
+}
+/* A temporary suspension ends by itself. */
+function lift_suspension(&$u)
+{
+    if ($u && $u['status'] === 'suspended' && !empty($u['suspended_until']) && strtotime($u['suspended_until']) <= time()) {
+        q("UPDATE users SET status='active', suspended_until=NULL WHERE id=? AND status='suspended'", [$u['id']]);
+        $u['status'] = 'active'; $u['suspended_until'] = null;
+    }
+}
+function suspended_text($u)
+{
+    if ($u['status'] === 'suspended' && !empty($u['suspended_until'])) return 'Your account is suspended until ' . date('j M Y, H:i', strtotime($u['suspended_until'])) . ' for breaking the video call rules.';
+    return 'Your account has been suspended.';
 }
 
 /* ---------------- REAL-TIME SYNC ----------------
@@ -856,7 +924,8 @@ if (($u0 = me()) && (empty($u0['last_active']) || strtotime($u0['last_active']) 
 function json_out($d) { header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store'); echo json_encode($d); exit; }
 function msg_json($m, $meId)
 {
-    if (msg_sealed($m, $meId)) $html = '<b>⏳ Time capsule</b><br>Sealed until ' . e(date('M j, Y H:i', strtotime($m['unlock_at']))) . '. No peeking!';
+    if (!empty($m['deleted'])) $html = '<i class="muted">🚫 This message was deleted</i>';
+    elseif (msg_sealed($m, $meId)) $html = '<b>⏳ Time capsule</b><br>Sealed until ' . e(date('M j, Y H:i', strtotime($m['unlock_at']))) . '. No peeking!';
     elseif (($m['kind'] ?? '') === 'call') $html = '<span class="call-line">' . e($m['body']) . '</span>';
     elseif (($m['kind'] ?? '') === 'duel') {
         $d = row("SELECT * FROM duels WHERE id=?", [(int)$m['ref_id']]);
@@ -865,6 +934,13 @@ function msg_json($m, $meId)
         $html = '<div class="duel-card"><b>⚔️ This or That</b><span>' . $st . '</span>' . ($btn ? '<a class="btn btn-sm duel-btn" href="?page=duel&id=' . (int)$m['ref_id'] . '">' . $btn . '</a>' : '') . '</div>';
     }
     else $html = (!empty($m['unlock_at']) ? '<small>⏳ Time capsule' . (strtotime($m['unlock_at']) > time() ? ' · opens ' . e(date('M j', strtotime($m['unlock_at']))) : '') . '</small><br>' : '') . nl2br(e($m['body']));
+    if (empty($m['deleted'])) {
+        // replied-to message (quote) and emoji reactions from the app
+        if (!empty($m['reply_to']) && ($q = row("SELECT sender_id, body, deleted FROM messages WHERE id=?", [(int)$m['reply_to']])))
+            $html = '<div class="quote">' . ((int)$q['sender_id'] === (int)$meId ? 'You' : 'Them') . ': ' . ($q['deleted'] ? '<i>deleted</i>' : e(mb_substr((string)$q['body'], 0, 90))) . '</div>' . $html;
+        $rx = trim(($m['react_s'] ?? '') . ' ' . ($m['react_r'] ?? ''));
+        if ($rx !== '') $html .= '<span class="reacts">' . e($rx) . '</span>';
+    }
     return ['id' => (int)$m['id'], 'mine' => (int)$m['sender_id'] === (int)$meId, 'html' => $html, 'ts' => strtotime($m['created_at']) * 1000, 'flag' => $m['flag'] ?? null];
 }
 
@@ -952,8 +1028,9 @@ if (isset($_GET['ajax'])) {
         $days = (int)($_POST['capsule_days'] ?? 0);
         $unlock = in_array($days, [1, 3, 7, 30, 365], true) ? date('Y-m-d H:i:s', time() + $days * 86400) : null;
         q("INSERT INTO messages (sender_id, receiver_id, body, flag, kind, unlock_at) VALUES (?,?,?,?,?,?)", [$u['id'], $to, $body, $flag, $unlock ? 'capsule' : null, $unlock]);
+        $newId = (int)db()->lastInsertId(); // read before sync_bump inserts its own row
         sync_bump([$u['id'], $to], 'message');
-        $m = row("SELECT * FROM messages WHERE id=?", [db()->lastInsertId()]);
+        $m = row("SELECT * FROM messages WHERE id=?", [$newId]);
         push_user($to, $unlock ? '⏳ ' . $u['name'] . ' sent you a time capsule' : $u['name'], $unlock ? 'It opens in ' . $days . ' day' . ($days === 1 ? '' : 's') . '. No peeking!' : ($flag ? 'New message' : mb_substr($body, 0, 140)),
             ['type' => 'message', 'from' => (string)$u['id']]);
         if ($firstUnread && $t['email_notify'] && !online($t)) {
@@ -1064,7 +1141,8 @@ function act_login($u)
     if ($la && $la['attempts'] >= 6 && strtotime($la['last_at']) > time() - 900) { flash('Too many failed attempts. Please wait 15 minutes and try again.', 'error'); redirect('?page=login'); }
     $usr = row("SELECT * FROM users WHERE email=?", [$email]);
     if ($usr && password_verify($pass, $usr['password'])) {
-        if ($usr['status'] === 'banned') { flash('Your account has been suspended.', 'error'); redirect('?page=login'); }
+        lift_suspension($usr);
+        if (in_array($usr['status'], ['banned', 'suspended'], true)) { flash(suspended_text($usr), 'error'); redirect('?page=login'); }
         q("DELETE FROM login_attempts WHERE ip=?", [ip()]);
         if (password_needs_rehash($usr['password'], PASSWORD_DEFAULT)) q("UPDATE users SET password=? WHERE id=?", [password_hash($pass, PASSWORD_DEFAULT), $usr['id']]);
         session_regenerate_id(true);
@@ -1087,7 +1165,8 @@ function act_google($u)
     $email = strtolower(trim($g['email'])); $sub = (string)$g['sub'];
     $usr = row("SELECT * FROM users WHERE google_sub=?", [$sub]) ?: row("SELECT * FROM users WHERE email=?", [$email]);
     if ($usr) {
-        if ($usr['status'] === 'banned') { flash('Your account has been suspended.', 'error'); redirect('?page=login'); }
+        lift_suspension($usr);
+        if (in_array($usr['status'], ['banned', 'suspended'], true)) { flash(suspended_text($usr), 'error'); redirect('?page=login'); }
         if (empty($usr['google_sub'])) q("UPDATE users SET google_sub=? WHERE id=?", [$sub, $usr['id']]);
         session_regenerate_id(true);
         $_SESSION['uid'] = (int)$usr['id'];
@@ -1222,6 +1301,7 @@ function act_upload_photos($u)
         $fn = save_image($files['tmp_name'][$i], 'p' . $u['id']);
         if (!$fn) { $failed++; continue; }
         $m = apply_device_checks(moderate_image(UPLOAD_DIR . $fn), $faces[$i] ?? -1, null);
+        if (known_bad_image(UPLOAD_DIR . $fn)) $m = ['status' => 'rejected', 'score' => 1.0, 'note' => 'Matches a known nudity example'];
         if (($m['code'] ?? '') === 'no_face') { unlink_upload($fn); $noface++; continue; }
         if ((int)$u['mod_strikes'] >= 3 && $m['status'] === 'approved') { $m['status'] = 'pending'; $m['note'] = 'Account under review'; }
         if ($m['status'] === 'rejected') { unlink_upload($fn); q("UPDATE users SET mod_strikes=mod_strikes+1 WHERE id=?", [$u['id']]); $rejected++; continue; }
@@ -1417,7 +1497,7 @@ function act_admin_report($u)
     if ($op === 'ban') { q("UPDATE users SET status='banned' WHERE id=?", [$r['reported_id']]); q("UPDATE reports SET status='resolved' WHERE reported_id=? AND status='open'", [$r['reported_id']]); flash('Member banned and reports resolved.'); }
     elseif ($op === 'resolve') { q("UPDATE reports SET status='resolved' WHERE id=?", [$r['id']]); flash('Report resolved.'); }
     elseif ($op === 'dismiss') { q("UPDATE reports SET status='dismissed' WHERE id=?", [$r['id']]); flash('Report dismissed.'); }
-    elseif ($op === 'unban') { q("UPDATE users SET status='active' WHERE id=?", [$r['reported_id']]); q("UPDATE reports SET status='dismissed' WHERE id=?", [$r['id']]); flash('Member unbanned — marked as a false alarm.'); }
+    elseif ($op === 'unban') { q("UPDATE users SET status='active', suspended_until=NULL WHERE id=?", [$r['reported_id']]); q("UPDATE reports SET status='dismissed' WHERE id=?", [$r['id']]); flash('Member unbanned — marked as a false alarm.'); }
     back('?page=admin&tab=reports');
 }
 function act_admin_payment($u)
@@ -1501,6 +1581,42 @@ function act_admin_errors($u)
     q("DELETE FROM app_events WHERE created_at < NOW() - INTERVAL 180 DAY");
     flash('Done.');
     back('?page=admin&tab=insights');
+}
+function act_admin_safety($u)
+{
+    $sens = in_array($_POST['safety_sensitivity'] ?? '', ['relaxed', 'normal', 'strict'], true) ? $_POST['safety_sensitivity'] : 'normal';
+    $vals = ['safety_sensitivity' => $sens, 'safety_belly' => ($_POST['safety_belly'] ?? '') === 'blur' ? 'blur' : 'suspend',
+        'safety_face' => empty($_POST['safety_face']) ? '0' : '1', 'safety_first' => ($_POST['safety_first'] ?? '') === 'ban' ? 'ban' : 'suspend',
+        'safety_suspend_days' => (string)max(1, min(365, (int)($_POST['safety_suspend_days'] ?? 7)))];
+    foreach ($vals as $k => $v) q("REPLACE INTO settings (k, v) VALUES (?,?)", [$k, $v]);
+    flash('Safety settings saved. The app uses them from the next video call.');
+    back('?page=admin&tab=safety');
+}
+/* Example nudity images: only a 64-bit fingerprint is kept; the uploaded file is discarded at once. */
+function act_admin_safety_add($u)
+{
+    $cats = ['nudity', 'sexual_act', 'genitals', 'breasts', 'buttocks', 'stomach', 'other'];
+    $cat = in_array($_POST['category'] ?? '', $cats, true) ? $_POST['category'] : 'nudity';
+    $note = mb_substr(trim(strip_tags((string)($_POST['note'] ?? ''))), 0, 160);
+    $f = $_FILES['examples'] ?? null; $added = $dup = $bad = 0;
+    if ($f && is_array($f['name'])) {
+        foreach ($f['name'] as $i => $n) {
+            $tmp = $f['tmp_name'][$i] ?? '';
+            if (($f['error'][$i] ?? 1) !== UPLOAD_ERR_OK || !is_uploaded_file($tmp) || $f['size'][$i] > 15 * 1024 * 1024 || !@getimagesize($tmp)) { $bad++; continue; }
+            $h = dhash_image($tmp);
+            @unlink($tmp); // never stored
+            if (!$h) { $bad++; continue; }
+            if (q("INSERT IGNORE INTO safety_hashes (hash, category, note, added_by) VALUES (?,?,?,?)", [$h, $cat, $note ?: null, $u['id']])->rowCount()) $added++; else $dup++;
+        }
+    }
+    flash($added . ' example' . ($added === 1 ? '' : 's') . ' added' . ($dup ? ", $dup already known" : '') . ($bad ? ", $bad could not be read" : '') . '. The images were not stored — only their fingerprints.', $added ? 'success' : 'error');
+    back('?page=admin&tab=safety');
+}
+function act_admin_safety_delete($u)
+{
+    if (($_POST['op'] ?? '') === 'clear') q("DELETE FROM safety_hashes"); else q("DELETE FROM safety_hashes WHERE id=?", [(int)($_POST['id'] ?? 0)]);
+    flash('Removed.');
+    back('?page=admin&tab=safety');
 }
 function act_admin_settings($u)
 {
@@ -2971,14 +3087,14 @@ function page_settings()
  * ===================================================================== */
 function page_admin()
 {
-    $tab = in_array($_GET['tab'] ?? '', ['dashboard', 'users', 'reports', 'verifications', 'payments', 'photos', 'plans', 'insights', 'settings'], true) ? $_GET['tab'] : 'dashboard';
+    $tab = in_array($_GET['tab'] ?? '', ['dashboard', 'users', 'reports', 'verifications', 'payments', 'photos', 'plans', 'insights', 'safety', 'settings'], true) ? $_GET['tab'] : 'dashboard';
     $cnt = [
         'reports' => (int)val("SELECT COUNT(*) FROM reports WHERE status='open'"),
         'verifications' => (int)val("SELECT COUNT(*) FROM verifications WHERE status='pending'"),
         'payments' => (int)val("SELECT COUNT(*) FROM payments WHERE status='pending'"),
         'photos' => (int)val("SELECT COUNT(*) FROM photos WHERE status='pending'"),
     ];
-    $tabs = ['dashboard' => ['fa-gauge-high', 'Dashboard'], 'users' => ['fa-users', 'Members'], 'reports' => ['fa-flag', 'Reports'], 'verifications' => ['fa-circle-check', 'Verifications'], 'payments' => ['fa-money-bill-wave', 'Payments'], 'photos' => ['fa-images', 'Photos'], 'plans' => ['fa-crown', 'Plans'], 'insights' => ['fa-chart-line', 'Insights'], 'settings' => ['fa-gear', 'Settings']];
+    $tabs = ['dashboard' => ['fa-gauge-high', 'Dashboard'], 'users' => ['fa-users', 'Members'], 'reports' => ['fa-flag', 'Reports'], 'verifications' => ['fa-circle-check', 'Verifications'], 'payments' => ['fa-money-bill-wave', 'Payments'], 'photos' => ['fa-images', 'Photos'], 'plans' => ['fa-crown', 'Plans'], 'insights' => ['fa-chart-line', 'Insights'], 'safety' => ['fa-shield-halved', 'Safety'], 'settings' => ['fa-gear', 'Settings']];
     $cnt['insights'] = (int)val("SELECT COUNT(*) FROM app_errors WHERE last_seen > NOW() - INTERVAL 1 DAY");
     layout_top('Admin');
     $btn = function ($action, $id, $op, $label, $cls = 'btn-ghost', $confirm = '', $extra = '') {
@@ -3066,7 +3182,7 @@ function page_admin()
       <td><?= in_array($r['reason'], [CHILD_SAFETY_REASON, 'Appears to be under 18'], true) ? '<span class="status s-banned">URGENT</span> ' : '' ?><b><?= e($r['reason']) ?></b><?= $r['details'] ? '<br><small class="muted">' . nl2br(e($r['details'])) . '</small>' : '' ?></td>
       <td><?= e($r['rname'] ?: '—') ?></td><td><small><?= e(date('M j, Y H:i', strtotime($r['created_at']))) ?></small></td>
       <td><span class="status s-<?= e($r['status']) ?>"><?= e($r['status']) ?></span></td>
-      <td class="acts"><?php if ($r['status'] === 'open'): ?><?= $btn('admin_report', $r['id'], 'ban', 'Ban member', 'btn-danger', 'Ban this member?') ?><?= $btn('admin_report', $r['id'], 'resolve', 'Resolve', 'btn-ok') ?><?= $btn('admin_report', $r['id'], 'dismiss', 'Dismiss') ?><?php if ($r['reason'] === AUTO_NUDITY_REASON && $r['dstatus'] === 'banned'): ?><?= $btn('admin_report', $r['id'], 'unban', 'Unban (false alarm)', 'btn-soft', 'Restore this member\'s account?') ?><?php endif; ?><?php endif; ?></td></tr>
+      <td class="acts"><?php if ($r['status'] === 'open'): ?><?= $btn('admin_report', $r['id'], 'ban', 'Ban member', 'btn-danger', 'Ban this member?') ?><?= $btn('admin_report', $r['id'], 'resolve', 'Resolve', 'btn-ok') ?><?= $btn('admin_report', $r['id'], 'dismiss', 'Dismiss') ?><?php if ($r['reason'] === AUTO_NUDITY_REASON && in_array($r['dstatus'], ['banned', 'suspended'], true)): ?><?= $btn('admin_report', $r['id'], 'unban', 'Unban (false alarm)', 'btn-soft', 'Restore this member\'s account?') ?><?php endif; ?><?php endif; ?></td></tr>
   <?php endforeach; ?></tbody></table></div></div>
   <?php }
     } elseif ($tab === 'verifications') {
@@ -3164,6 +3280,53 @@ function page_admin()
       <pre style="white-space:pre-wrap;font-size:12px;max-height:260px;overflow:auto;background:var(--bg);padding:10px;border-radius:12px"><?= e($x['stack']) ?></pre>
       <?= $btn('admin_errors', $x['id'], 'resolve', 'Mark fixed', 'btn-ghost') ?></details>
     <?php endforeach; ?></div>
+<?php
+    } elseif ($tab === 'safety') {
+        $S = safety_settings();
+        $exCount = (int)val("SELECT COUNT(*) FROM safety_hashes");
+        $auto30 = (int)val("SELECT COUNT(*) FROM reports WHERE reason=? AND created_at > NOW() - INTERVAL 30 DAY", [AUTO_NUDITY_REASON]);
+        $suspNow = (int)val("SELECT COUNT(*) FROM users WHERE status='suspended'");
+        $ex = rows("SELECT s.*, u.name AS admin FROM safety_hashes s LEFT JOIN users u ON u.id=s.added_by ORDER BY s.id DESC LIMIT 60");
+        $catName = ['nudity' => 'Nudity', 'sexual_act' => 'Sexual act', 'genitals' => 'Genitals', 'breasts' => 'Breasts', 'buttocks' => 'Buttocks', 'stomach' => 'Stomach', 'other' => 'Other'];
+        $sel = function ($k, $v) use ($S) { return (string)$S[$k] === (string)$v ? ' selected' : ''; }; ?>
+  <div class="stat-grid"><?php foreach ([['fa-fingerprint', 'Example fingerprints', $exCount], ['fa-video-slash', 'Automatic actions (30 days)', $auto30], ['fa-user-clock', 'Suspended now', $suspNow]] as $x): ?><div class="stat"><i class="fa-solid <?= $x[0] ?>"></i><div><b><?= number_format($x[2]) ?></b><span><?= $x[1] ?></span></div></div><?php endforeach; ?></div>
+  <div class="grid g2 mt">
+    <form method="post" class="card"><?= csrf_field() ?><input type="hidden" name="action" value="admin_safety">
+      <h3><i class="fa-solid fa-video"></i> Video call rules</h3>
+      <p class="muted small mb">Checked on each phone by two free, open-source AI models (open_nsfw and NudeNet). Video never leaves the phone and nothing is stored.</p>
+      <div class="field"><label>How strict</label><select name="safety_sensitivity">
+        <option value="relaxed"<?= $sel('sensitivity', 'relaxed') ?>>Relaxed — fewer false alarms</option>
+        <option value="normal"<?= $sel('sensitivity', 'normal') ?>>Normal (recommended)</option>
+        <option value="strict"<?= $sel('sensitivity', 'strict') ?>>Strict — catches more, more false alarms</option></select></div>
+      <div class="field"><label>Bare stomach or bare chest on camera</label><select name="safety_belly">
+        <option value="suspend"<?= $sel('belly', 'suspend') ?>>End the call and suspend the account</option>
+        <option value="blur"<?= $sel('belly', 'blur') ?>>Blur that video until covered (no suspension)</option></select></div>
+      <div class="field"><label>First offence</label><select name="safety_first">
+        <option value="suspend"<?= $sel('first', 'suspend') ?>>Suspend for the days below, ban if it happens again</option>
+        <option value="ban"<?= $sel('first', 'ban') ?>>Ban at once</option></select></div>
+      <div class="field"><label>Suspension length (days)</label><input type="number" min="1" max="365" name="safety_suspend_days" value="<?= (int)$S['suspend_days'] ?>"></div>
+      <label class="check mb"><input type="checkbox" name="safety_face" value="1"<?= $S['face_required'] ? ' checked' : '' ?>> Face must be visible: video without a face is blurred for the other person</label>
+      <p class="muted small mb">Always treated as nudity: exposed breasts, genitals, buttocks and anus, and sexual content. Exposed or covered, a face and clothed upper body are fine.</p>
+      <button class="btn btn-primary"><i class="fa-solid fa-floppy-disk"></i> Save rules</button>
+    </form>
+    <form method="post" enctype="multipart/form-data" class="card"><?= csrf_field() ?><input type="hidden" name="action" value="admin_safety_add">
+      <h3><i class="fa-solid fa-fingerprint"></i> Teach the system with examples</h3>
+      <p class="muted small mb">Upload nudity or sexual images that should never appear on <?= e(site()) ?>. Each picture is turned into a fingerprint and <b>deleted immediately — it is never stored</b>. From then on, profile photos that match are refused everywhere, and the app checks video-call frames against them too.</p>
+      <div class="flash error mb"><i class="fa-solid fa-triangle-exclamation"></i> <b>Never upload images of anyone under 18.</b> Child sexual abuse material must not be copied or shared — report it to the police or the Internet Watch Foundation (report.iwf.org.uk), then delete it.</div>
+      <div class="field"><label>Images (JPG, PNG or WEBP, many at once)</label><input type="file" name="examples[]" accept="image/*" multiple required></div>
+      <div class="field"><label>What they show</label><select name="category"><?php foreach ($catName as $k => $v): ?><option value="<?= $k ?>"><?= e($v) ?></option><?php endforeach; ?></select></div>
+      <div class="field"><label>Note (optional)</label><input type="text" name="note" maxlength="160" placeholder="e.g. images sent by a reported member"></div>
+      <button class="btn btn-primary"><i class="fa-solid fa-upload"></i> Add examples</button>
+    </form>
+  </div>
+  <div class="card mt">
+    <div class="page-head" style="margin-bottom:10px"><h3><i class="fa-solid fa-list"></i> Example fingerprints (latest 60 of <?= $exCount ?>)</h3>
+      <?php if ($exCount): ?><?= $btn('admin_safety_delete', 0, 'clear', 'Remove all', 'btn-danger', 'Remove every example fingerprint?') ?><?php endif; ?></div>
+    <?php if (!$ex): ?><p class="muted">No examples yet.</p><?php else: ?>
+    <div class="table-wrap"><table class="table"><tr><th>Fingerprint</th><th>Shows</th><th>Note</th><th>Added</th><th></th></tr>
+    <?php foreach ($ex as $x): ?><tr><td><code><?= e($x['hash']) ?></code></td><td><?= e($catName[$x['category']] ?? $x['category']) ?></td><td><?= e($x['note'] ?? '') ?></td><td><?= e(($x['admin'] ?? '') . ' · ' . date('j M Y', strtotime($x['created_at']))) ?></td>
+      <td class="acts"><?= $btn('admin_safety_delete', $x['id'], 'delete', 'Remove') ?></td></tr><?php endforeach; ?></table></div><?php endif; ?>
+  </div>
 <?php
     } elseif ($tab === 'settings') { ?>
   <div class="grid g2">
@@ -3595,6 +3758,8 @@ textarea{min-height:100px;resize:vertical}
 .bubble{padding:10px 15px;border-radius:20px;font-size:15px;line-height:1.45;word-wrap:break-word;overflow-wrap:anywhere}
 .msg.me .bubble{background:var(--grad);color:#fff;border-bottom-right-radius:6px}
 .msg.them .bubble{background:#fff;border:1px solid var(--line);border-bottom-left-radius:6px}
+.bubble .quote{border-left:3px solid currentColor;opacity:.75;padding:2px 8px;margin-bottom:6px;font-size:13px}
+.bubble .reacts{display:block;margin-top:4px;font-size:15px}
 .msg time{font-size:11px;color:var(--muted);margin:3px 6px 0}
 .seen-mark{font-size:11px;color:var(--brand2);font-weight:700;margin:2px 6px 0}
 .chat-form{display:flex;gap:10px;padding:12px 14px;border-top:1px solid var(--line);align-items:flex-end}

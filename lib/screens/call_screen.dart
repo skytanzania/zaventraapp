@@ -218,32 +218,75 @@ class _CallScreenState extends State<CallScreen> {
     _startSafety();
   }
 
-  // ---------------- free on-device nudity check (video calls) ----------------
-  // Every ~2 s one frame of the other person's video and one of my own camera is scored on
-  // this phone by the open-source nudity model. Frames never leave the phone. Three high scores
-  // in the last four checks end the call, and the server bans the person shown.
+  // ---------------- free on-device video-call guard ----------------
+  // Every 1.5 s one frame of the other person's video and one of my own camera are checked on
+  // this phone by two free open-source models: open_nsfw (sexual content) and NudeNet (exposed
+  // breasts, genitals, buttocks, stomach… and faces). Frames never leave the phone.
+  //  * Nudity in 2 of the last 3 checks ends the call; the server suspends or bans the person.
+  //  * Their video is blurred on my screen at once on any hit, and while no face is visible.
+  //  * Admins tune the rules in Admin → Safety (strictness, stomach rule, face rule).
   Timer? _safetyT;
-  bool _safetyBusy = false;
-  final List<bool> _hitsPeer = [], _hitsSelf = [];
-  static const _nudeScore = 0.90;
+  bool _safetyBusy = false, _peerBlur = false, _selfWarn = false;
+  String _blurWhy = '';
+  int _tick = 0;
+  final List<String?> _hitsPeer = [], _hitsSelf = [];
+  static Map<String, dynamic>? _rules;
+  static List<String> _known = const [];
+  static DateTime? _rulesAt;
+  static const _banParts = ['FEMALE_BREAST_EXPOSED', 'FEMALE_GENITALIA_EXPOSED', 'MALE_GENITALIA_EXPOSED', 'BUTTOCKS_EXPOSED', 'ANUS_EXPOSED'];
+  static const _dressParts = ['BELLY_EXPOSED', 'MALE_BREAST_EXPOSED'];
+
+  double get _partsMin => asDouble(_rules?['parts']) ?? 0.6;
+  double get _nsfwMin => asDouble(_rules?['nsfw']) ?? 0.9;
+  bool get _bellyBans => (asStr(_rules?['belly']) ?? 'suspend') != 'blur';
+  bool get _faceRequired => _rules == null || asBool(_rules!['face_required']);
 
   void _startSafety() {
     if (!widget.video || _safetyT != null) return;
     Nudity.load();
-    _safetyT = Timer.periodic(const Duration(milliseconds: 2000), (_) => _safetyTick());
+    BodyParts.load();
+    if (_rulesAt == null || DateTime.now().difference(_rulesAt!) > const Duration(minutes: 10)) {
+      Api.get('safety').then((r) {
+        _rules = asMap(r['safety']);
+        _known = asStrList(r['hashes']);
+        _rulesAt = DateTime.now();
+      }).catchError((_) {});
+    }
+    _safetyT = Timer.periodic(const Duration(milliseconds: 1500), (_) => _safetyTick());
   }
 
-  bool _strike(List<bool> hits, bool hit) {
-    hits.add(hit);
-    if (hits.length > 4) hits.removeAt(0);
-    return hits.where((h) => h).length >= 3;
+  /// What a frame shows: (kind, score) of the worst problem, or null when it is fine.
+  ({String kind, double score, bool ban})? _judge(FrameResult f) {
+    for (final h in _known) {
+      if (hashDistance(f.hash, h) <= 8) return (kind: 'KNOWN_IMAGE', score: 1.0, ban: true);
+    }
+    var worst = (kind: '', score: 0.0, ban: false);
+    for (final k in _banParts) {
+      final v = f.part(k);
+      if (v >= _partsMin && v > worst.score) worst = (kind: k, score: v, ban: true);
+    }
+    if (f.nsfw >= _nsfwMin && f.nsfw > worst.score) worst = (kind: 'nsfw', score: f.nsfw, ban: true);
+    if (worst.kind.isNotEmpty) return worst;
+    for (final k in _dressParts) {
+      final v = f.part(k);
+      if (v >= _partsMin && v > worst.score) worst = (kind: k, score: v, ban: _bellyBans);
+    }
+    return worst.kind.isEmpty ? null : worst;
   }
 
-  Future<double?> _frameScore(MediaStreamTrack? t) async {
+  /// 2 of the last 3 checks with a banned problem.
+  String? _strike(List<String?> hits, String? kind) {
+    hits.add(kind);
+    if (hits.length > 3) hits.removeAt(0);
+    final real = hits.whereType<String>().toList();
+    return real.length >= 2 ? real.last : null;
+  }
+
+  Future<FrameResult?> _grab(MediaStreamTrack? t) async {
     if (t == null || t.enabled == false) return null;
     try {
       final b = await t.captureFrame();
-      return await Nudity.score(b.asUint8List());
+      return await FrameResult.analyze(b.asUint8List());
     } catch (_) {
       return null; // this phone cannot grab frames: no check
     }
@@ -252,36 +295,61 @@ class _CallScreenState extends State<CallScreen> {
   Future<void> _safetyTick() async {
     if (_safetyBusy || _closing || _phase != _Phase.active) return;
     _safetyBusy = true;
+    _tick++;
     try {
+      // the other person's video (what I see)
       if (_remoteVideo && !_peerCamOff) {
         final tracks = _remoteR.srcObject?.getVideoTracks() ?? const <MediaStreamTrack>[];
-        final s = await _frameScore(tracks.isEmpty ? null : tracks.first);
-        if (s != null && _strike(_hitsPeer, s >= _nudeScore)) return _violation('peer', s);
+        final f = await _grab(tracks.isEmpty ? null : tracks.first);
+        if (f != null) {
+          final j = _judge(f);
+          final noFace = _faceRequired && _tick > 2 && f.face < 0.3;
+          final blur = j != null || noFace;
+          final why = j != null ? tr('Video hidden for safety') : (noFace ? tr('Video hidden: their face is not visible') : '');
+          if (mounted && (blur != _peerBlur || why != _blurWhy)) setState(() {
+            _peerBlur = blur;
+            _blurWhy = why;
+          });
+          final v = _strike(_hitsPeer, j != null && j.ban ? j.kind : null);
+          if (v != null && j != null) return _violation('peer', j.score, v);
+        }
       }
+      // my own camera
       if (_cam && !_closing) {
         final tracks = _local?.getVideoTracks() ?? const <MediaStreamTrack>[];
-        final s = await _frameScore(tracks.isEmpty ? null : tracks.first);
-        if (s != null && _strike(_hitsSelf, s >= _nudeScore)) return _violation('self', s);
+        final f = await _grab(tracks.isEmpty ? null : tracks.first);
+        if (f != null) {
+          final j = _judge(f);
+          final warn = j != null || (_faceRequired && _tick > 2 && f.face < 0.3);
+          if (mounted && warn != _selfWarn) setState(() => _selfWarn = warn);
+          final v = _strike(_hitsSelf, j != null && j.ban ? j.kind : null);
+          if (v != null && j != null) return _violation('self', j.score, v);
+        }
       }
     } finally {
       _safetyBusy = false;
     }
   }
 
-  Future<void> _violation(String who, double score) async {
+  Future<void> _violation(String who, double score, String kind) async {
     _safetyT?.cancel();
     final app = context.read<AppState>();
-    Monitor.event('call_nudity', {'who': who});
-    String? banned;
+    Monitor.event('call_nudity', {'who': who, 'kind': kind});
+    Map<String, dynamic> r = const {};
     try {
-      final r = await Api.post('call/violation', {'id': widget.callId, 'who': who, 'score': score.toStringAsFixed(3)});
-      banned = asStr(r['banned']);
+      r = await Api.post('call/violation', {'id': widget.callId, 'who': who, 'score': score.toStringAsFixed(3), 'kind': kind});
     } catch (_) {}
+    final action = asStr(r['action']);
     _finish(who == 'self'
         ? tr('Call ended: nudity was detected on your camera. Nudity and sexual content are not allowed.')
-        : tr('Call ended: nudity or sexual content was detected. The account has been reported and banned.'));
-    if (banned == 'me') {
-      Future.delayed(const Duration(milliseconds: 1800), () => app.showBanned(tr('Your account has been suspended for showing nudity in a video call.')));
+        : (action == 'suspended'
+            ? tr('Call ended: nudity was detected. The account has been suspended.')
+            : tr('Call ended: nudity or sexual content was detected. The account has been reported and banned.')));
+    if (asStr(r['banned']) == 'me') {
+      final days = asInt(r['days']);
+      Future.delayed(const Duration(milliseconds: 1800), () => app.showBanned(action == 'suspended' && days != null
+          ? trf('Your account has been suspended for {0} days for showing nudity in a video call. If it happens again, it will be banned.', [days])
+          : tr('Your account has been banned for showing nudity in a video call.')));
     }
   }
 
@@ -537,7 +605,11 @@ class _CallScreenState extends State<CallScreen> {
           body: Stack(fit: StackFit.expand, children: [
             // Background: the other person's video, my camera while ringing, or their blurred photo.
             if (_isVideoLive && _renderers)
-              RTCVideoView(_remoteR, objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover)
+              ImageFiltered(
+                enabled: _peerBlur,
+                imageFilter: ui.ImageFilter.blur(sigmaX: 48, sigmaY: 48, tileMode: TileMode.decal),
+                child: RTCVideoView(_remoteR, objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
+              )
             else if (showLocalFull)
               RTCVideoView(_localR, mirror: _front, objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover)
             else
@@ -561,6 +633,26 @@ class _CallScreenState extends State<CallScreen> {
                 const SizedBox(height: 18),
               ]),
             ),
+            if (_isVideoLive && _peerBlur)
+              Center(child: GlassChip(icon: Icons.visibility_off_rounded, text: _blurWhy.isEmpty ? tr('Video hidden for safety') : _blurWhy)),
+            if (widget.video && _phase == _Phase.active && _selfWarn)
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 150,
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: const Color(0xE6B91C1C), borderRadius: BorderRadius.circular(16)),
+                  child: Row(children: [
+                    const Icon(Icons.warning_amber_rounded, color: Colors.white),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(tr('Keep your face in view and stay dressed. Nudity ends the call and suspends your account.'),
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
+                    ),
+                  ]),
+                ),
+              ),
             // My own camera as a small draggable window during a video call.
             if (widget.video && _phase == _Phase.active && _renderers)
               Positioned(
@@ -640,7 +732,7 @@ class _CallScreenState extends State<CallScreen> {
       if (widget.video && _phase != _Phase.active && _phase != _Phase.ended)
         Padding(
           padding: const EdgeInsets.only(top: 14),
-          child: GlassChip(icon: Icons.shield_rounded, text: tr('Protected call: nudity ends the call and bans the account')),
+          child: GlassChip(icon: Icons.shield_rounded, text: tr('Protected call: show your face, stay dressed. Nudity ends the call and suspends the account')),
         ),
       if (_phase == _Phase.active && (_peerMuted || (widget.video && _peerCamOff)))
         Padding(

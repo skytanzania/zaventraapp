@@ -36,7 +36,10 @@ class Perms {
     }
   }
 
-  static Future<Map<AppPerm, bool>> all() async => {for (final p in AppPerm.values) p: await granted(p)};
+  static Future<Map<AppPerm, bool>> all() async {
+    final r = await Future.wait(AppPerm.values.map(granted)); // all at once, not one by one
+    return {for (var i = 0; i < AppPerm.values.length; i++) AppPerm.values[i]: r[i]};
+  }
 
   static Future<bool> allGranted() async => !(await all()).containsValue(false);
 

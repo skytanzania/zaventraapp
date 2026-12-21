@@ -35,18 +35,21 @@ class Nudity {
 
   /// Nudity score 0..1 for an encoded image (JPEG/PNG/WEBP), or null when it can't be checked.
   static Future<double?> score(Uint8List bytes) async {
-    if (!await load()) return null;
     final input = await compute(_prepare, bytes);
-    if (input == null) return null;
-    final out = [List<double>.filled(2, 0)];
-    try {
-      await _iso!.run(input.buffer, out);
-    } catch (e, st) {
-      Monitor.report('safety', 'nsfw run: $e', st);
-      return null;
-    }
-    return out[0][1];
+    return input == null ? null : scoreInput(input);
   }
+
+  static Future<double?> scoreInput(Float32List input) => _serial(() async {
+        if (!await load()) return null;
+        final out = [List<double>.filled(2, 0)];
+        try {
+          await _iso!.run(input.buffer, out);
+        } catch (e, st) {
+          Monitor.report('safety', 'nsfw run: $e', st);
+          return null;
+        }
+        return out[0][1];
+      });
 
   static Future<double?> scoreFile(File f) async {
     try {
@@ -57,10 +60,21 @@ class Nudity {
   }
 }
 
+/// One check at a time per model: the background interpreter skips calls made while it is busy.
+Future<void> _queue = Future.value();
+Future<T> _serial<T>(Future<T> Function() job) {
+  final r = _queue.then((_) => job());
+  _queue = r.then((_) {}, onError: (_) {});
+  return r;
+}
+
 /// open_nsfw input: 256×256, centre 224×224, BGR, minus the VGG mean.
 Float32List? _prepare(Uint8List bytes) {
   final src = img.decodeImage(bytes);
-  if (src == null) return null;
+  return src == null ? null : _nsfwInput(src);
+}
+
+Float32List _nsfwInput(img.Image src) {
   final r = img.copyResize(src, width: 256, height: 256, interpolation: img.Interpolation.linear);
   final out = Float32List(224 * 224 * 3);
   var k = 0;
@@ -73,6 +87,140 @@ Float32List? _prepare(Uint8List bytes) {
     }
   }
   return out;
+}
+
+/// NudeNet input: padded to a square (black right/bottom), 320×320, RGB, 0..1.
+Float32List _partsInput(img.Image src) {
+  final m = src.width > src.height ? src.width : src.height;
+  final sq = img.Image(width: m, height: m);
+  img.compositeImage(sq, src, dstX: 0, dstY: 0);
+  final r = img.copyResize(sq, width: 320, height: 320, interpolation: img.Interpolation.linear);
+  final out = Float32List(320 * 320 * 3);
+  var k = 0;
+  for (var y = 0; y < 320; y++) {
+    for (var x = 0; x < 320; x++) {
+      final p = r.getPixel(x, y);
+      out[k++] = p.r / 255.0;
+      out[k++] = p.g / 255.0;
+      out[k++] = p.b / 255.0;
+    }
+  }
+  return out;
+}
+
+/// 64-bit difference hash, the same as the server's dhash_image() (16 hex digits).
+String _dhash(img.Image src) {
+  final g = img.copyResize(src, width: 9, height: 8, interpolation: img.Interpolation.average);
+  final sb = StringBuffer();
+  var nib = 0, n = 0;
+  for (var y = 0; y < 8; y++) {
+    num? prev;
+    for (var x = 0; x < 9; x++) {
+      final p = g.getPixel(x, y);
+      final v = p.r * 299 + p.g * 587 + p.b * 114;
+      if (prev != null) {
+        nib = (nib << 1) | (v > prev ? 1 : 0);
+        if (++n == 4) {
+          sb.write(nib.toRadixString(16));
+          nib = 0;
+          n = 0;
+        }
+      }
+      prev = v;
+    }
+  }
+  return sb.toString();
+}
+
+int hashDistance(String a, String b) {
+  if (a.length != 16 || b.length != 16) return 64;
+  var d = 0;
+  for (var i = 0; i < 16; i++) {
+    var x = int.parse(a[i], radix: 16) ^ int.parse(b[i], radix: 16);
+    while (x > 0) {
+      d += x & 1;
+      x >>= 1;
+    }
+  }
+  return d;
+}
+
+class _Prepared {
+  final Float32List nsfw, parts;
+  final String hash;
+  const _Prepared(this.nsfw, this.parts, this.hash);
+}
+
+_Prepared? _prepareFrame(Uint8List bytes) {
+  final src = img.decodeImage(bytes);
+  if (src == null) return null;
+  return _Prepared(_nsfwInput(src), _partsInput(src), _dhash(src));
+}
+
+/// NudeNet (MIT): finds exposed / covered body parts and faces.
+class BodyParts {
+  static const labels = [
+    'FEMALE_GENITALIA_COVERED', 'FACE_FEMALE', 'BUTTOCKS_EXPOSED', 'FEMALE_BREAST_EXPOSED', 'FEMALE_GENITALIA_EXPOSED', 'MALE_BREAST_EXPOSED',
+    'ANUS_EXPOSED', 'FEET_EXPOSED', 'BELLY_COVERED', 'FEET_COVERED', 'ARMPITS_COVERED', 'ARMPITS_EXPOSED', 'FACE_MALE', 'BELLY_EXPOSED',
+    'MALE_GENITALIA_EXPOSED', 'ANUS_COVERED', 'FEMALE_BREAST_COVERED', 'BUTTOCKS_COVERED',
+  ];
+  static Interpreter? _it;
+  static IsolateInterpreter? _iso;
+  static Future<bool>? _loading;
+
+  static Future<bool> load() => _loading ??= () async {
+        try {
+          _it = await Interpreter.fromAsset('assets/models/bodyparts.tflite', options: InterpreterOptions()..threads = 2);
+          _iso = await IsolateInterpreter.create(address: _it!.address);
+          return true;
+        } catch (e, st) {
+          Monitor.report('safety', 'bodyparts model: $e', st);
+          _loading = null;
+          return false;
+        }
+      }();
+
+  /// Highest score of each label anywhere in the picture.
+  static Future<Map<String, double>?> scoresInput(Float32List input) => _serial(() async {
+        if (!await load()) return null;
+        final out = Float32List(22 * 2100);
+        try {
+          await _iso!.run(input.buffer, out.buffer);
+        } catch (e, st) {
+          Monitor.report('safety', 'bodyparts run: $e', st);
+          return null;
+        }
+        final r = <String, double>{};
+        for (var c = 0; c < labels.length; c++) {
+          var best = 0.0;
+          final base = (4 + c) * 2100;
+          for (var j = 0; j < 2100; j++) {
+            final v = out[base + j];
+            if (v > best) best = v;
+          }
+          r[labels[c]] = best;
+        }
+        return r;
+      });
+}
+
+/// Everything the video-call guard needs about one frame.
+class FrameResult {
+  final double nsfw;
+  final Map<String, double> parts;
+  final String hash;
+  const FrameResult(this.nsfw, this.parts, this.hash);
+  double part(String k) => parts[k] ?? 0;
+  double get face => part('FACE_FEMALE') > part('FACE_MALE') ? part('FACE_FEMALE') : part('FACE_MALE');
+
+  static Future<FrameResult?> analyze(Uint8List bytes) async {
+    final p = await compute(_prepareFrame, bytes);
+    if (p == null) return null;
+    final n = await Nudity.scoreInput(p.nsfw);
+    final b = await BodyParts.scoresInput(p.parts);
+    if (n == null && b == null) return null;
+    return FrameResult(n ?? 0, b ?? const {}, p.hash);
+  }
 }
 
 class Faces {

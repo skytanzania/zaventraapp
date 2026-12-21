@@ -9,10 +9,10 @@
  *  Route: api.php?r=<route>               e.g. api.php?r=auth/login
  * ===================================================================== */
 
-define('API_VERSION', '1.9.0');
+define('API_VERSION', '2.0.0');
 const AUTO_NUDITY_REASON = 'Nudity in a video call (auto-detected)';
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
-define('SCHEMA_REV', '3.6.0');
+define('SCHEMA_REV', '3.7.0');
 define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 10);
@@ -104,7 +104,7 @@ function schema()
             'reset_expires' => "DATETIME NULL", 'last_active' => "DATETIME NULL", 'last_ip' => "VARCHAR(45) NULL", 'created_at' => $ts,
             // app features
             'tz_offset' => "SMALLINT NULL", 'vibe' => "VARCHAR(20) NULL", 'vibe_until' => "DATETIME NULL", 'soul_first' => "TINYINT(1) NOT NULL DEFAULT 0",
-            'dna' => "VARCHAR(20) NULL", 'mod_strikes' => "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+            'dna' => "VARCHAR(20) NULL", 'mod_strikes' => "TINYINT UNSIGNED NOT NULL DEFAULT 0", 'suspended_until' => "DATETIME NULL",
             'auto_match' => "TINYINT(1) NOT NULL DEFAULT 0", 'auto_km' => "SMALLINT UNSIGNED NOT NULL DEFAULT 25",
             'msg_privacy' => "VARCHAR(10) NOT NULL DEFAULT 'everyone'", 'public_profile' => "TINYINT(1) NOT NULL DEFAULT 1",
             'google_sub' => "VARCHAR(64) NULL", 'push_enabled' => "TINYINT(1) NOT NULL DEFAULT 1",
@@ -117,13 +117,15 @@ function schema()
             'idx' => ['UNIQUE KEY uq_pair (from_id, to_id)', 'KEY k_to (to_id, type)', 'KEY k_from_date (from_id, created_at)']],
         'matches' => ['cols' => ['id' => $id, 'user1' => $uid, 'user2' => $uid, 'created_at' => $ts, 'source' => "VARCHAR(10) NOT NULL DEFAULT 'like'"], 'idx' => ['UNIQUE KEY uq_match (user1, user2)', 'KEY k_user2 (user2)']],
         'messages' => ['cols' => ['id' => $id, 'sender_id' => $uid, 'receiver_id' => $uid, 'body' => "TEXT NOT NULL", 'is_read' => "TINYINT(1) NOT NULL DEFAULT 0", 'created_at' => $ts, 'flag' => "VARCHAR(20) NULL",
-            'kind' => "VARCHAR(12) NULL", 'ref_id' => "INT UNSIGNED NULL", 'unlock_at' => "DATETIME NULL", 'capsule_notified' => "TINYINT(1) NOT NULL DEFAULT 0"],
+            'kind' => "VARCHAR(12) NULL", 'ref_id' => "INT UNSIGNED NULL", 'unlock_at' => "DATETIME NULL", 'capsule_notified' => "TINYINT(1) NOT NULL DEFAULT 0",
+            'reply_to' => "INT UNSIGNED NULL", 'react_s' => "VARCHAR(16) NULL", 'react_r' => "VARCHAR(16) NULL", 'deleted' => "TINYINT(1) NOT NULL DEFAULT 0"],
             'idx' => ['KEY k_conv (sender_id, receiver_id, id)', 'KEY k_recv (receiver_id, is_read)', 'KEY k_capsule (capsule_notified, unlock_at)']],
         'notifications' => ['cols' => ['id' => $id, 'user_id' => $uid, 'type' => "VARCHAR(24) NOT NULL", 'from_id' => "INT UNSIGNED NULL", 'data' => "VARCHAR(255) NULL", 'is_read' => "TINYINT(1) NOT NULL DEFAULT 0", 'created_at' => $ts],
             'idx' => ['KEY k_user (user_id, is_read)']],
         'visits' => ['cols' => ['id' => $id, 'visitor_id' => $uid, 'visited_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_visit (visitor_id, visited_id)', 'KEY k_visited (visited_id, created_at)']],
         'favorites' => ['cols' => ['id' => $id, 'user_id' => $uid, 'fav_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_fav (user_id, fav_id)']],
         'follows' => ['cols' => ['id' => $id, 'follower_id' => $uid, 'followed_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_follow (follower_id, followed_id)', 'KEY k_followed (followed_id)']],
+        'safety_hashes' => ['cols' => ['id' => $id, 'hash' => "CHAR(16) NOT NULL", 'category' => "VARCHAR(40) NOT NULL", 'note' => "VARCHAR(160) NULL", 'added_by' => "INT UNSIGNED NULL", 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_hash (hash)']],
         'sync_events' => ['cols' => ['id' => $id, 'user_id' => $uid, 'kind' => "VARCHAR(20) NOT NULL", 'created_at' => $ts], 'idx' => ['KEY k_user (user_id, id)', 'KEY k_time (created_at)']],
         'blocks' => ['cols' => ['id' => $id, 'blocker_id' => $uid, 'blocked_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_block (blocker_id, blocked_id)', 'KEY k_blocked (blocked_id)']],
         'reports' => ['cols' => ['id' => $id, 'reporter_id' => $uid, 'reported_id' => $uid, 'reason' => "VARCHAR(60) NOT NULL", 'details' => "TEXT NULL", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'open'", 'created_at' => $ts], 'idx' => ['KEY k_status (status)']],
@@ -291,6 +293,71 @@ function do_follow($me, $id, $on)
     sync_bump([$me['id'], $id], 'follow');
     return ['following' => is_following($me['id'], $id), 'follows_me' => is_following($id, $me['id'])] + follow_counts($id);
 }
+/* ---------------- SAFETY (free, on-device + image fingerprints) ----------------
+ * Video calls: the app checks frames on the phone with two free open-source models
+ * (open_nsfw + NudeNet body-part detector). Admins tune them in Admin → Safety.
+ * Example images that admins add are turned into a 64-bit fingerprint (dHash) and
+ * deleted at once — the pictures themselves are never stored. Any profile photo that
+ * matches a fingerprint is refused, and the app also compares video frames with them. */
+function safety_settings()
+{
+    $sens = setting('safety_sensitivity', 'normal');
+    $t = ['relaxed' => [0.75, 0.95], 'normal' => [0.6, 0.9], 'strict' => [0.45, 0.8]][$sens] ?? [0.6, 0.9];
+    return ['sensitivity' => $sens, 'parts' => $t[0], 'nsfw' => $t[1], 'belly' => setting('safety_belly', 'suspend') === 'blur' ? 'blur' : 'suspend',
+        'face_required' => setting('safety_face', '1') === '1', 'first' => setting('safety_first', 'suspend') === 'ban' ? 'ban' : 'suspend',
+        'suspend_days' => max(1, min(365, (int)setting('safety_suspend_days', 7)))];
+}
+function dhash_image($path)
+{
+    if (!function_exists('imagecreatefromstring')) return null;
+    $data = @file_get_contents($path); if ($data === false) return null;
+    $im = @imagecreatefromstring($data); if (!$im) return null;
+    $s = imagecreatetruecolor(9, 8);
+    imagecopyresampled($s, $im, 0, 0, 0, 0, 9, 8, imagesx($im), imagesy($im));
+    imagedestroy($im);
+    $bits = '';
+    for ($y = 0; $y < 8; $y++) {
+        $prev = null;
+        for ($x = 0; $x < 9; $x++) {
+            $c = imagecolorat($s, $x, $y);
+            $g = (($c >> 16) & 255) * 299 + (($c >> 8) & 255) * 587 + ($c & 255) * 114;
+            if ($prev !== null) $bits .= $g > $prev ? '1' : '0';
+            $prev = $g;
+        }
+    }
+    imagedestroy($s);
+    $hex = '';
+    foreach (str_split($bits, 4) as $n) $hex .= dechex(bindec($n));
+    return $hex;
+}
+function hash_distance($a, $b)
+{
+    $d = 0;
+    for ($i = 0; $i < 16; $i++) { $x = hexdec($a[$i]) ^ hexdec($b[$i]); $d += ($x & 1) + (($x >> 1) & 1) + (($x >> 2) & 1) + (($x >> 3) & 1); }
+    return $d;
+}
+/* Returns the matching example (category) when the photo looks like a known nudity example. */
+function known_bad_image($path)
+{
+    $h = dhash_image($path);
+    if (!$h) return null;
+    foreach (rows("SELECT hash, category FROM safety_hashes") as $r) if (hash_distance($h, $r['hash']) <= 8) return $r['category'];
+    return null;
+}
+/* A temporary suspension ends by itself. */
+function lift_suspension(&$u)
+{
+    if ($u && $u['status'] === 'suspended' && !empty($u['suspended_until']) && strtotime($u['suspended_until']) <= time()) {
+        q("UPDATE users SET status='active', suspended_until=NULL WHERE id=? AND status='suspended'", [$u['id']]);
+        $u['status'] = 'active'; $u['suspended_until'] = null;
+    }
+}
+function suspended_text($u)
+{
+    if ($u['status'] === 'suspended' && !empty($u['suspended_until'])) return 'Your account is suspended until ' . date('j M Y, H:i', strtotime($u['suspended_until'])) . ' for breaking the video call rules.';
+    return 'Your account has been suspended.';
+}
+
 /* ---------------- REAL-TIME SYNC ----------------
  * Every change that another screen should show at once (new message, read receipt, notification,
  * like, match, follow, call) adds a tiny event for that member. The app asks "anything new since
@@ -934,7 +1001,8 @@ function auth_user($required = true)
             $tok = row("SELECT * FROM api_tokens WHERE token_hash=?", [hash('sha256', $t)]);
             if ($tok) {
                 $u = row("SELECT * FROM users WHERE id=?", [$tok['user_id']]);
-                if ($u && $u['status'] !== 'active') { if ($required) fail('Your account has been suspended.', 403, ['code' => 'banned']); $u = null; }
+                lift_suspension($u);
+                if ($u && $u['status'] !== 'active') { if ($required) fail(suspended_text($u), 403, ['code' => 'banned', 'until' => $u['status'] === 'suspended' ? iso($u['suspended_until']) : null]); $u = null; }
                 if ($u && (empty($tok['last_used']) || strtotime($tok['last_used']) < time() - 120)) {
                     q("UPDATE api_tokens SET last_used=NOW() WHERE id=?", [$tok['id']]);
                     q("UPDATE users SET last_active=NOW(), last_ip=? WHERE id=?", [ip(), $u['id']]);
@@ -1158,9 +1226,16 @@ function child_safety_escalate($reportedId, $reporterId, $reason, $details)
 function msg_json($m, $meId)
 {
     $sealed = msg_sealed($m, $meId);
-    $j = ['id' => (int)$m['id'], 'mine' => (int)$m['sender_id'] === (int)$meId, 'body' => $sealed ? null : $m['body'], 'ts' => iso($m['created_at']), 'flag' => $m['flag'],
+    $mine = (int)$m['sender_id'] === (int)$meId;
+    if (!empty($m['deleted'])) return ['id' => (int)$m['id'], 'mine' => $mine, 'body' => null, 'kind' => 'deleted', 'ts' => iso($m['created_at']), 'read' => (bool)$m['is_read'], 'flag' => null, 'sealed' => false];
+    $j = ['id' => (int)$m['id'], 'mine' => $mine, 'body' => $sealed ? null : $m['body'], 'ts' => iso($m['created_at']), 'flag' => $m['flag'],
+        'reactions' => ['mine' => $mine ? ($m['react_s'] ?? null) : ($m['react_r'] ?? null), 'theirs' => $mine ? ($m['react_r'] ?? null) : ($m['react_s'] ?? null)],
         'read' => (bool)$m['is_read'], 'kind' => $m['kind'] ?? null, 'ref' => isset($m['ref_id']) ? (int)$m['ref_id'] : null, 'unlock_at' => !empty($m['unlock_at']) ? iso($m['unlock_at']) : null, 'sealed' => $sealed];
     if (($m['kind'] ?? '') === 'duel' && ($d = row("SELECT * FROM duels WHERE id=?", [(int)$m['ref_id']]))) $j['duel'] = duel_json($d, $meId);
+    if (!empty($m['reply_to']) && ($q = row("SELECT id, sender_id, body, kind, deleted, unlock_at FROM messages WHERE id=?", [(int)$m['reply_to']]))) {
+        $j['reply'] = ['id' => (int)$q['id'], 'mine' => (int)$q['sender_id'] === (int)$meId, 'deleted' => (bool)$q['deleted'],
+            'body' => $q['deleted'] || msg_sealed($q, $meId) ? null : mb_substr((string)$q['body'], 0, 120)];
+    }
     return $j;
 }
 
@@ -1175,6 +1250,11 @@ switch ($route) {
 case '':
 case 'ping':
     ok(['service' => site() . ' API', 'version' => API_VERSION, 'time' => gmdate('c')]);
+
+case 'safety':
+    // settings + fingerprints of admin-added examples, used by the app during video calls
+    $s = safety_settings();
+    ok(['safety' => $s, 'hashes' => array_map(function ($r) { return $r['hash']; }, rows("SELECT hash FROM safety_hashes ORDER BY id DESC LIMIT 3000"))]);
 
 case 'config':
     list($d, $qn) = spark_today();
@@ -1216,7 +1296,8 @@ case 'auth/login':
         q("INSERT INTO login_attempts (ip, attempts, last_at) VALUES (?, 1, NOW()) ON DUPLICATE KEY UPDATE attempts=IF(last_at < NOW() - INTERVAL 15 MINUTE, 1, attempts+1), last_at=NOW()", [ip()]);
         fail('Incorrect email or password.', 401, ['code' => 'credentials']);
     }
-    if ($u['status'] === 'banned') fail('Your account has been suspended.', 403, ['code' => 'banned']);
+    lift_suspension($u);
+    if (in_array($u['status'], ['banned', 'suspended'], true)) fail(suspended_text($u), 403, ['code' => 'banned']);
     q("DELETE FROM login_attempts WHERE ip=?", [ip()]);
     if (password_needs_rehash($u['password'], PASSWORD_DEFAULT)) q("UPDATE users SET password=? WHERE id=?", [password_hash($pass, PASSWORD_DEFAULT), $u['id']]);
     if (($tz = tz_in()) !== null) q("UPDATE users SET tz_offset=? WHERE id=?", [$tz, $u['id']]);
@@ -1313,6 +1394,7 @@ case 'me/photos':
     $fn = save_image($_FILES['photo']['tmp_name'], 'p' . $u['id']);
     if (!$fn) fail('That file could not be used. Please choose a JPG, PNG or WEBP photo.');
     $m = apply_device_checks(moderate_image(UPLOAD_DIR . $fn), device_face(), device_nsfw());
+    if (known_bad_image(UPLOAD_DIR . $fn)) $m = ['status' => 'rejected', 'score' => 1.0, 'note' => 'Matches a known nudity example', 'code' => 'nsfw'];
     if ((int)$u['mod_strikes'] >= 3 && $m['status'] === 'approved') { $m['status'] = 'pending'; $m['note'] = 'Account under review — a moderator will check this photo'; }
     if (($m['code'] ?? '') === 'no_face') { unlink_upload($fn); fail('Please choose a clear photo of yourself. Profile photos must show your face.', 422, ['code' => 'no_face']); }
     if ($m['status'] === 'rejected') {
@@ -1501,7 +1583,8 @@ case 'auth/google':
     $sub = (string)$g['sub'];
     $u = row("SELECT * FROM users WHERE google_sub=?", [$sub]) ?: row("SELECT * FROM users WHERE email=?", [$email]);
     if ($u) {
-        if ($u['status'] === 'banned') fail('Your account has been suspended.', 403, ['code' => 'banned']);
+        lift_suspension($u);
+    if (in_array($u['status'], ['banned', 'suspended'], true)) fail(suspended_text($u), 403, ['code' => 'banned']);
         if (empty($u['google_sub'])) q("UPDATE users SET google_sub=? WHERE id=?", [$sub, $u['id']]);
         if (($tz = tz_in()) !== null) q("UPDATE users SET tz_offset=? WHERE id=?", [$tz, $u['id']]);
         q("UPDATE users SET last_active=NOW(), last_ip=? WHERE id=?", [ip(), $u['id']]);
@@ -1548,8 +1631,9 @@ case 'duel/start':
     q("INSERT INTO duels (a_id, b_id, qs) VALUES (?,?,?)", [$me['id'], $to, implode(',', array_slice($idx, 0, 5))]);
     $did = (int)db()->lastInsertId();
     q("INSERT INTO messages (sender_id, receiver_id, body, kind, ref_id) VALUES (?,?,?,?,?)", [$me['id'], $to, '⚔️ This or That — I challenged you to a duel! Open the ZAVENTRA app to play.', 'duel', $did]);
+    $newId = (int)db()->lastInsertId(); // read before sync_bump inserts its own row
     sync_bump([$me['id'], $to], 'message');
-    $m = row("SELECT * FROM messages WHERE id=?", [db()->lastInsertId()]);
+    $m = row("SELECT * FROM messages WHERE id=?", [$newId]);
     notify($to, 'duel', $me['id']);
     ok(['message' => msg_json($m, $me['id']), 'duel' => duel_json(row("SELECT * FROM duels WHERE id=?", [$did]), $me['id']), 'messages_left' => $left < 0 ? -1 : max(0, $left - 1)]);
 
@@ -1635,10 +1719,13 @@ case 'call/violation':
     $me = auth_user(); $c = call_for(inp_int('id'), $me);
     $who = inp('who') === 'self' ? 'self' : 'peer';
     $score = max(0.0, min(1.0, (float)inp('score', 0)));
+    $kind = preg_replace('/[^A-Za-z_]/', '', (string)inp('kind', 'nsfw')) ?: 'nsfw';
+    $S = safety_settings();
     $peer = (int)$c['caller_id'] === (int)$me['id'] ? (int)$c['callee_id'] : (int)$c['caller_id'];
     if ($c['type'] !== 'video' || !$c['answered_at']) fail('Only answered video calls can be reported this way.', 409, ['code' => 'call_over']);
     if ($c['ended_at'] && strtotime($c['ended_at']) < time() - 300) fail('This call ended too long ago.', 409, ['code' => 'call_over']);
-    if ($score < 0.85) fail('Score too low.', 422);
+    $min = $kind === 'nsfw' ? $S['nsfw'] : ($kind === 'KNOWN_IMAGE' ? 0.5 : $S['parts']);
+    if ($score < $min - 0.001) fail('Score too low.', 422);
     if ($c['status'] === 'accepted') call_finish($c, 'ended', $me['id']);
     q("INSERT INTO call_signals (call_id, from_id, kind, payload) VALUES (?,?,?,?)", [$c['id'], $me['id'], 'bye', '{"reason":"nudity"}']);
     sync_bump([$c['caller_id'], $c['callee_id']], 'call');
@@ -1649,13 +1736,21 @@ case 'call/violation':
     $flood = $who === 'peer' && (int)val("SELECT COUNT(*) FROM reports WHERE reporter_id=? AND reason=? AND created_at > NOW() - INTERVAL 30 DAY", [$me['id'], AUTO_NUDITY_REASON]) >= 3;
     $t = row("SELECT * FROM users WHERE id=?", [$target]);
     $ban = $t && $t['role'] !== 'admin' && !$flood;
-    if ($ban) q("UPDATE users SET status='banned' WHERE id=?", [$target]); // every request now answers "account suspended"
+    // first time: suspended for some days (unless admins chose "ban at once"); again: banned
+    $before = (int)val("SELECT COUNT(*) FROM reports WHERE reported_id=? AND reason=? AND status<>'dismissed'", [$target, AUTO_NUDITY_REASON]);
+    $action = ($S['first'] === 'ban' || $before > 0) ? 'banned' : 'suspended';
+    if ($ban) {
+        if ($action === 'banned') q("UPDATE users SET status='banned', suspended_until=NULL WHERE id=?", [$target]);
+        else q("UPDATE users SET status='suspended', suspended_until=DATE_ADD(NOW(), INTERVAL ? DAY) WHERE id=?", [$S['suspend_days'], $target]);
+    }
+    $what = ['nsfw' => 'sexual content', 'KNOWN_IMAGE' => 'a known nudity picture', 'FEMALE_BREAST_EXPOSED' => 'exposed breasts', 'FEMALE_GENITALIA_EXPOSED' => 'exposed genitals',
+        'MALE_GENITALIA_EXPOSED' => 'exposed genitals', 'BUTTOCKS_EXPOSED' => 'exposed buttocks', 'ANUS_EXPOSED' => 'exposed anus', 'BELLY_EXPOSED' => 'an exposed stomach', 'MALE_BREAST_EXPOSED' => 'a bare chest'][$kind] ?? 'nudity';
     q("INSERT INTO reports (reporter_id, reported_id, reason, details) VALUES (?,?,?,?)", [$me['id'], $target, AUTO_NUDITY_REASON,
-        'Seen on ' . ($who === 'self' ? 'their own camera by their app' : 'their video by the other member\'s app') . ' · score ' . number_format($score, 2) . ' · ' . $tag
-        . ($ban ? ' · account banned automatically' : ($flood ? ' · not banned automatically (many reports from this member)' : ' · not banned automatically (administrator account)') . ' — please review')
+        'Showed ' . $what . ' · seen on ' . ($who === 'self' ? 'their own camera by their app' : 'their video by the other member\'s app') . ' · score ' . number_format($score, 2) . ' · ' . $tag
+        . ($ban ? ($action === 'banned' ? ' · account banned automatically' : ' · account suspended for ' . $S['suspend_days'] . ' days automatically') : ($flood ? ' · not banned automatically (many reports from this member)' : ' · not banned automatically (administrator account)') . ' — please review')
         . '. Video frames are checked on the phone and never uploaded or stored.']);
-    foreach (rows("SELECT id FROM users WHERE role='admin'") as $ad) notify($ad['id'], 'system', $target, 'Member #' . $target . ($ban ? ' was banned automatically for' : ' was reported for') . ' nudity in a video call. Check Admin → Reports.');
-    ok(['banned' => $ban ? ($who === 'self' ? 'me' : 'peer') : null]);
+    foreach (rows("SELECT id FROM users WHERE role='admin'") as $ad) notify($ad['id'], 'system', $target, 'Member #' . $target . ($ban ? ' was ' . $action . ' automatically for' : ' was reported for') . ' ' . $what . ' in a video call. Check Admin → Reports.');
+    ok(['banned' => $ban ? ($who === 'self' ? 'me' : 'peer') : null, 'action' => $ban ? $action : null, 'days' => $action === 'suspended' ? $S['suspend_days'] : null]);
 
 case 'call/signal':
     // WebRTC offer / answer / ICE candidates. Several can be sent in one request.
@@ -1935,13 +2030,39 @@ case 'send':
     $firstUnread = !val("SELECT 1 FROM messages WHERE sender_id=? AND receiver_id=? AND is_read=0", [$me['id'], $to]);
     $days = inp_int('capsule_days');
     $unlock = in_array($days, [1, 3, 7, 30, 365], true) ? gmdate('Y-m-d H:i:s', time() + $days * 86400) : null;
-    q("INSERT INTO messages (sender_id, receiver_id, body, flag, kind, unlock_at) VALUES (?,?,?,?,?,?)", [$me['id'], $to, $body, $flag, $unlock ? 'capsule' : null, $unlock]);
+    $rt = inp_int('reply_to');
+    if ($rt && !val("SELECT 1 FROM messages WHERE id=? AND deleted=0 AND ((sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?))", [$rt, $me['id'], $to, $to, $me['id']])) $rt = 0;
+    q("INSERT INTO messages (sender_id, receiver_id, body, flag, kind, unlock_at, reply_to) VALUES (?,?,?,?,?,?,?)", [$me['id'], $to, $body, $flag, $unlock ? 'capsule' : null, $unlock, $rt ?: null]);
+    $newId = (int)db()->lastInsertId(); // read before sync_bump inserts its own row
     sync_bump([$me['id'], $to], 'message');
-    $m = row("SELECT * FROM messages WHERE id=?", [db()->lastInsertId()]);
+    $m = row("SELECT * FROM messages WHERE id=?", [$newId]);
     push_user($to, $unlock ? '⏳ ' . $me['name'] . ' sent you a time capsule' : $me['name'], $unlock ? 'It opens in ' . $days . ' day' . ($days === 1 ? '' : 's') . '. No peeking!' : ($flag ? 'New message' : mb_substr($body, 0, 140)),
         ['type' => 'message', 'from' => (string)$me['id']]);
     if ($firstUnread && $t['email_notify'] && !online($t)) send_mail($t['email'], $me['name'] . ' sent you a message on ' . site(), '<p>Hi ' . htmlspecialchars($t['name']) . ',</p><p>You have a new message from <b>' . htmlspecialchars($me['name']) . '</b>. Open the app to reply.</p>');
     ok(['message' => msg_json($m, $me['id']), 'messages_left' => $left < 0 ? -1 : max(0, $left - 1)]);
+
+case 'message/react':
+    // one emoji per person per message; empty emoji removes it
+    $me = auth_user(); $m = row("SELECT * FROM messages WHERE id=?", [inp_int('id')]);
+    if (!$m || ((int)$m['sender_id'] !== (int)$me['id'] && (int)$m['receiver_id'] !== (int)$me['id']) || $m['deleted']) fail('Message not found.', 404);
+    $e = (string)inp('emoji', '');
+    if ($e !== '' && !in_array($e, ['❤️', '😂', '😮', '😢', '👍', '🔥', '😍'], true)) fail('Pick one of the reactions.');
+    $col = (int)$m['sender_id'] === (int)$me['id'] ? 'react_s' : 'react_r';
+    q("UPDATE messages SET $col=? WHERE id=?", [$e === '' ? null : $e, $m['id']]);
+    sync_bump([$m['sender_id'], $m['receiver_id']], 'msgedit');
+    $other = (int)$m['sender_id'] === (int)$me['id'] ? (int)$m['receiver_id'] : (int)$m['sender_id'];
+    if ($e !== '' && $col === 'react_r') push_user($other, $me['name'], $e . ' reacted to your message: ' . mb_substr((string)$m['body'], 0, 60), ['type' => 'message', 'from' => (string)$me['id']]);
+    ok(['message' => msg_json(row("SELECT * FROM messages WHERE id=?", [$m['id']]), $me['id'])]);
+
+case 'message/delete':
+    // "Delete for everyone": your own messages, within 24 hours
+    $me = auth_user(); $m = row("SELECT * FROM messages WHERE id=? AND sender_id=?", [inp_int('id'), $me['id']]);
+    if (!$m) fail('Message not found.', 404);
+    if (in_array($m['kind'], ['call', 'duel'], true)) fail('This message cannot be deleted.');
+    if (strtotime($m['created_at']) < time() - 86400) fail('Messages can be deleted for everyone within 24 hours.', 409, ['code' => 'too_old']);
+    q("UPDATE messages SET deleted=1, body='', react_s=NULL, react_r=NULL WHERE id=?", [$m['id']]);
+    sync_bump([$m['sender_id'], $m['receiver_id']], 'msgedit');
+    ok(['message' => msg_json(row("SELECT * FROM messages WHERE id=?", [$m['id']]), $me['id'])]);
 
 /* ---- likes, visitors, favorites ---- */
 case 'likes':

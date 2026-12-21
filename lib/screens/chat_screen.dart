@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
@@ -30,6 +31,8 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> {
   final _input = TextEditingController();
+  Map<String, dynamic>? _replyTo; // message being answered (shown above the box)
+  static const _emojis = ['❤️', '😂', '😮', '😢', '👍', '🔥', '😍'];
   final List<Map<String, dynamic>> _msgs = [];
   Member? _other;
   GoldenHours? _golden;
@@ -63,8 +66,8 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
-    _rt = onRealtime({'message', 'read', 'matches'}, () {
-      if (mounted) _refresh();
+    _rt = onRealtime({'message', 'read', 'matches', 'msgedit'}, () {
+      if (mounted) _refresh(edits: true);
     });
     _other = widget.preview;
     Push.openChatWith = widget.userId;
@@ -156,7 +159,8 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  Future<void> _refresh() async {
+  Future<void> _refresh({bool edits = false}) async {
+    if (edits) await _reloadRecent();
     try {
       final r = await Api.get('messages', {'with': widget.userId, 'after': _last});
       if (!mounted) return;
@@ -176,6 +180,148 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (_) {}
   }
 
+  /// Reactions and deletions change existing messages: reload the latest page and swap them in.
+  Future<void> _reloadRecent() async {
+    try {
+      final r = await Api.get('messages', {'with': widget.userId});
+      if (!mounted) return;
+      final byId = {for (final m in asMapList(r['messages'])) asInt(m['id']) ?? 0: m};
+      setState(() {
+        for (var i = 0; i < _msgs.length; i++) {
+          final n = byId[asInt(_msgs[i]['id']) ?? -1];
+          if (n != null) _msgs[i] = n;
+        }
+      });
+    } catch (_) {}
+  }
+
+  void _replace(Map<String, dynamic> m) {
+    final id = asInt(m['id']);
+    final i = _msgs.indexWhere((x) => asInt(x['id']) == id);
+    if (i >= 0 && mounted) setState(() => _msgs[i] = m);
+  }
+
+  Future<void> _react(Map<String, dynamic> m, String emoji) async {
+    final cur = asStr(asMap(m['reactions'])['mine']);
+    try {
+      final r = await Api.post('message/react', {'id': m['id'], 'emoji': cur == emoji ? '' : emoji});
+      _replace(asMap(r['message']));
+    } on ApiException catch (e) {
+      if (mounted) showSnack(context, e.message, error: true);
+    }
+  }
+
+  Future<void> _deleteForAll(Map<String, dynamic> m) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(tr('Delete for everyone?')),
+        content: Text(tr('This message will be removed for both of you.')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Cancel'))),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: ZColors.red), onPressed: () => Navigator.pop(c, true), child: Text(tr('Delete'))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      final r = await Api.post('message/delete', {'id': m['id']});
+      _replace(asMap(r['message']));
+    } on ApiException catch (e) {
+      if (mounted) showSnack(context, e.message, error: true);
+    }
+  }
+
+  /// Long-press a message: react, reply, copy or delete it.
+  void _messageMenu(Map<String, dynamic> m) {
+    final mine = asBool(m['mine']);
+    final body = asStr(m['body']) ?? '';
+    final ts = DateTime.tryParse(asStr(m['ts']) ?? '');
+    final canDelete = mine && ts != null && DateTime.now().difference(ts.toLocal()) < const Duration(hours: 24);
+    final current = asStr(asMap(m['reactions'])['mine']);
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: ZColors.sheet,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (c) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 14, 12, 8),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                for (final e in _emojis)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(30),
+                      onTap: () {
+                        Navigator.pop(c);
+                        _react(m, e);
+                      },
+                      child: Container(
+                        width: 50,
+                        height: 50,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(shape: BoxShape.circle, color: current == e ? ZColors.brand.withValues(alpha: .18) : ZColors.soft),
+                        child: Text(e, style: const TextStyle(fontSize: 26)),
+                      ),
+                    ),
+                  ),
+              ]),
+            ),
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(Icons.reply_rounded),
+              title: Text(tr('Reply')),
+              onTap: () {
+                Navigator.pop(c);
+                setState(() => _replyTo = m);
+              },
+            ),
+            if (body.isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.copy_rounded),
+                title: Text(tr('Copy text')),
+                onTap: () {
+                  Navigator.pop(c);
+                  Clipboard.setData(ClipboardData(text: body));
+                  showSnack(context, tr('Copied'));
+                },
+              ),
+            if (canDelete)
+              ListTile(
+                leading: Icon(Icons.delete_outline_rounded, color: ZColors.red),
+                title: Text(tr('Delete for everyone'), style: TextStyle(color: ZColors.red)),
+                onTap: () {
+                  Navigator.pop(c);
+                  _deleteForAll(m);
+                },
+              ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _quote(Map<String, dynamic> q, bool onGradient) {
+    final mine = asBool(q['mine']);
+    final text = asBool(q['deleted']) ? tr('Deleted message') : (asStr(q['body']) ?? tr('Message'));
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+      decoration: BoxDecoration(
+        color: onGradient ? Colors.white.withValues(alpha: .18) : ZColors.soft,
+        borderRadius: BorderRadius.circular(10),
+        border: Border(left: BorderSide(color: onGradient ? Colors.white : ZColors.brand, width: 3)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(mine ? tr('You') : (_other?.name ?? ''), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: onGradient ? Colors.white : ZColors.brand)),
+        Text(text, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: onGradient ? Colors.white70 : ZColors.muted)),
+      ]),
+    );
+  }
+
   Future<void> _maybeReveal() async {
     final mine = _msgs.where((m) => asBool(m['mine'])).length;
     final theirs = _msgs.length - mine;
@@ -189,10 +335,14 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _send([String? text, int? capsuleDays]) async {
     final body = (text ?? _input.text).trim();
     if (body.isEmpty || _sending) return;
-    setState(() => _sending = true);
+    final reply = _replyTo;
+    setState(() {
+      _sending = true;
+      _replyTo = null;
+    });
     _input.clear();
     try {
-      final r = await Api.post('send', {'to': widget.userId, 'body': body, if (capsuleDays != null) 'capsule_days': capsuleDays});
+      final r = await Api.post('send', {'to': widget.userId, 'body': body, if (capsuleDays != null) 'capsule_days': capsuleDays, if (reply != null) 'reply_to': reply['id']});
       if (capsuleDays != null && mounted) showSnack(context, trf('⏳ Time capsule sealed! It opens in {0}.', [_period(capsuleDays)]));
       if (!mounted) return;
       final m = asMap(r['message']);
@@ -211,6 +361,7 @@ class _ChatScreenState extends State<ChatScreen> {
     } on ApiException catch (e) {
       if (!mounted) return;
       _input.text = body;
+      if (reply != null) setState(() => _replyTo = reply);
       if (e.code == 'limit') {
         if (e.status == 402) {
           setState(() => _left = 0);
@@ -575,13 +726,32 @@ class _ChatScreenState extends State<ChatScreen> {
         if (asBool(m['sealed'])) {
           return Align(alignment: Alignment.centerLeft, child: _sealedCard(m));
         }
+        if (asStr(m['kind']) == 'deleted') {
+          return Align(
+            alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+            child: Container(
+              margin: const EdgeInsets.only(top: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              decoration: BoxDecoration(border: Border.all(color: ZColors.line), borderRadius: BorderRadius.circular(18)),
+              child: Text(mine ? tr('🚫 You deleted this message') : tr('🚫 This message was deleted'), style: TextStyle(color: ZColors.muted, fontStyle: FontStyle.italic, fontSize: 14)),
+            ),
+          );
+        }
+        final rx = asMap(m['reactions']);
+        final reacts = [asStr(rx['theirs']), asStr(rx['mine'])].whereType<String>().toList();
         final capsuleAt = DateTime.tryParse(asStr(m['unlock_at']) ?? '')?.toLocal();
         return Align(
           alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * .78),
             child: Column(crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start, children: [
-              Container(
+              GestureDetector(
+                onLongPress: () {
+                  HapticFeedback.selectionClick();
+                  _messageMenu(m);
+                },
+                onDoubleTap: () => _react(m, '❤️'),
+                child: Container(
                 margin: EdgeInsets.only(top: 6),
                 padding: EdgeInsets.symmetric(horizontal: 15, vertical: 10),
                 decoration: BoxDecoration(
@@ -596,6 +766,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  if (m['reply'] is Map) _quote(asMap(m['reply']), mine),
                   if (capsuleAt != null)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 4),
@@ -603,9 +774,22 @@ class _ChatScreenState extends State<ChatScreen> {
                           capsuleAt.isAfter(DateTime.now()) ? trf('⏳ Time capsule · opens {0}', [DateFormat('MMM d, HH:mm').format(capsuleAt)]) : tr('⏳ Time capsule · opened'),
                           style: TextStyle(color: mine ? Colors.white70 : ZColors.violet, fontSize: 11.5, fontWeight: FontWeight.w800)),
                     ),
-                  SelectableText(asStr(m['body']) ?? '', style: TextStyle(color: mine ? Colors.white : ZColors.ink, fontSize: 15.5, height: 1.35)),
+                  Text(asStr(m['body']) ?? '', style: TextStyle(color: mine ? Colors.white : ZColors.ink, fontSize: 15.5, height: 1.35)),
                 ]),
               ),
+              ),
+              if (reacts.isNotEmpty)
+                Transform.translate(
+                  offset: const Offset(0, -6),
+                  child: GestureDetector(
+                    onTap: () => _messageMenu(m),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(color: ZColors.card, borderRadius: BorderRadius.circular(14), border: Border.all(color: ZColors.line), boxShadow: zShadow(.08)),
+                      child: Text(reacts.join(' '), style: const TextStyle(fontSize: 15)),
+                    ),
+                  ),
+                ),
               if (!mine && flag != null) _scamCard(flag),
               Padding(
                 padding: EdgeInsets.fromLTRB(6, 3, 6, 2),
@@ -698,7 +882,18 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Container(
           padding: EdgeInsets.fromLTRB(12, 8, 8, 8),
           decoration: BoxDecoration(color: ZColors.card, border: Border(top: BorderSide(color: ZColors.line))),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (_replyTo != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(children: [
+                Icon(Icons.reply_rounded, color: ZColors.brand, size: 20),
+                const SizedBox(width: 6),
+                Expanded(child: _quote({'mine': _replyTo!['mine'], 'body': _replyTo!['body']}, false)),
+                IconButton(tooltip: tr('Cancel'), icon: const Icon(Icons.close_rounded), onPressed: () => setState(() => _replyTo = null)),
+              ]),
+            ),
+          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
             Padding(
               padding: const EdgeInsets.only(bottom: 3),
               child: IconButton(
@@ -736,6 +931,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     : Icon(Icons.send_rounded, color: Colors.white),
               ),
             ),
+          ]),
           ]),
         ),
       );
