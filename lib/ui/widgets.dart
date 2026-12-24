@@ -351,10 +351,7 @@ class MemberCard extends StatelessWidget {
                 left: 8,
                 right: 8,
                 child: Row(children: [
-                  if (tag != null)
-                    tag!
-                  else if (m.score != null && !m.gated)
-                    ScoreBadge(score: m.score!),
+                  if (tag != null) tag!,
                   Spacer(),
                   if (m.online && !m.gated)
                     Container(

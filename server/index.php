@@ -1846,7 +1846,6 @@ function user_card($c, $me, $extra = '', $blur = false, $actions = false)
 {
     $a = age($c['dob']);
     $d = $me ? dist_km($me, $c) : null;
-    $score = ($me && !$blur) ? compat($me, $c, $d) : null;
     $href = $blur ? '?page=premium' : '?page=profile&id=' . (int)$c['id'];
     $img = (!$blur && empty($c['soul_first'])) ? thumb_url($c) : avatar($c);
     $place = $c['city'] ?: $c['country'];
@@ -1854,7 +1853,6 @@ function user_card($c, $me, $extra = '', $blur = false, $actions = false)
     ?>
     <div class="ucard<?= $blur ? ' blur' : '' ?><?= $actions ? ' has-actions' : '' ?>">
       <a href="<?= $href ?>" class="ucard-img" style="background-image:url('<?= e($img) ?>')">
-        <?php if ($score !== null): ?><span class="score-badge<?= $score >= 80 ? ' hot' : '' ?>"><i class="fa-solid fa-wand-magic-sparkles"></i> <?= $score ?>% match</span><?php endif; ?>
         <?php if (!$blur && online($c)): ?><span class="dot-on" title="Online now"></span><?php endif; ?>
         <?php if (!$blur && !empty($c['boost_until']) && strtotime($c['boost_until']) > time()): ?><span class="ucard-tag"><i class="fa-solid fa-bolt"></i></span><?php endif; ?>
         <div class="ucard-meta">
@@ -3447,8 +3445,6 @@ html[data-glow] .conv:hover{background:rgba(255,255,255,.16)!important}
 html[data-glow] .chip{background:rgba(255,255,255,.16)!important;color:#fff!important}
 html[data-glow] .ucard .act,html[data-glow] .ucard a{color:#ffd1ec}
 
-.score-badge{position:absolute;top:10px;left:10px;background:rgba(0,0,0,.5);color:#fff;font-weight:800;font-size:11.5px;padding:5px 9px;border-radius:20px;z-index:2}
-.score-badge.hot{background:var(--grad)}
 .dist-pill{display:inline-flex;align-items:center;gap:5px;margin-top:6px;background:rgba(255,255,255,.2);color:#fff;font-weight:700;font-size:11.5px;padding:4px 9px;border-radius:20px}
 .ucard-actions{display:flex;gap:8px;padding:8px}
 .ucard-actions button,.ucard-actions a{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;height:38px;border-radius:12px;font-weight:700;font-size:13.5px;border:0;cursor:pointer;text-decoration:none}

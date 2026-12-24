@@ -450,8 +450,6 @@ class _SwipeCard extends StatelessWidget {
     final superO = offset.dx.abs() < 80 ? (-offset.dy / 140).clamp(0.0, 1.0).toDouble() : 0.0;
     final gh = goldenHours(myTzOffset(), m.tz);
     final chips = <Widget>[
-      if (m.score != null) _chip(trf('✨ {0}% match', [m.score])),
-      if (m.match != null) _chip(trf('🧬 {0}% values match', [m.match])),
       if (m.vibeLabel != null) _chip(m.vibeLabel!),
       if (m.goal != null) _chip('💞 ${m.goal}'),
       if (gh != null && gh.diffHours != 0) _chip(trf('🕰 {0} for {1}', [gh.theirTime, m.name])),
