@@ -24,6 +24,8 @@ class DiscoverScreen extends StatefulWidget {
 class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProviderStateMixin {
   final List<Member> _cards = [];
   final Set<int> _seen = {};
+  // Endless deck: after everyone has been seen, the server starts new rounds (loop).
+  int _round = 0, _offset = 0, _curRound = 0;
   bool _loading = true;
   bool _loadingMore = false;
   String? _error;
@@ -65,6 +67,15 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
       final q = <String, dynamic>{};
       if (_vibe != null) q['vibe'] = _vibe;
       if (_dnaSort) q['sort'] = 'dna';
+      if (reset) {
+        _round = 0;
+        _offset = 0;
+        _curRound = 0;
+      }
+      if (s.loggedIn) {
+        q['round'] = _round;
+        q['offset'] = _offset;
+      }
       if (_nearby) {
         q['mode'] = 'nearby';
         q['radius'] = _radius.round();
@@ -81,10 +92,22 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
       if (!mounted) return;
       s.addAutoMatches(r['auto_matches']);
       final list = asMapList(r['users']).map((e) => Member(e)).toList();
+      final loop = asBool(r['loop']);
+      final round = asInt(r['round']) ?? 0;
+      final newRound = loop && (round != _curRound || !s.loggedIn);
+      _round = asInt(r['next_round']) ?? 0;
+      _offset = asInt(r['next_offset']) ?? 0;
       setState(() {
         if (reset) {
           _cards.clear();
           _seen.clear();
+        }
+        if (newRound) {
+          // a new round may show people again — except those still on the deck
+          _seen
+            ..clear()
+            ..addAll(_cards.map((c) => c.id));
+          _curRound = round;
         }
         for (final m in list) {
           if (_seen.add(m.id)) _cards.add(m);
@@ -92,6 +115,9 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
         _likesLeft = asInt(r['likes_left']) ?? -1;
         _loading = false;
       });
+      if (newRound && list.isNotEmpty && mounted && (reset || _cards.length <= list.length)) {
+        showSnack(context, tr("You've seen everyone — here they are again 🔁"));
+      }
     } on ApiException catch (e) {
       if (!mounted) return;
       if (e.code == 'location') {

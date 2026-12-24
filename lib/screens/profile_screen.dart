@@ -14,6 +14,7 @@ import '../ui/notif_bell.dart';
 import 'chat_screen.dart';
 import 'dna_screen.dart';
 import 'follows_screen.dart';
+import 'live_screens.dart';
 import 'safe_date_screen.dart';
 
 /// Full profile of another member. Pops with 'done' when the member should leave the Discover deck.
@@ -174,6 +175,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _stat(following, trc('following_count', 'Following'), trc('following_count', 'Following'), () => open(true)),
         if (followsMe && !isMe) Pill(tr('Follows you'), icon: Icons.how_to_reg_rounded, color: ZColors.brand, bg: ZColors.tint(Color(0xFFFDE7F1))),
       ]),
+      if (!isMe && asInt(u['live_id']) != null) ...[
+        SizedBox(height: 12),
+        InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => openLive(context, asInt(u['live_id'])!, host: m),
+          child: Container(
+            padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(gradient: LinearGradient(colors: [Color(0xFFEF4444), Color(0xFFEC4899)]), borderRadius: BorderRadius.circular(16)),
+            child: Row(children: [
+              Icon(Icons.sensors_rounded, color: Colors.white),
+              SizedBox(width: 10),
+              Expanded(child: Text(trf('{0} is live now', [m.name]), style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 15))),
+              Text(tr('Watch'), style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+              Icon(Icons.chevron_right_rounded, color: Colors.white),
+            ]),
+          ),
+        ),
+      ],
       if (!isMe) ...[
         SizedBox(height: 12),
         Row(children: [
@@ -195,6 +214,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
             ),
           ),
+          SizedBox(width: 10),
+          _callBtn(Icons.chat_bubble_rounded, tr('Message'), false, () => _message(u, m)),
           if (showCalls) ...[
             SizedBox(width: 10),
             _callBtn(Icons.call_rounded, tr('Voice call'), asBool(u['call_locked']), () => _call(u, m, 'voice')),
@@ -294,6 +315,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: CircleAvatar(backgroundColor: Colors.black38, child: IconButton(icon: Icon(Icons.arrow_back, color: Colors.white), onPressed: () => Navigator.pop(context))),
           ),
           actions: [
+            if (!isMe)
+              Padding(
+                padding: EdgeInsets.only(right: 6),
+                child: CircleAvatar(
+                  backgroundColor: Colors.black38,
+                  child: IconButton(tooltip: tr('Message'), icon: Icon(Icons.chat_bubble_rounded, color: Colors.white, size: 21), onPressed: () => _message(u, m)),
+                ),
+              ),
             if (context.watch<AppState>().loggedIn)
               Padding(
                 padding: EdgeInsets.only(right: 6),
@@ -421,24 +450,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     Text(asStr(u['spark_answer'])!, style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)),
                   ]),
                 ),
-              if (asStr(u['bio']) != null)
-                ZCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  SectionTitle(isMe ? tr('About me') : trf('About {0}', [m.name]), icon: Icons.person_outline),
-                  Text(asStr(u['bio'])!, style: TextStyle(fontSize: 15, height: 1.5, color: Color(0xFF3A3150))),
+              if (asStr(u['bio']) != null) _aboutCard(isMe ? tr('About me') : trf('About {0}', [m.name]), asStr(u['bio'])!),
+              if (asStr(u['gender_label']) != null || asStr(u['looking_for_label']) != null || details.isNotEmpty)
+                _section(tr('The basics'), Icons.auto_awesome_rounded, _tiles([
+                  if (asStr(u['gender_label']) != null) (Icons.wc_rounded, tr('Gender'), asStr(u['gender_label'])!),
+                  if (asStr(u['looking_for_label']) != null) (Icons.favorite_rounded, tr('Interested in'), asStr(u['looking_for_label'])!),
+                  ...details.map((d) => (_icon(asStr(d['icon']) ?? ''), tr(asStr(d['label']) ?? ''), tr(asStr(d['value']) ?? ''))),
                 ])),
               if (m.interests.isNotEmpty)
-                ZCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  SectionTitle(tr('Interests'), icon: Icons.interests_outlined),
-                  Wrap(spacing: 8, runSpacing: 8, children: m.interests.map((t) => Pill(t)).toList()),
-                ])),
-              if (details.isNotEmpty || asStrList(u['languages']).isNotEmpty)
-                ZCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  SectionTitle(tr('Details'), icon: Icons.list_alt_rounded),
-                  if (asStr(u['gender_label']) != null) _detail(Icons.wc_rounded, tr('Gender'), asStr(u['gender_label'])!),
-                  if (asStr(u['looking_for_label']) != null) _detail(Icons.favorite_border, tr('Interested in'), asStr(u['looking_for_label'])!),
-                  ...details.map((d) => _detail(_icon(asStr(d['icon']) ?? ''), asStr(d['label']) ?? '', asStr(d['value']) ?? '')),
-                  if (asStrList(u['languages']).isNotEmpty) _detail(Icons.translate_rounded, tr('Languages'), asStrList(u['languages']).join(', ')),
-                ])),
+                _section(tr('Interests'), Icons.interests_rounded, Wrap(spacing: 8, runSpacing: 8, children: m.interests.map(_chip).toList())),
+              if (asStrList(u['languages']).isNotEmpty)
+                _section(tr('Languages'), Icons.translate_rounded,
+                    Wrap(spacing: 8, runSpacing: 8, children: asStrList(u['languages']).map((l) => _chip('🗣️ $l')).toList())),
             ]),
           ),
         ),
@@ -499,6 +522,92 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ]),
     );
   }
+
+  // ---------------- beautiful details ----------------
+  static const _tileColors = [Color(0xFF8B5CF6), Color(0xFFEC4899), Color(0xFF3B82F6), Color(0xFFF59E0B), Color(0xFF10B981), Color(0xFF06B6D4), Color(0xFFEF4444), Color(0xFF6366F1)];
+
+  Widget _section(String title, IconData icon, Widget child) => Container(
+        margin: EdgeInsets.only(bottom: 14),
+        padding: EdgeInsets.fromLTRB(16, 14, 16, 16),
+        decoration: BoxDecoration(
+          color: ZColors.card,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: ZColors.line),
+          boxShadow: zShadow(.05),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Container(
+              padding: EdgeInsets.all(7),
+              decoration: BoxDecoration(gradient: zGradient, borderRadius: BorderRadius.circular(10)),
+              child: Icon(icon, color: Colors.white, size: 16),
+            ),
+            SizedBox(width: 10),
+            Text(title, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: ZColors.ink, letterSpacing: -.2)),
+          ]),
+          SizedBox(height: 14),
+          child,
+        ]),
+      );
+
+  Widget _aboutCard(String title, String bio) => Container(
+        margin: EdgeInsets.only(bottom: 14),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(24),
+          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [ZColors.brand.withValues(alpha: .10), ZColors.violet.withValues(alpha: .10)]),
+          border: Border.all(color: ZColors.brand.withValues(alpha: .18)),
+        ),
+        child: Stack(children: [
+          Positioned(right: 12, top: -8, child: Text('”', style: TextStyle(fontSize: 96, height: 1, color: ZColors.brand.withValues(alpha: .15), fontWeight: FontWeight.w900))),
+          Padding(
+            padding: EdgeInsets.fromLTRB(18, 16, 18, 18),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title.toUpperCase(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: ZColors.brand, letterSpacing: 1.1)),
+              SizedBox(height: 8),
+              Text(bio, style: TextStyle(fontSize: 15.5, height: 1.55, color: ZColors.ink)),
+            ]),
+          ),
+        ]),
+      );
+
+  /// Two tiles per row: coloured icon, small label, bold value.
+  Widget _tiles(List<(IconData, String, String)> items) => LayoutBuilder(builder: (context, box) {
+        final w = (box.maxWidth - 10) / 2;
+        return Wrap(spacing: 10, runSpacing: 10, children: [
+          for (var i = 0; i < items.length; i++)
+            Container(
+              width: items[i].$3.length > 22 ? box.maxWidth : w,
+              padding: EdgeInsets.all(12),
+              decoration: BoxDecoration(color: _tileColors[i % _tileColors.length].withValues(alpha: .08), borderRadius: BorderRadius.circular(16)),
+              child: Row(children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(color: _tileColors[i % _tileColors.length], borderRadius: BorderRadius.circular(11)),
+                  child: Icon(items[i].$1, color: Colors.white, size: 19),
+                ),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(items[i].$2, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: ZColors.muted, fontSize: 11.5, fontWeight: FontWeight.w700)),
+                    SizedBox(height: 1),
+                    Text(items[i].$3, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5, color: ZColors.ink)),
+                  ]),
+                ),
+              ]),
+            ),
+        ]);
+      });
+
+  Widget _chip(String t) => Container(
+        padding: EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+        decoration: BoxDecoration(
+          color: ZColors.soft,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: ZColors.brand.withValues(alpha: .22)),
+        ),
+        child: Text(t, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: ZColors.ink)),
+      );
 
   Widget _detail(IconData icon, String label, String value) => Padding(
         padding: EdgeInsets.only(bottom: 12),

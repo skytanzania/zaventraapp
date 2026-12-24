@@ -9,10 +9,10 @@
  *  Route: api.php?r=<route>               e.g. api.php?r=auth/login
  * ===================================================================== */
 
-define('API_VERSION', '2.0.0');
+define('API_VERSION', '2.1.0');
 const AUTO_NUDITY_REASON = 'Nudity in a video call (auto-detected)';
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
-define('SCHEMA_REV', '3.7.0');
+define('SCHEMA_REV', '3.8.0');
 define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 10);
@@ -40,7 +40,7 @@ foreach (['DB_HOST' => 'localhost', 'DB_NAME' => '', 'DB_USER' => '', 'DB_PASS' 
              'GOOGLE_WEB_CLIENT_ID' => '', 'GOOGLE_TOKENINFO_URL' => 'https://oauth2.googleapis.com/tokeninfo',
              'FIREBASE_PROJECT_ID' => '', 'FIREBASE_API_KEY' => '', 'FIREBASE_APP_ID' => '', 'FIREBASE_SENDER_ID' => '', 'FIREBASE_SERVICE_ACCOUNT_FILE' => '',
              'FCM_API_BASE' => 'https://fcm.googleapis.com/v1',
-             'TURN_URLS' => '', 'TURN_SECRET' => '', 'TURN_USERNAME' => '', 'TURN_PASSWORD' => ''] as $k => $v) {
+             'TURN_URLS' => '', 'LIVE_MAX_VIEWERS' => 15, 'TURN_SECRET' => '', 'TURN_USERNAME' => '', 'TURN_PASSWORD' => ''] as $k => $v) {
     if (!defined($k)) define($k, $v);
 }
 
@@ -125,6 +125,15 @@ function schema()
         'visits' => ['cols' => ['id' => $id, 'visitor_id' => $uid, 'visited_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_visit (visitor_id, visited_id)', 'KEY k_visited (visited_id, created_at)']],
         'favorites' => ['cols' => ['id' => $id, 'user_id' => $uid, 'fav_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_fav (user_id, fav_id)']],
         'follows' => ['cols' => ['id' => $id, 'follower_id' => $uid, 'followed_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_follow (follower_id, followed_id)', 'KEY k_followed (followed_id)']],
+        'lives' => ['cols' => ['id' => $id, 'host_id' => $uid, 'title' => "VARCHAR(80) NOT NULL DEFAULT ''", 'status' => "VARCHAR(10) NOT NULL DEFAULT 'live'", 'started_at' => $ts,
+            'beat_at' => "DATETIME NULL", 'ended_at' => "DATETIME NULL", 'end_reason' => "VARCHAR(20) NULL", 'peak' => "INT UNSIGNED NOT NULL DEFAULT 0", 'hearts' => "INT UNSIGNED NOT NULL DEFAULT 0"],
+            'idx' => ['KEY k_status (status, beat_at)', 'KEY k_host (host_id)']],
+        'live_viewers' => ['cols' => ['id' => $id, 'live_id' => "INT UNSIGNED NOT NULL", 'user_id' => $uid, 'joined_at' => $ts, 'seen_at' => "DATETIME NULL", 'left_at' => "DATETIME NULL"],
+            'idx' => ['UNIQUE KEY uq_lv (live_id, user_id)']],
+        'live_signals' => ['cols' => ['id' => $id, 'live_id' => "INT UNSIGNED NOT NULL", 'from_id' => $uid, 'to_id' => $uid, 'kind' => "VARCHAR(10) NOT NULL", 'payload' => "MEDIUMTEXT NOT NULL", 'created_at' => $ts],
+            'idx' => ['KEY k_to (live_id, to_id, id)']],
+        'live_comments' => ['cols' => ['id' => $id, 'live_id' => "INT UNSIGNED NOT NULL", 'user_id' => $uid, 'kind' => "VARCHAR(10) NOT NULL DEFAULT 'text'", 'body' => "VARCHAR(200) NOT NULL DEFAULT ''", 'created_at' => $ts],
+            'idx' => ['KEY k_live (live_id, id)']],
         'safety_hashes' => ['cols' => ['id' => $id, 'hash' => "CHAR(16) NOT NULL", 'category' => "VARCHAR(40) NOT NULL", 'note' => "VARCHAR(160) NULL", 'added_by' => "INT UNSIGNED NULL", 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_hash (hash)']],
         'sync_events' => ['cols' => ['id' => $id, 'user_id' => $uid, 'kind' => "VARCHAR(20) NOT NULL", 'created_at' => $ts], 'idx' => ['KEY k_user (user_id, id)', 'KEY k_time (created_at)']],
         'blocks' => ['cols' => ['id' => $id, 'blocker_id' => $uid, 'blocked_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_block (blocker_id, blocked_id)', 'KEY k_blocked (blocked_id)']],
@@ -356,6 +365,62 @@ function suspended_text($u)
 {
     if ($u['status'] === 'suspended' && !empty($u['suspended_until'])) return 'Your account is suspended until ' . date('j M Y, H:i', strtotime($u['suspended_until'])) . ' for breaking the video call rules.';
     return 'Your account has been suspended.';
+}
+
+/* Suspend (first time) or ban (again / if admins chose so) after the on-device guard saw nudity.
+ * $where: 'video call' or 'live stream'. Returns [banned => 'me'|'peer'|null, action, days]. */
+function safety_punish($me, $target, $who, $kind, $score, $tag, $where)
+{
+    $S = safety_settings();
+    if (val("SELECT 1 FROM reports WHERE reported_id=? AND reason=? AND details LIKE ?", [$target, AUTO_NUDITY_REASON, '%' . $tag . ' %'])) return ['banned' => $who === 'self' ? 'me' : 'peer', 'action' => null, 'days' => null];
+    // someone reporting other people's nudity many times: send it to a moderator instead of banning
+    $flood = $who !== 'self' && (int)val("SELECT COUNT(*) FROM reports WHERE reporter_id=? AND reason=? AND created_at > NOW() - INTERVAL 30 DAY", [$me['id'], AUTO_NUDITY_REASON]) >= 3;
+    $t = row("SELECT * FROM users WHERE id=?", [$target]);
+    $ban = $t && $t['role'] !== 'admin' && !$flood;
+    $before = (int)val("SELECT COUNT(*) FROM reports WHERE reported_id=? AND reason=? AND status<>'dismissed'", [$target, AUTO_NUDITY_REASON]);
+    $action = ($S['first'] === 'ban' || $before > 0) ? 'banned' : 'suspended';
+    if ($ban) {
+        if ($action === 'banned') q("UPDATE users SET status='banned', suspended_until=NULL WHERE id=?", [$target]);
+        else q("UPDATE users SET status='suspended', suspended_until=DATE_ADD(NOW(), INTERVAL ? DAY) WHERE id=?", [$S['suspend_days'], $target]);
+    }
+    $what = ['nsfw' => 'sexual content', 'KNOWN_IMAGE' => 'a known nudity picture', 'FEMALE_BREAST_EXPOSED' => 'exposed breasts', 'FEMALE_GENITALIA_EXPOSED' => 'exposed genitals',
+        'MALE_GENITALIA_EXPOSED' => 'exposed genitals', 'BUTTOCKS_EXPOSED' => 'exposed buttocks', 'ANUS_EXPOSED' => 'exposed anus', 'BELLY_EXPOSED' => 'an exposed stomach', 'MALE_BREAST_EXPOSED' => 'a bare chest'][$kind] ?? 'nudity';
+    q("INSERT INTO reports (reporter_id, reported_id, reason, details) VALUES (?,?,?,?)", [$me['id'], $target, AUTO_NUDITY_REASON,
+        'Showed ' . $what . ' in a ' . $where . ' · seen on ' . ($who === 'self' ? 'their own camera by their app' : 'their video by another member\'s app') . ' · score ' . number_format($score, 2) . ' · ' . $tag . ' '
+        . ($ban ? ($action === 'banned' ? '· account banned automatically' : '· account suspended for ' . $S['suspend_days'] . ' days automatically') : ($flood ? '· not banned automatically (many reports from this member)' : '· not banned automatically (administrator account)') . ' — please review')
+        . '. Video frames are checked on the phone and never uploaded or stored.']);
+    foreach (rows("SELECT id FROM users WHERE role='admin'") as $ad) notify($ad['id'], 'system', $target, 'Member #' . $target . ($ban ? ' was ' . $action . ' automatically for' : ' was reported for') . ' ' . $what . ' in a ' . $where . '. Check Admin → Reports.');
+    return ['banned' => $ban ? ($who === 'self' ? 'me' : 'peer') : null, 'action' => $ban ? $action : null, 'days' => $ban && $action === 'suspended' ? $S['suspend_days'] : null];
+}
+
+/* ---------------- LIVE STREAMS ----------------
+ * Same technology as video calls: WebRTC from the host's phone straight to each viewer, with the
+ * server only passing offer / answer / ICE messages (polling). No media server is needed, so the
+ * host's upload limits the audience: LIVE_MAX_VIEWERS (default 15). Going live needs an active
+ * subscription; watching and commenting are free for every member. */
+function live_expire()
+{
+    q("UPDATE lives SET status='ended', ended_at=NOW(), end_reason='timeout' WHERE status='live' AND beat_at < NOW() - INTERVAL 30 SECOND");
+    q("UPDATE live_viewers SET left_at=NOW() WHERE left_at IS NULL AND seen_at < NOW() - INTERVAL 25 SECOND");
+}
+function live_viewer_count($lid) { return (int)val("SELECT COUNT(*) FROM live_viewers WHERE live_id=? AND left_at IS NULL", [(int)$lid]); }
+function live_json($l, $me)
+{
+    $h = row("SELECT * FROM users WHERE id=?", [(int)$l['host_id']]);
+    return ['id' => (int)$l['id'], 'title' => $l['title'], 'status' => $l['status'], 'host' => $h ? card($h, $me) : null, 'host_id' => (int)$l['host_id'],
+        'viewers' => live_viewer_count($l['id']), 'hearts' => (int)$l['hearts'], 'peak' => (int)$l['peak'], 'started_at' => iso($l['started_at']),
+        'is_host' => $me && (int)$me['id'] === (int)$l['host_id'], 'end_reason' => $l['end_reason']];
+}
+function live_for($id, $me, $mustBeLive = true)
+{
+    $l = row("SELECT * FROM lives WHERE id=?", [(int)$id]);
+    if (!$l || blocked($me['id'], $l['host_id'])) fail('This live has ended.', 404, ['code' => 'live_over']);
+    if ($mustBeLive && $l['status'] !== 'live') fail('This live has ended.', 409, ['code' => 'live_over']);
+    return $l;
+}
+function live_comment_json($c)
+{
+    return ['id' => (int)$c['id'], 'kind' => $c['kind'], 'body' => $c['body'], 'user_id' => (int)$c['user_id'], 'name' => $c['name'] ?? '', 'photo' => img_url($c['photo'] ?? null), 'ts' => iso($c['created_at'])];
 }
 
 /* ---------------- REAL-TIME SYNC ----------------
@@ -1499,8 +1564,10 @@ case 'discover':
             $order .= ", (u.last_active < NOW() - INTERVAL 30 DAY), (u.lat IS NULL), $d ASC";
         }
         $order .= ", u.last_active DESC";
-        $list = rows("SELECT u.* FROM users u WHERE $w ORDER BY $order LIMIT 40 OFFSET " . max(0, inp_int('offset', 0)));
-        ok(['guest' => true, 'users' => array_map(function ($u) use ($viewer) { return card($u, $viewer); }, $list), 'likes_left' => -1, 'auto_matches' => []]);
+        $off = max(0, inp_int('offset', 0)); $wrapped = false;
+        $list = rows("SELECT u.* FROM users u WHERE $w ORDER BY $order LIMIT 40 OFFSET $off");
+        if (!$list && $off > 0) { $wrapped = true; $list = rows("SELECT u.* FROM users u WHERE $w ORDER BY $order LIMIT 40"); } // loop back to the start
+        ok(['guest' => true, 'loop' => $wrapped, 'users' => array_map(function ($u) use ($viewer) { return card($u, $viewer); }, $list), 'likes_left' => -1, 'auto_matches' => []]);
     }
     $id = (int)$me['id'];
     $nearby = inp('mode') === 'nearby';
@@ -1515,10 +1582,30 @@ case 'discover':
         . " ORDER BY (u.boost_until > NOW()) DESC, (u.id IN (SELECT from_id FROM likes WHERE to_id=$id AND type='super')) DESC, (u.photo IS NOT NULL) DESC"
         . ($d ? ", (u.last_active < NOW() - INTERVAL 30 DAY), (u.lat IS NULL), $d ASC" : '')
         . ", u.last_active DESC LIMIT 40";
-    $list = rows($sql);
+    $round = max(0, inp_int('round'));
+    $list = $round === 0 ? rows($sql) : [];
+    $loop = false; $nextRound = $round; $nextOffset = 0;
+    if (!$list) {
+        // Seen everyone: start again from the beginning, round after round, in a new shuffled order.
+        // Same filters, but people already liked or passed come back (matches stay in Chats).
+        $loop = true;
+        $round = max(1, $round); $off = max(0, inp_int('offset'));
+        $base = "SELECT u.* FROM users u WHERE u.dob IS NOT NULL" . excl_sql($id) . gender_sql($me) . incog_sql($id)
+            . " AND TIMESTAMPDIFF(YEAR, u.dob, CURDATE()) BETWEEN " . (int)$me['pref_age_min'] . " AND " . (int)$me['pref_age_max']
+            . " AND u.id NOT IN (SELECT IF(user1=$id, user2, user1) FROM matches WHERE user1=$id OR user2=$id)"
+            . ($me['pref_country'] && !$nearby ? " AND u.country=" . db()->quote($me['pref_country']) : '')
+            . (isset(vibes()[$vibe]) ? " AND u.vibe=" . db()->quote($vibe) . " AND u.vibe_until>NOW()" : '')
+            . ($nearby ? " AND u.lat IS NOT NULL AND $d <= " . max(1, min(500, inp_int('radius', max(25, (int)$me['auto_km'])))) : '');
+        $page = function ($r, $o) use ($base, $id) { return rows($base . " ORDER BY MD5(CONCAT(u.id, '-', $id, '-', " . (int)$r . ")) LIMIT 41 OFFSET " . (int)$o); };
+        $list = $page($round, $off);
+        if (!$list && $off > 0) { $round++; $off = 0; $list = $page($round, 0); } // end of a round: next round
+        $more = count($list) > 40; $list = array_slice($list, 0, 40);
+        if ($more) { $nextRound = $round; $nextOffset = $off + 40; } else { $nextRound = $round + 1; $nextOffset = 0; }
+    }
     $cards = array_map(function ($u) use ($me) { return card($u, $me); }, $list);
     if (inp('sort') === 'dna') usort($cards, function ($a, $b) { return ($b['match'] ?? 0) <=> ($a['match'] ?? 0); });
-    ok(['users' => $cards, 'auto_matches' => auto_match($me), 'likes_left' => premium($me) ? -1 : max(0, (int)setting('free_daily_likes', 25) - likes_today($id))]);
+    ok(['users' => $cards, 'loop' => $loop, 'round' => $loop ? $round : 0, 'next_round' => $loop ? $nextRound : 0, 'next_offset' => $nextOffset,
+        'auto_matches' => auto_match($me), 'likes_left' => premium($me) ? -1 : max(0, (int)setting('free_daily_likes', 25) - likes_today($id))]);
 
 case 'people':
     // Everyone available, as a grid: For you (Smart Match), Nearby, Online, New, Verified.
@@ -1730,27 +1817,130 @@ case 'call/violation':
     q("INSERT INTO call_signals (call_id, from_id, kind, payload) VALUES (?,?,?,?)", [$c['id'], $me['id'], 'bye', '{"reason":"nudity"}']);
     sync_bump([$c['caller_id'], $c['callee_id']], 'call');
     $target = $who === 'self' ? (int)$me['id'] : $peer;
-    $tag = 'call #' . (int)$c['id'];
-    if (val("SELECT 1 FROM reports WHERE reported_id=? AND reason=? AND details LIKE ?", [$target, AUTO_NUDITY_REASON, '%' . $tag . '%'])) ok(['banned' => $who === 'self' ? 'me' : 'peer']);
-    // someone reporting other people's nudity many times: send it to a moderator instead of banning
-    $flood = $who === 'peer' && (int)val("SELECT COUNT(*) FROM reports WHERE reporter_id=? AND reason=? AND created_at > NOW() - INTERVAL 30 DAY", [$me['id'], AUTO_NUDITY_REASON]) >= 3;
-    $t = row("SELECT * FROM users WHERE id=?", [$target]);
-    $ban = $t && $t['role'] !== 'admin' && !$flood;
-    // first time: suspended for some days (unless admins chose "ban at once"); again: banned
-    $before = (int)val("SELECT COUNT(*) FROM reports WHERE reported_id=? AND reason=? AND status<>'dismissed'", [$target, AUTO_NUDITY_REASON]);
-    $action = ($S['first'] === 'ban' || $before > 0) ? 'banned' : 'suspended';
-    if ($ban) {
-        if ($action === 'banned') q("UPDATE users SET status='banned', suspended_until=NULL WHERE id=?", [$target]);
-        else q("UPDATE users SET status='suspended', suspended_until=DATE_ADD(NOW(), INTERVAL ? DAY) WHERE id=?", [$S['suspend_days'], $target]);
+    ok(safety_punish($me, $target, $who, $kind, $score, 'call #' . (int)$c['id'], 'video call'));
+
+/* ---- live streams ---- */
+case 'live/list':
+    $me = auth_user(false); live_expire();
+    $mid = $me ? (int)$me['id'] : 0;
+    $list = rows("SELECT l.* FROM lives l JOIN users u ON u.id=l.host_id AND u.status='active' WHERE l.status='live'"
+        . ($mid ? " AND l.host_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=$mid) AND l.host_id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id=$mid)" : '')
+        . " ORDER BY (l.host_id IN (SELECT followed_id FROM follows WHERE follower_id=$mid)) DESC, l.peak DESC, l.id DESC LIMIT 30");
+    $mine = $mid ? row("SELECT * FROM lives WHERE host_id=? AND status='live'", [$mid]) : null;
+    ok(['lives' => array_map(function ($l) use ($me) { return live_json($l, $me); }, $list), 'can_go_live' => premium($me), 'my_live' => $mine ? (int)$mine['id'] : null, 'max_viewers' => (int)LIVE_MAX_VIEWERS]);
+
+case 'live/start':
+    $me = auth_user(); live_expire();
+    if (!premium($me)) fail('Going live is for members with an active subscription. Watching lives is free.', 402, ['code' => 'premium']);
+    $title = mb_substr(trim(preg_replace('/\s+/', ' ', strip_tags((string)inp('title', '')))), 0, 80);
+    q("UPDATE lives SET status='ended', ended_at=NOW(), end_reason='restart' WHERE host_id=? AND status='live'", [$me['id']]);
+    q("INSERT INTO lives (host_id, title, beat_at) VALUES (?,?,NOW())", [$me['id'], $title]);
+    $lid = (int)db()->lastInsertId();
+    // tell followers (at most once every 3 hours per host)
+    $recent = (int)val("SELECT COUNT(*) FROM lives WHERE host_id=? AND id<>? AND started_at > NOW() - INTERVAL 3 HOUR", [$me['id'], $lid]);
+    if (!$recent) {
+        $fol = array_map('intval', array_column(rows("SELECT f.follower_id FROM follows f JOIN users u ON u.id=f.follower_id AND u.status='active' WHERE f.followed_id=? ORDER BY u.last_active DESC LIMIT 300", [$me['id']]), 'follower_id'));
+        sync_bump($fol, 'live');
+        foreach ($fol as $f) push_user($f, '🔴 ' . $me['name'] . ' is live', $title !== '' ? $title : 'Tap to watch now.', ['type' => 'live', 'from' => (string)$me['id'], 'live' => (string)$lid]); // queued, sent after the reply
     }
-    $what = ['nsfw' => 'sexual content', 'KNOWN_IMAGE' => 'a known nudity picture', 'FEMALE_BREAST_EXPOSED' => 'exposed breasts', 'FEMALE_GENITALIA_EXPOSED' => 'exposed genitals',
-        'MALE_GENITALIA_EXPOSED' => 'exposed genitals', 'BUTTOCKS_EXPOSED' => 'exposed buttocks', 'ANUS_EXPOSED' => 'exposed anus', 'BELLY_EXPOSED' => 'an exposed stomach', 'MALE_BREAST_EXPOSED' => 'a bare chest'][$kind] ?? 'nudity';
-    q("INSERT INTO reports (reporter_id, reported_id, reason, details) VALUES (?,?,?,?)", [$me['id'], $target, AUTO_NUDITY_REASON,
-        'Showed ' . $what . ' · seen on ' . ($who === 'self' ? 'their own camera by their app' : 'their video by the other member\'s app') . ' · score ' . number_format($score, 2) . ' · ' . $tag
-        . ($ban ? ($action === 'banned' ? ' · account banned automatically' : ' · account suspended for ' . $S['suspend_days'] . ' days automatically') : ($flood ? ' · not banned automatically (many reports from this member)' : ' · not banned automatically (administrator account)') . ' — please review')
-        . '. Video frames are checked on the phone and never uploaded or stored.']);
-    foreach (rows("SELECT id FROM users WHERE role='admin'") as $ad) notify($ad['id'], 'system', $target, 'Member #' . $target . ($ban ? ' was ' . $action . ' automatically for' : ' was reported for') . ' ' . $what . ' in a video call. Check Admin → Reports.');
-    ok(['banned' => $ban ? ($who === 'self' ? 'me' : 'peer') : null, 'action' => $ban ? $action : null, 'days' => $action === 'suspended' ? $S['suspend_days'] : null]);
+    ok(['live' => live_json(row("SELECT * FROM lives WHERE id=?", [$lid]), $me), 'ice' => ice_servers($me['id']), 'max_viewers' => (int)LIVE_MAX_VIEWERS]);
+
+case 'live/join':
+    $me = auth_user(); live_expire();
+    $l = live_for(inp_int('id'), $me);
+    if ((int)$l['host_id'] === (int)$me['id']) fail('This is your own live.', 409, ['code' => 'own_live']);
+    $already = row("SELECT * FROM live_viewers WHERE live_id=? AND user_id=?", [$l['id'], $me['id']]);
+    if ((!$already || $already['left_at']) && live_viewer_count($l['id']) >= (int)LIVE_MAX_VIEWERS) fail('This live is full right now. Try again in a moment.', 409, ['code' => 'live_full']);
+    q("INSERT INTO live_viewers (live_id, user_id, seen_at) VALUES (?,?,NOW()) ON DUPLICATE KEY UPDATE left_at=NULL, seen_at=NOW()", [$l['id'], $me['id']]);
+    $n = live_viewer_count($l['id']);
+    q("UPDATE lives SET peak=GREATEST(peak, ?) WHERE id=?", [$n, $l['id']]);
+    if (!$already || $already['left_at']) q("INSERT INTO live_comments (live_id, user_id, kind, body) VALUES (?,?,?,?)", [$l['id'], $me['id'], 'join', '']);
+    // ask the host's phone to send this viewer an offer
+    q("INSERT INTO live_signals (live_id, from_id, to_id, kind, payload) VALUES (?,?,?,?,?)", [$l['id'], $me['id'], $l['host_id'], 'join', '{}']);
+    $cm = rows("SELECT c.*, u.name, u.photo FROM live_comments c JOIN users u ON u.id=c.user_id WHERE c.live_id=? ORDER BY c.id DESC LIMIT 30", [$l['id']]);
+    ok(['live' => live_json(row("SELECT * FROM lives WHERE id=?", [$l['id']]), $me), 'ice' => ice_servers($me['id']), 'comments' => array_map('live_comment_json', array_reverse($cm)),
+        'after' => (int)val("SELECT COALESCE(MAX(id),0) FROM live_signals WHERE live_id=?", [$l['id']]) - 1]);
+
+case 'live/signal':
+    // offer / answer / ice between the host and one viewer (?to=<user id>)
+    $me = auth_user(); $l = live_for(inp_int('id'), $me);
+    $host = (int)$l['host_id'] === (int)$me['id'];
+    $list = inp('signals', null); if (!is_array($list)) $list = [];
+    $n = 0;
+    foreach (array_slice($list, 0, 60) as $sg) {
+        $kind = (string)($sg['kind'] ?? ''); $pl = $sg['payload'] ?? '';
+        if (!in_array($kind, ['offer', 'answer', 'ice'], true)) continue;
+        $to = $host ? (int)($sg['to'] ?? 0) : (int)$l['host_id'];
+        if ($host && !val("SELECT 1 FROM live_viewers WHERE live_id=? AND user_id=?", [$l['id'], $to])) continue;
+        if (!$host && !val("SELECT 1 FROM live_viewers WHERE live_id=? AND user_id=? AND left_at IS NULL", [$l['id'], $me['id']])) fail('Join the live first.', 409);
+        $pl = is_string($pl) ? $pl : json_encode($pl);
+        if (strlen($pl) > 30000) continue;
+        q("INSERT INTO live_signals (live_id, from_id, to_id, kind, payload) VALUES (?,?,?,?,?)", [$l['id'], $me['id'], $to, $kind, $pl]); $n++;
+    }
+    ok(['stored' => $n]);
+
+case 'live/poll':
+    // ?id=&after=<signal id>&cafter=<comment id>  -> status, viewers, new signals for me, new comments
+    $me = auth_user(); live_expire();
+    $l = live_for(inp_int('id'), $me, false);
+    $host = (int)$l['host_id'] === (int)$me['id'];
+    if ($l['status'] === 'live') {
+        if ($host) q("UPDATE lives SET beat_at=NOW() WHERE id=?", [$l['id']]);
+        else q("UPDATE live_viewers SET seen_at=NOW() WHERE live_id=? AND user_id=? AND left_at IS NULL", [$l['id'], $me['id']]);
+    }
+    $sig = rows("SELECT id, from_id, kind, payload FROM live_signals WHERE live_id=? AND to_id=? AND id>? ORDER BY id ASC LIMIT 120", [$l['id'], $me['id'], inp_int('after')]);
+    $cm = rows("SELECT c.*, u.name, u.photo FROM live_comments c JOIN users u ON u.id=c.user_id WHERE c.live_id=? AND c.id>? ORDER BY c.id ASC LIMIT 60", [$l['id'], inp_int('cafter')]);
+    $out = ['live' => live_json(row("SELECT * FROM lives WHERE id=?", [$l['id']]), $me),
+        'signals' => array_map(function ($s) { return ['id' => (int)$s['id'], 'from' => (int)$s['from_id'], 'kind' => $s['kind'], 'payload' => $s['payload']]; }, $sig),
+        'comments' => array_map('live_comment_json', $cm)];
+    if ($host) $out['viewer_ids'] = array_map('intval', array_column(rows("SELECT user_id FROM live_viewers WHERE live_id=? AND left_at IS NULL", [$l['id']]), 'user_id'));
+    ok($out);
+
+case 'live/comment':
+    $me = auth_user(); $l = live_for(inp_int('id'), $me);
+    $body = mb_substr(trim(preg_replace('/\s+/', ' ', strip_tags((string)inp('body', '')))), 0, 200);
+    if ($body === '') fail('Write a comment first.');
+    $host = (int)$l['host_id'] === (int)$me['id'];
+    if (!$host && !val("SELECT 1 FROM live_viewers WHERE live_id=? AND user_id=? AND left_at IS NULL", [$l['id'], $me['id']])) fail('Join the live first.', 409);
+    if (val("SELECT 1 FROM live_comments WHERE live_id=? AND user_id=? AND kind='text' AND created_at > NOW() - INTERVAL 2 SECOND", [$l['id'], $me['id']])) fail('Slow down a little 🙂', 429, ['code' => 'slow']);
+    q("INSERT INTO live_comments (live_id, user_id, kind, body) VALUES (?,?,?,?)", [$l['id'], $me['id'], 'text', $body]);
+    ok(['comment' => live_comment_json(row("SELECT c.*, u.name, u.photo FROM live_comments c JOIN users u ON u.id=c.user_id WHERE c.id=?", [db()->lastInsertId()]))]);
+
+case 'live/heart':
+    $me = auth_user(); $l = live_for(inp_int('id'), $me);
+    q("UPDATE lives SET hearts=hearts+1 WHERE id=?", [$l['id']]);
+    if (!val("SELECT 1 FROM live_comments WHERE live_id=? AND user_id=? AND kind='heart' AND created_at > NOW() - INTERVAL 3 SECOND", [$l['id'], $me['id']]))
+        q("INSERT INTO live_comments (live_id, user_id, kind, body) VALUES (?,?,?,?)", [$l['id'], $me['id'], 'heart', '❤️']);
+    ok(['hearts' => (int)val("SELECT hearts FROM lives WHERE id=?", [$l['id']])]);
+
+case 'live/leave':
+    $me = auth_user(); $l = live_for(inp_int('id'), $me, false);
+    q("UPDATE live_viewers SET left_at=NOW() WHERE live_id=? AND user_id=? AND left_at IS NULL", [$l['id'], $me['id']]);
+    if ($l['status'] === 'live') q("INSERT INTO live_signals (live_id, from_id, to_id, kind, payload) VALUES (?,?,?,?,?)", [$l['id'], $me['id'], $l['host_id'], 'leave', '{}']);
+    ok([]);
+
+case 'live/end':
+    $me = auth_user(); $l = live_for(inp_int('id'), $me, false);
+    if ((int)$l['host_id'] !== (int)$me['id']) fail('Only the host can end this live.', 403);
+    if ($l['status'] === 'live') q("UPDATE lives SET status='ended', ended_at=NOW(), end_reason='host' WHERE id=?", [$l['id']]);
+    $l = row("SELECT * FROM lives WHERE id=?", [$l['id']]);
+    ok(['live' => live_json($l, $me), 'duration' => max(0, strtotime((string)$l['ended_at']) - strtotime($l['started_at']))]);
+
+case 'live/violation':
+    // The on-device guard saw nudity in the live video: who=self (host's own camera) or host (a viewer's phone).
+    $me = auth_user(); $l = live_for(inp_int('id'), $me, false);
+    $who = inp('who') === 'self' ? 'self' : 'host';
+    $isHost = (int)$l['host_id'] === (int)$me['id'];
+    if ($who === 'self' && !$isHost) fail('Only the host can report their own camera.', 403);
+    if ($who === 'host' && !val("SELECT 1 FROM live_viewers WHERE live_id=? AND user_id=?", [$l['id'], $me['id']])) fail('Join the live first.', 409);
+    if ($l['status'] !== 'live' && (!$l['ended_at'] || strtotime($l['ended_at']) < time() - 300)) fail('This live ended too long ago.', 409, ['code' => 'live_over']);
+    $score = max(0.0, min(1.0, (float)inp('score', 0)));
+    $kind = preg_replace('/[^A-Za-z_]/', '', (string)inp('kind', 'nsfw')) ?: 'nsfw';
+    $S = safety_settings();
+    $min = $kind === 'nsfw' ? $S['nsfw'] : ($kind === 'KNOWN_IMAGE' ? 0.5 : $S['parts']);
+    if ($score < $min - 0.001) fail('Score too low.', 422);
+    if ($l['status'] === 'live') q("UPDATE lives SET status='ended', ended_at=NOW(), end_reason='safety' WHERE id=?", [$l['id']]);
+    ok(safety_punish($me, (int)$l['host_id'], $who === 'self' ? 'self' : 'peer', $kind, $score, 'live #' . (int)$l['id'], 'live stream'));
 
 case 'call/signal':
     // WebRTC offer / answer / ICE candidates. Several can be sent in one request.
@@ -1884,6 +2074,7 @@ case 'user':
         // voice/video calls: free between matches, Premium can call anyone who accepts their messages
         'can_call' => !$self && !$guest && can_message($me, $uid) && (matched($me['id'], $uid) || premium($me)),
         'call_locked' => !$self && !$guest && can_message($me, $uid) && !matched($me['id'], $uid) && !premium($me),
+        'live_id' => ($lv = (int)val("SELECT id FROM lives WHERE host_id=? AND status='live' AND beat_at > NOW() - INTERVAL 30 SECOND ORDER BY id DESC LIMIT 1", [$uid])) ?: null,
         'spark_answer' => val("SELECT answer FROM spark_answers WHERE user_id=? AND qdate=?", [$uid, gmdate('Y-m-d')]) ?: null,
         'revealed' => !$u['soul_first'] || $self || (!$guest && revealed($me['id'], $uid)),
     ]]);

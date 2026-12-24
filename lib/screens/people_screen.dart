@@ -10,6 +10,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../ui/notif_bell.dart';
 import 'profile_screen.dart';
+import 'live_screens.dart';
 import '../core/i18n.dart';
 
 /// Everyone on ZAVENTRA as a fast, filterable grid: For you (Smart Match), Nearby, Online, New, Verified.
@@ -304,6 +305,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
             physics: AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverToBoxAdapter(child: _header()),
+              if (s.loggedIn) const SliverToBoxAdapter(child: LiveStrip()),
               SliverPersistentHeader(pinned: true, delegate: _TabsHeader(child: _tabBar())),
               if (!_hasLocation && _tab != 'nearby') SliverToBoxAdapter(child: _locationBanner()),
               ..._content(s),

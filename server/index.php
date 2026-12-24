@@ -22,7 +22,7 @@ define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('UPLOAD_URL', 'uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 8);
-define('SCHEMA_REV', '2.7.0');
+define('SCHEMA_REV', '2.8.0');
 const AUTO_NUDITY_REASON = 'Nudity in a video call (auto-detected)';
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
 
@@ -109,6 +109,15 @@ function schema()
         'visits' => ['cols' => ['id' => $id, 'visitor_id' => $uid, 'visited_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_visit (visitor_id, visited_id)', 'KEY k_visited (visited_id, created_at)']],
         'favorites' => ['cols' => ['id' => $id, 'user_id' => $uid, 'fav_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_fav (user_id, fav_id)']],
         'follows' => ['cols' => ['id' => $id, 'follower_id' => $uid, 'followed_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_follow (follower_id, followed_id)', 'KEY k_followed (followed_id)']],
+        'lives' => ['cols' => ['id' => $id, 'host_id' => $uid, 'title' => "VARCHAR(80) NOT NULL DEFAULT ''", 'status' => "VARCHAR(10) NOT NULL DEFAULT 'live'", 'started_at' => $ts,
+            'beat_at' => "DATETIME NULL", 'ended_at' => "DATETIME NULL", 'end_reason' => "VARCHAR(20) NULL", 'peak' => "INT UNSIGNED NOT NULL DEFAULT 0", 'hearts' => "INT UNSIGNED NOT NULL DEFAULT 0"],
+            'idx' => ['KEY k_status (status, beat_at)', 'KEY k_host (host_id)']],
+        'live_viewers' => ['cols' => ['id' => $id, 'live_id' => "INT UNSIGNED NOT NULL", 'user_id' => $uid, 'joined_at' => $ts, 'seen_at' => "DATETIME NULL", 'left_at' => "DATETIME NULL"],
+            'idx' => ['UNIQUE KEY uq_lv (live_id, user_id)']],
+        'live_signals' => ['cols' => ['id' => $id, 'live_id' => "INT UNSIGNED NOT NULL", 'from_id' => $uid, 'to_id' => $uid, 'kind' => "VARCHAR(10) NOT NULL", 'payload' => "MEDIUMTEXT NOT NULL", 'created_at' => $ts],
+            'idx' => ['KEY k_to (live_id, to_id, id)']],
+        'live_comments' => ['cols' => ['id' => $id, 'live_id' => "INT UNSIGNED NOT NULL", 'user_id' => $uid, 'kind' => "VARCHAR(10) NOT NULL DEFAULT 'text'", 'body' => "VARCHAR(200) NOT NULL DEFAULT ''", 'created_at' => $ts],
+            'idx' => ['KEY k_live (live_id, id)']],
         'safety_hashes' => ['cols' => ['id' => $id, 'hash' => "CHAR(16) NOT NULL", 'category' => "VARCHAR(40) NOT NULL", 'note' => "VARCHAR(160) NULL", 'added_by' => "INT UNSIGNED NULL", 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_hash (hash)']],
         'sync_events' => ['cols' => ['id' => $id, 'user_id' => $uid, 'kind' => "VARCHAR(20) NOT NULL", 'created_at' => $ts], 'idx' => ['KEY k_user (user_id, id)', 'KEY k_time (created_at)']],
         'blocks' => ['cols' => ['id' => $id, 'blocker_id' => $uid, 'blocked_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_block (blocker_id, blocked_id)', 'KEY k_blocked (blocked_id)']],
@@ -2533,9 +2542,9 @@ function page_profile()
           </div>
         <?php endif; ?>
       </div>
-      <?php if ($u['bio']): ?><div class="card"><h3><i class="fa-regular fa-user"></i> About <?= $self ? 'me' : e($u['name']) ?></h3><p class="bio"><?= nl2br(e($u['bio'])) ?></p></div><?php endif; ?>
-      <?php if ($u['interests']): ?><div class="card"><h3><i class="fa-solid fa-icons"></i> Interests</h3><?php foreach (split_tags($u['interests']) as $t): ?><span class="chip"><?= e($t) ?></span><?php endforeach; ?></div><?php endif; ?>
-      <?php if ($details): ?><div class="card"><h3><i class="fa-solid fa-list"></i> Details</h3><div class="details"><?php foreach ($details as $dt): ?><div><i class="fa-solid <?= $dt[0] ?>"></i><span><small><?= e($dt[1]) ?></small><?= e($dt[2]) ?></span></div><?php endforeach; ?></div></div><?php endif; ?>
+      <?php if ($u['bio']): ?><div class="card about-card"><small class="about-k">About <?= $self ? 'me' : e($u['name']) ?></small><p class="bio"><?= nl2br(e($u['bio'])) ?></p></div><?php endif; ?>
+      <?php if ($details): ?><div class="card"><h3 class="sec-h"><span><i class="fa-solid fa-wand-magic-sparkles"></i></span> The basics</h3><div class="details"><?php foreach ($details as $k => $dt): ?><div class="tile t<?= $k % 8 ?><?= mb_strlen((string)$dt[2]) > 24 ? ' wide' : '' ?>"><i class="fa-solid <?= $dt[0] ?>"></i><span><small><?= e($dt[1]) ?></small><?= e($dt[2]) ?></span></div><?php endforeach; ?></div></div><?php endif; ?>
+      <?php if ($u['interests']): ?><div class="card"><h3 class="sec-h"><span><i class="fa-solid fa-icons"></i></span> Interests</h3><div class="tag-wrap"><?php foreach (split_tags($u['interests']) as $t): ?><span class="tag"><?= e($t) ?></span><?php endforeach; ?></div></div><?php endif; ?>
       <?php if (is_admin() && !$self): ?><div class="card admin-inline"><h3><i class="fa-solid fa-gauge-high"></i> Admin</h3><p class="small muted"><?= e($u['email']) ?> · joined <?= e(date('M j, Y', strtotime($u['created_at']))) ?> · status <b><?= e($u['status']) ?></b> · IP <?= e($u['last_ip']) ?></p><a class="btn btn-soft btn-sm" href="?page=admin&tab=users&q=<?= urlencode($u['email']) ?>">Manage in admin</a></div><?php endif; ?>
     </section>
   </div>
@@ -3687,11 +3696,28 @@ textarea{min-height:100px;resize:vertical}
 .chip-soft{background:rgba(225,29,116,.1);color:#e11d74}
 .center-row{justify-content:center}
 .bio{white-space:normal;font-size:15px;color:#3a3150}
-.details{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
-.details>div{display:flex;gap:12px;align-items:center}
-.details>div>i{width:38px;height:38px;border-radius:12px;background:#f6effc;color:var(--brand2);display:grid;place-items:center;flex:none}
-.details small{display:block;color:var(--muted);font-size:12px;font-weight:600}
-.details span{font-weight:600;font-size:14.5px}
+.details{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.details>div{display:flex;gap:11px;align-items:center;padding:12px;border-radius:16px;background:rgba(139,92,246,.07)}
+.details>div.wide{grid-column:1/-1}
+.details>div>i{width:36px;height:36px;border-radius:11px;background:#8b5cf6;color:#fff;display:grid;place-items:center;flex:none;font-size:15px}
+.details small{display:block;color:var(--muted);font-size:11.5px;font-weight:700}
+.details span{font-weight:800;font-size:14.5px}
+.details .t1{background:rgba(236,72,153,.08)}.details .t1 i{background:#ec4899}
+.details .t2{background:rgba(59,130,246,.08)}.details .t2 i{background:#3b82f6}
+.details .t3{background:rgba(245,158,11,.09)}.details .t3 i{background:#f59e0b}
+.details .t4{background:rgba(16,185,129,.08)}.details .t4 i{background:#10b981}
+.details .t5{background:rgba(6,182,212,.08)}.details .t5 i{background:#06b6d4}
+.details .t6{background:rgba(239,68,68,.08)}.details .t6 i{background:#ef4444}
+.details .t7{background:rgba(99,102,241,.08)}.details .t7 i{background:#6366f1}
+.sec-h{display:flex;align-items:center;gap:10px;font-weight:900}
+.sec-h>span{width:30px;height:30px;border-radius:10px;background:var(--grad);color:#fff;display:grid;place-items:center;font-size:13px}
+.about-card{position:relative;overflow:hidden;background:linear-gradient(135deg,rgba(225,29,116,.08),rgba(139,92,246,.08));border-color:rgba(225,29,116,.18)}
+.about-card::after{content:'\201D';position:absolute;right:16px;top:-14px;font-size:110px;font-weight:900;color:rgba(225,29,116,.14);line-height:1}
+.about-k{display:block;text-transform:uppercase;letter-spacing:1.1px;font-weight:900;font-size:12px;color:var(--brand);margin-bottom:8px}
+.about-card .bio{font-size:15.5px;line-height:1.6;position:relative}
+.tag-wrap{display:flex;flex-wrap:wrap;gap:8px}
+.tag{padding:8px 14px;border-radius:20px;background:#fdecf4;border:1px solid rgba(225,29,116,.22);font-weight:700;font-size:13.5px}
+html[data-theme=dark] .tag,html[data-glow] .tag{background:rgba(255,77,148,.14);color:inherit}
 .admin-inline{border-style:dashed}
 /* EDIT */
 .edit-grid{display:grid;grid-template-columns:1fr 320px;gap:24px;align-items:start}
