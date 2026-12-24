@@ -27,7 +27,7 @@ header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Headers: Authorization, X-Auth-Token, Content-Type');
+header('Access-Control-Allow-Headers: Authorization, X-Auth-Token, Content-Type, X-App-Version');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') { http_response_code(204); exit; }
 if (extension_loaded('zlib') && !ini_get('zlib.output_compression') && stripos($_SERVER['HTTP_ACCEPT_ENCODING'] ?? '', 'gzip') !== false) ob_start('ob_gzhandler');
@@ -424,6 +424,8 @@ function live_viewer_count($lid) { return (int)val("SELECT COUNT(*) FROM live_vi
  * by this API, so viewers never need to poll. */
 function lk_on() { return LIVEKIT_URL !== '' && LIVEKIT_API_KEY !== '' && LIVEKIT_API_SECRET !== ''; }
 function lk_room($lid) { return 'zav-live-' . (int)$lid; }
+/* Apps from v2.2.0 send X-App-Version and can use the live video server; older apps stay phone-to-phone. */
+function app_has_sfu() { return version_compare((string)($_SERVER['HTTP_X_APP_VERSION'] ?? '0'), '2.2.0', '>='); }
 function lk_token($identity, $name, $grant, $ttl = 21600)
 {
     return jwt_hs256(['iss' => LIVEKIT_API_KEY, 'sub' => (string)$identity, 'name' => (string)$name, 'nbf' => time() - 10, 'exp' => time() + $ttl, 'video' => $grant], LIVEKIT_API_SECRET);
@@ -1976,7 +1978,7 @@ case 'live/start':
     foreach (rows("SELECT id FROM lives WHERE host_id=? AND status='live'", [$me['id']]) as $old) {
         q("UPDATE lives SET status='ended', ended_at=NOW(), end_reason='restart' WHERE id=?", [$old['id']]); live_closed($old['id'], 'restart');
     }
-    q("INSERT INTO lives (host_id, title, beat_at, mode) VALUES (?,?,NOW(),?)", [$me['id'], $title, lk_on() ? 'sfu' : 'p2p']);
+    q("INSERT INTO lives (host_id, title, beat_at, mode) VALUES (?,?,NOW(),?)", [$me['id'], $title, lk_on() && app_has_sfu() ? 'sfu' : 'p2p']);
     $lid = (int)db()->lastInsertId();
     // tell followers (at most once every 3 hours per host)
     $recent = (int)val("SELECT COUNT(*) FROM lives WHERE host_id=? AND id<>? AND started_at > NOW() - INTERVAL 3 HOUR", [$me['id'], $lid]);
@@ -1994,6 +1996,8 @@ case 'live/join':
     $l = live_for(inp_int('id'), $me);
     if ((int)$l['host_id'] === (int)$me['id']) fail('This is your own live.', 409, ['code' => 'own_live']);
     $sfu = $l['mode'] === 'sfu' && lk_on();
+    // older apps can't play the live server's stream; the 'live_full' code makes them show this message
+    if ($sfu && !app_has_sfu()) fail('Please update ZAVENTRA from Google Play to watch this live.', 409, ['code' => 'live_full']);
     $cap = $sfu ? (int)LIVE_MAX_VIEWERS_SFU : (int)LIVE_MAX_VIEWERS;
     $already = row("SELECT * FROM live_viewers WHERE live_id=? AND user_id=?", [$l['id'], $me['id']]);
     if ($cap > 0 && (!$already || $already['left_at']) && live_viewer_count($l['id']) >= $cap) fail('This live is full right now. Try again in a moment.', 409, ['code' => 'live_full']);

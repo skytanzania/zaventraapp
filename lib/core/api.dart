@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import 'config.dart';
 import 'i18n.dart';
+import 'monitor.dart';
 
 class ApiException implements Exception {
   final String message;
@@ -27,7 +28,7 @@ class Api {
   static final http.Client _client = http.Client();
 
   static Map<String, String> _headers({bool json = true}) {
-    final h = <String, String>{'Accept': 'application/json'};
+    final h = <String, String>{'Accept': 'application/json', 'X-App-Version': Monitor.appVersion};
     if (json) h['Content-Type'] = 'application/json';
     final t = token;
     if (t != null) {
