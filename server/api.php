@@ -9,10 +9,10 @@
  *  Route: api.php?r=<route>               e.g. api.php?r=auth/login
  * ===================================================================== */
 
-define('API_VERSION', '2.1.0');
+define('API_VERSION', '2.2.0');
 const AUTO_NUDITY_REASON = 'Nudity in a video call (auto-detected)';
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
-define('SCHEMA_REV', '3.8.0');
+define('SCHEMA_REV', '3.9.0');
 define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 10);
@@ -32,7 +32,10 @@ header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') { http_response_code(204); exit; }
 if (extension_loaded('zlib') && !ini_get('zlib.output_compression') && stripos($_SERVER['HTTP_ACCEPT_ENCODING'] ?? '', 'gzip') !== false) ob_start('ob_gzhandler');
 
-if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
+// On the ZAVENTRA server (Contabo) the installer writes config.server.php with the database, live video and
+// real-time settings. It is read first, so its values win over the same names in config.php.
+if (is_file(__DIR__ . '/config.server.php')) require __DIR__ . '/config.server.php';
+if (is_file(__DIR__ . '/config.php')) { if (defined('ZV_SERVER')) @include __DIR__ . '/config.php'; else require __DIR__ . '/config.php'; }
 foreach (['DB_HOST' => 'localhost', 'DB_NAME' => '', 'DB_USER' => '', 'DB_PASS' => '', 'SITE_URL' => '', 'MODERATION_PROVIDER' => 'none',
              'SIGHTENGINE_USER' => '', 'SIGHTENGINE_SECRET' => '', 'SAFETY_CONTACT_EMAIL' => '', 'OPENAI_API_KEY' => '', 'MODERATION_STRICT' => true,
              'GOOGLE_PLAY_PACKAGE' => 'tz.co.salesmaster.zaventra', 'GOOGLE_SERVICE_ACCOUNT_FILE' => '', 'GOOGLE_RTDN_KEY' => '',
@@ -40,7 +43,11 @@ foreach (['DB_HOST' => 'localhost', 'DB_NAME' => '', 'DB_USER' => '', 'DB_PASS' 
              'GOOGLE_WEB_CLIENT_ID' => '', 'GOOGLE_TOKENINFO_URL' => 'https://oauth2.googleapis.com/tokeninfo',
              'FIREBASE_PROJECT_ID' => '', 'FIREBASE_API_KEY' => '', 'FIREBASE_APP_ID' => '', 'FIREBASE_SENDER_ID' => '', 'FIREBASE_SERVICE_ACCOUNT_FILE' => '',
              'FCM_API_BASE' => 'https://fcm.googleapis.com/v1',
-             'TURN_URLS' => '', 'LIVE_MAX_VIEWERS' => 15, 'TURN_SECRET' => '', 'TURN_USERNAME' => '', 'TURN_PASSWORD' => ''] as $k => $v) {
+             'TURN_URLS' => '', 'LIVE_MAX_VIEWERS' => 15, 'TURN_SECRET' => '', 'TURN_USERNAME' => '', 'TURN_PASSWORD' => '',
+             // Live video server (LiveKit). Empty = phone-to-phone live (small audiences).
+             'LIVEKIT_URL' => '', 'LIVEKIT_API_URL' => '', 'LIVEKIT_API_KEY' => '', 'LIVEKIT_API_SECRET' => '', 'LIVE_MAX_VIEWERS_SFU' => 0,
+             // Real-time server (Centrifugo WebSocket). Empty = the app checks for changes every few seconds.
+             'RT_WS_URL' => '', 'RT_API_URL' => '', 'RT_API_KEY' => '', 'RT_TOKEN_SECRET' => '', 'ZV_SECRETS' => ''] as $k => $v) {
     if (!defined($k)) define($k, $v);
 }
 
@@ -126,7 +133,8 @@ function schema()
         'favorites' => ['cols' => ['id' => $id, 'user_id' => $uid, 'fav_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_fav (user_id, fav_id)']],
         'follows' => ['cols' => ['id' => $id, 'follower_id' => $uid, 'followed_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_follow (follower_id, followed_id)', 'KEY k_followed (followed_id)']],
         'lives' => ['cols' => ['id' => $id, 'host_id' => $uid, 'title' => "VARCHAR(80) NOT NULL DEFAULT ''", 'status' => "VARCHAR(10) NOT NULL DEFAULT 'live'", 'started_at' => $ts,
-            'beat_at' => "DATETIME NULL", 'ended_at' => "DATETIME NULL", 'end_reason' => "VARCHAR(20) NULL", 'peak' => "INT UNSIGNED NOT NULL DEFAULT 0", 'hearts' => "INT UNSIGNED NOT NULL DEFAULT 0"],
+            'beat_at' => "DATETIME NULL", 'ended_at' => "DATETIME NULL", 'end_reason' => "VARCHAR(20) NULL", 'peak' => "INT UNSIGNED NOT NULL DEFAULT 0", 'hearts' => "INT UNSIGNED NOT NULL DEFAULT 0",
+            'mode' => "VARCHAR(8) NOT NULL DEFAULT 'p2p'", 'viewers' => "INT UNSIGNED NOT NULL DEFAULT 0"],
             'idx' => ['KEY k_status (status, beat_at)', 'KEY k_host (host_id)']],
         'live_viewers' => ['cols' => ['id' => $id, 'live_id' => "INT UNSIGNED NOT NULL", 'user_id' => $uid, 'joined_at' => $ts, 'seen_at' => "DATETIME NULL", 'left_at' => "DATETIME NULL"],
             'idx' => ['UNIQUE KEY uq_lv (live_id, user_id)']],
@@ -400,16 +408,84 @@ function safety_punish($me, $target, $who, $kind, $score, $tag, $where)
  * subscription; watching and commenting are free for every member. */
 function live_expire()
 {
-    q("UPDATE lives SET status='ended', ended_at=NOW(), end_reason='timeout' WHERE status='live' AND beat_at < NOW() - INTERVAL 30 SECOND");
-    q("UPDATE live_viewers SET left_at=NOW() WHERE left_at IS NULL AND seen_at < NOW() - INTERVAL 25 SECOND");
+    $gone = array_map('intval', array_column(rows("SELECT id FROM lives WHERE status='live' AND beat_at < NOW() - INTERVAL 30 SECOND LIMIT 50"), 'id'));
+    if ($gone) {
+        q("UPDATE lives SET status='ended', ended_at=NOW(), end_reason='timeout' WHERE status='live' AND id IN (" . implode(',', $gone) . ")");
+        foreach ($gone as $g) live_closed($g, 'timeout');
+    }
+    // phone-to-phone viewers send a heartbeat; on the live server, LiveKit tells us when they leave (webhook)
+    q("UPDATE live_viewers v JOIN lives l ON l.id=v.live_id AND l.mode='p2p' SET v.left_at=NOW() WHERE v.left_at IS NULL AND v.seen_at < NOW() - INTERVAL 25 SECOND");
 }
 function live_viewer_count($lid) { return (int)val("SELECT COUNT(*) FROM live_viewers WHERE live_id=? AND left_at IS NULL", [(int)$lid]); }
+
+/* ---- Live video server (LiveKit) ----
+ * When LIVEKIT_* is set, the host's phone sends ONE stream to the live server, which copies it to every viewer
+ * (in the quality each viewer's network can take). Comments, hearts and viewer counts are sent into the room
+ * by this API, so viewers never need to poll. */
+function lk_on() { return LIVEKIT_URL !== '' && LIVEKIT_API_KEY !== '' && LIVEKIT_API_SECRET !== ''; }
+function lk_room($lid) { return 'zav-live-' . (int)$lid; }
+function lk_token($identity, $name, $grant, $ttl = 21600)
+{
+    return jwt_hs256(['iss' => LIVEKIT_API_KEY, 'sub' => (string)$identity, 'name' => (string)$name, 'nbf' => time() - 10, 'exp' => time() + $ttl, 'video' => $grant], LIVEKIT_API_SECRET);
+}
+function lk_join($l, $me, $host)
+{
+    $g = ['room' => lk_room($l['id']), 'roomJoin' => true, 'canSubscribe' => true, 'canPublish' => $host, 'canPublishData' => false];
+    if ($host) $g['canPublishSources'] = ['camera', 'microphone'];
+    else $g['hidden'] = true; // viewers are invisible to each other, so huge audiences don't flood every phone with join/leave updates
+    return ['url' => LIVEKIT_URL, 'token' => lk_token('u' . (int)$me['id'], $me['name'], $g), 'room' => lk_room($l['id'])];
+}
+function lk_api($method, $body)
+{
+    $base = LIVEKIT_API_URL !== '' ? LIVEKIT_API_URL : preg_replace('#^ws#', 'http', LIVEKIT_URL);
+    $room = (string)($body['room'] ?? '');
+    $tok = lk_token('zaventra-api', 'ZAVENTRA', ['room' => $room, 'roomAdmin' => true, 'roomCreate' => true, 'roomList' => true], 120);
+    $ch = curl_init(rtrim($base, '/') . '/twirp/livekit.RoomService/' . $method);
+    curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode($body, JSON_UNESCAPED_SLASHES), CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Authorization: Bearer ' . $tok], CURLOPT_CONNECTTIMEOUT => 2, CURLOPT_TIMEOUT => 5]);
+    $r = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+    if ($code !== 200 && $method !== 'DeleteRoom') error_log('ZAVENTRA live server: ' . $method . ' HTTP ' . $code . ' ' . substr((string)$r, 0, 200));
+    return $code === 200 ? (json_decode((string)$r, true) ?: []) : null;
+}
+/* Queue a message for everyone in a live room; sent after the reply. */
+function lk_send($lid, $msg)
+{
+    global $ZLK;
+    if (!lk_on()) return;
+    if (!is_array($ZLK)) { $ZLK = []; defer_job('lk_flush'); }
+    $ZLK[] = [(int)$lid, $msg];
+}
+function lk_flush()
+{
+    global $ZLK;
+    $q = $ZLK ?: []; $ZLK = [];
+    foreach ($q as $m) {
+        list($lid, $msg) = $m;
+        if (($msg['t'] ?? '') === 'delete') { lk_api('DeleteRoom', ['room' => lk_room($lid)]); continue; }
+        lk_api('SendData', ['room' => lk_room($lid), 'data' => base64_encode(json_encode($msg, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)), 'kind' => 'RELIABLE', 'topic' => 'zaventra']);
+    }
+}
+/* A live just ended: tell everyone in the room, then close the room on the live server. */
+function live_closed($lid, $reason)
+{
+    q("UPDATE live_viewers SET left_at=NOW() WHERE live_id=? AND left_at IS NULL", [(int)$lid]);
+    if (!lk_on() || val("SELECT mode FROM lives WHERE id=?", [(int)$lid]) !== 'sfu') return;
+    lk_send($lid, ['t' => 'end', 'reason' => $reason]);
+    lk_send($lid, ['t' => 'delete']);
+}
+/* Show "joined 👋" lines, but not more than 12 every 10 seconds, so a big audience doesn't bury the comments. */
+function live_join_line($lid, $uid)
+{
+    if ((int)val("SELECT COUNT(*) FROM live_comments WHERE live_id=? AND kind='join' AND created_at > NOW() - INTERVAL 10 SECOND", [(int)$lid]) >= 12) return null;
+    q("INSERT INTO live_comments (live_id, user_id, kind, body) VALUES (?,?,?,?)", [(int)$lid, (int)$uid, 'join', '']);
+    return live_comment_json(row("SELECT c.*, u.name, u.photo FROM live_comments c JOIN users u ON u.id=c.user_id WHERE c.id=?", [db()->lastInsertId()]));
+}
 function live_json($l, $me)
 {
     $h = row("SELECT * FROM users WHERE id=?", [(int)$l['host_id']]);
     return ['id' => (int)$l['id'], 'title' => $l['title'], 'status' => $l['status'], 'host' => $h ? card($h, $me) : null, 'host_id' => (int)$l['host_id'],
         'viewers' => live_viewer_count($l['id']), 'hearts' => (int)$l['hearts'], 'peak' => (int)$l['peak'], 'started_at' => iso($l['started_at']),
-        'is_host' => $me && (int)$me['id'] === (int)$l['host_id'], 'end_reason' => $l['end_reason']];
+        'is_host' => $me && (int)$me['id'] === (int)$l['host_id'], 'end_reason' => $l['end_reason'], 'mode' => $l['mode'] ?? 'p2p'];
 }
 function live_for($id, $me, $mustBeLive = true)
 {
@@ -436,7 +512,68 @@ function sync_bump($uids, $kind)
         if ($uid <= 0 || isset($seen[$uid . $kind])) continue;
         $seen[$uid . $kind] = true;
         try { q("INSERT INTO sync_events (user_id, kind) VALUES (?,?)", [$uid, substr($kind, 0, 20)]); } catch (Throwable $e) {}
+        rt_queue($uid, $kind);
     }
+}
+/* ---------------- WEBSOCKET (Centrifugo) ----------------
+ * When RT_* is set, each change is also pushed down the member's open WebSocket ("something changed, sync
+ * now"), so the app no longer has to ask every few seconds. Messages are sent in one batch after the reply. */
+function rt_on() { return RT_WS_URL !== '' && RT_API_URL !== '' && RT_API_KEY !== '' && RT_TOKEN_SECRET !== ''; }
+function rt_channel($uid) { return 'user' . (int)$uid; }
+function rt_queue($uid, $kind)
+{
+    global $ZRT;
+    if (!rt_on()) return;
+    if (!is_array($ZRT)) { $ZRT = []; defer_job('rt_flush'); }
+    $ZRT[(int)$uid][$kind] = true;
+}
+function rt_flush()
+{
+    global $ZRT;
+    if (!$ZRT) return;
+    $cmds = [];
+    foreach ($ZRT as $uid => $kinds) $cmds[] = ['publish' => ['channel' => rt_channel($uid), 'data' => ['kinds' => array_keys($kinds)]]];
+    $ZRT = [];
+    foreach (array_chunk($cmds, 500) as $chunk) rt_api('batch', ['commands' => $chunk, 'parallel' => true]);
+}
+function rt_api($method, $body)
+{
+    $ch = curl_init(rtrim(RT_API_URL, '/') . '/' . $method);
+    curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-API-Key: ' . RT_API_KEY], CURLOPT_CONNECTTIMEOUT => 2, CURLOPT_TIMEOUT => 5]);
+    $r = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+    if ($code !== 200) error_log('ZAVENTRA realtime: HTTP ' . $code . ' ' . substr((string)$r, 0, 200));
+    return $code === 200 ? json_decode((string)$r, true) : null;
+}
+function jwt_hs256($claims, $secret)
+{
+    $h = b64url(json_encode(['alg' => 'HS256', 'typ' => 'JWT']));
+    $p = b64url(json_encode($claims, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    return $h . '.' . $p . '.' . b64url(hash_hmac('sha256', $h . '.' . $p, $secret, true));
+}
+function jwt_hs256_verify($jwt, $secret)
+{
+    $p = explode('.', (string)$jwt);
+    if (count($p) !== 3) return null;
+    if (!hash_equals(b64url(hash_hmac('sha256', $p[0] . '.' . $p[1], $secret, true)), $p[2])) return null;
+    $c = json_decode(base64_decode(strtr($p[1], '-_', '+/')), true);
+    if (!is_array($c) || (isset($c['exp']) && $c['exp'] < time() - 30) || (isset($c['nbf']) && $c['nbf'] > time() + 30)) return null;
+    return $c;
+}
+/* Work that runs after the reply has gone back to the phone (WebSocket messages, live video commands). */
+function defer_job($fn)
+{
+    global $ZJOBS;
+    if (!is_array($ZJOBS)) {
+        $ZJOBS = [];
+        register_shutdown_function(function () {
+            global $ZJOBS;
+            if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
+            elseif (function_exists('litespeed_finish_request')) @litespeed_finish_request();
+            foreach ($ZJOBS as $j) { try { $j(); } catch (Throwable $e) { error_log('ZAVENTRA job: ' . $e->getMessage()); } }
+        });
+    }
+    $ZJOBS[] = $fn;
 }
 function notify($uid, $type, $from = null, $data = '') {
     $sk = ['like' => 'likes', 'superlike' => 'likes', 'match' => 'matches', 'automatch' => 'matches', 'follow' => 'follow', 'visit' => 'likes',
@@ -521,7 +658,9 @@ function compat($me, $u, $km = null)
 }
 
 /* ---------------- PUSH NOTIFICATIONS (Firebase Cloud Messaging, HTTP v1) ---------------- */
-function fcm_sa_file() { $f = FIREBASE_SERVICE_ACCOUNT_FILE !== '' ? FIREBASE_SERVICE_ACCOUNT_FILE : GOOGLE_SERVICE_ACCOUNT_FILE; return ($f !== '' && is_file($f)) ? $f : ''; }
+/* On the Contabo server the Google key files live in ZV_SECRETS; the same file name as in config.php is looked up there. */
+function sa_path($p) { if ($p === '' || is_file($p) || ZV_SECRETS === '') return $p; $alt = rtrim(ZV_SECRETS, '/') . '/' . basename($p); return is_file($alt) ? $alt : $p; }
+function fcm_sa_file() { $f = sa_path(FIREBASE_SERVICE_ACCOUNT_FILE !== '' ? FIREBASE_SERVICE_ACCOUNT_FILE : GOOGLE_SERVICE_ACCOUNT_FILE); return ($f !== '' && is_file($f)) ? $f : ''; }
 function fcm_configured() { return FIREBASE_PROJECT_ID !== '' && fcm_sa_file() !== '' && function_exists('curl_init'); }
 function fcm_http($method, $url, $headers = [], $body = null)
 {
@@ -1190,13 +1329,13 @@ function http_req($method, $url, $headers = [], $body = null)
     return [$code, json_decode((string)$res, true)];
 }
 function b64url($d) { return rtrim(strtr(base64_encode($d), '+/', '-_'), '='); }
-function gp_configured() { return GOOGLE_SERVICE_ACCOUNT_FILE !== '' && is_file(GOOGLE_SERVICE_ACCOUNT_FILE); }
+function gp_configured() { return GOOGLE_SERVICE_ACCOUNT_FILE !== '' && is_file(sa_path(GOOGLE_SERVICE_ACCOUNT_FILE)); }
 function gp_access_token()
 {
     $tok = val("SELECT v FROM settings WHERE k='gp_token'");
     $exp = (int)val("SELECT v FROM settings WHERE k='gp_token_exp'");
     if ($tok && $exp > time() + 120) return $tok;
-    $sa = json_decode((string)file_get_contents(GOOGLE_SERVICE_ACCOUNT_FILE), true);
+    $sa = json_decode((string)file_get_contents(sa_path(GOOGLE_SERVICE_ACCOUNT_FILE)), true);
     if (!is_array($sa) || empty($sa['private_key']) || empty($sa['client_email'])) throw new Exception('Invalid Google service account JSON file');
     $now = time();
     $jwt = b64url(json_encode(['alg' => 'RS256', 'typ' => 'JWT'])) . '.' . b64url(json_encode([
@@ -1327,7 +1466,7 @@ case 'config':
         'allow_registration' => setting('allow_registration', '1') === '1', 'options' => opts(), 'countries' => countries(), 'vibes' => vibes(),
         'dna_questions' => dna_questions(), 'spark' => ['date' => $d, 'question' => $qn],
         'free_daily_likes' => (int)setting('free_daily_likes', 25), 'free_message_limit' => (int)setting('free_message_limit', 4), 'moderation' => MODERATION_PROVIDER !== 'none' ? 'ai' : 'human',
-        'google_client_id' => GOOGLE_WEB_CLIENT_ID !== '' ? GOOGLE_WEB_CLIENT_ID : null,
+        'google_client_id' => GOOGLE_WEB_CLIENT_ID !== '' ? GOOGLE_WEB_CLIENT_ID : null, 'realtime' => rt_on(), 'live_mode' => lk_on() ? 'sfu' : 'p2p',
         'firebase' => (FIREBASE_PROJECT_ID !== '' && FIREBASE_API_KEY !== '' && FIREBASE_APP_ID !== '' && FIREBASE_SENDER_ID !== '')
             ? ['project_id' => FIREBASE_PROJECT_ID, 'api_key' => FIREBASE_API_KEY, 'app_id' => FIREBASE_APP_ID, 'sender_id' => FIREBASE_SENDER_ID] : null]);
 
@@ -1827,14 +1966,17 @@ case 'live/list':
         . ($mid ? " AND l.host_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=$mid) AND l.host_id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id=$mid)" : '')
         . " ORDER BY (l.host_id IN (SELECT followed_id FROM follows WHERE follower_id=$mid)) DESC, l.peak DESC, l.id DESC LIMIT 30");
     $mine = $mid ? row("SELECT * FROM lives WHERE host_id=? AND status='live'", [$mid]) : null;
-    ok(['lives' => array_map(function ($l) use ($me) { return live_json($l, $me); }, $list), 'can_go_live' => premium($me), 'my_live' => $mine ? (int)$mine['id'] : null, 'max_viewers' => (int)LIVE_MAX_VIEWERS]);
+    ok(['lives' => array_map(function ($l) use ($me) { return live_json($l, $me); }, $list), 'can_go_live' => premium($me), 'my_live' => $mine ? (int)$mine['id'] : null,
+        'max_viewers' => lk_on() ? (int)LIVE_MAX_VIEWERS_SFU : (int)LIVE_MAX_VIEWERS, 'mode' => lk_on() ? 'sfu' : 'p2p']);
 
 case 'live/start':
     $me = auth_user(); live_expire();
     if (!premium($me)) fail('Going live is for members with an active subscription. Watching lives is free.', 402, ['code' => 'premium']);
     $title = mb_substr(trim(preg_replace('/\s+/', ' ', strip_tags((string)inp('title', '')))), 0, 80);
-    q("UPDATE lives SET status='ended', ended_at=NOW(), end_reason='restart' WHERE host_id=? AND status='live'", [$me['id']]);
-    q("INSERT INTO lives (host_id, title, beat_at) VALUES (?,?,NOW())", [$me['id'], $title]);
+    foreach (rows("SELECT id FROM lives WHERE host_id=? AND status='live'", [$me['id']]) as $old) {
+        q("UPDATE lives SET status='ended', ended_at=NOW(), end_reason='restart' WHERE id=?", [$old['id']]); live_closed($old['id'], 'restart');
+    }
+    q("INSERT INTO lives (host_id, title, beat_at, mode) VALUES (?,?,NOW(),?)", [$me['id'], $title, lk_on() ? 'sfu' : 'p2p']);
     $lid = (int)db()->lastInsertId();
     // tell followers (at most once every 3 hours per host)
     $recent = (int)val("SELECT COUNT(*) FROM lives WHERE host_id=? AND id<>? AND started_at > NOW() - INTERVAL 3 HOUR", [$me['id'], $lid]);
@@ -1843,23 +1985,28 @@ case 'live/start':
         sync_bump($fol, 'live');
         foreach ($fol as $f) push_user($f, '🔴 ' . $me['name'] . ' is live', $title !== '' ? $title : 'Tap to watch now.', ['type' => 'live', 'from' => (string)$me['id'], 'live' => (string)$lid]); // queued, sent after the reply
     }
-    ok(['live' => live_json(row("SELECT * FROM lives WHERE id=?", [$lid]), $me), 'ice' => ice_servers($me['id']), 'max_viewers' => (int)LIVE_MAX_VIEWERS]);
+    $lv = row("SELECT * FROM lives WHERE id=?", [$lid]);
+    ok(['live' => live_json($lv, $me), 'ice' => ice_servers($me['id']), 'max_viewers' => lk_on() ? (int)LIVE_MAX_VIEWERS_SFU : (int)LIVE_MAX_VIEWERS,
+        'lk' => $lv['mode'] === 'sfu' ? lk_join($lv, $me, true) : null]);
 
 case 'live/join':
     $me = auth_user(); live_expire();
     $l = live_for(inp_int('id'), $me);
     if ((int)$l['host_id'] === (int)$me['id']) fail('This is your own live.', 409, ['code' => 'own_live']);
+    $sfu = $l['mode'] === 'sfu' && lk_on();
+    $cap = $sfu ? (int)LIVE_MAX_VIEWERS_SFU : (int)LIVE_MAX_VIEWERS;
     $already = row("SELECT * FROM live_viewers WHERE live_id=? AND user_id=?", [$l['id'], $me['id']]);
-    if ((!$already || $already['left_at']) && live_viewer_count($l['id']) >= (int)LIVE_MAX_VIEWERS) fail('This live is full right now. Try again in a moment.', 409, ['code' => 'live_full']);
+    if ($cap > 0 && (!$already || $already['left_at']) && live_viewer_count($l['id']) >= $cap) fail('This live is full right now. Try again in a moment.', 409, ['code' => 'live_full']);
     q("INSERT INTO live_viewers (live_id, user_id, seen_at) VALUES (?,?,NOW()) ON DUPLICATE KEY UPDATE left_at=NULL, seen_at=NOW()", [$l['id'], $me['id']]);
     $n = live_viewer_count($l['id']);
-    q("UPDATE lives SET peak=GREATEST(peak, ?) WHERE id=?", [$n, $l['id']]);
-    if (!$already || $already['left_at']) q("INSERT INTO live_comments (live_id, user_id, kind, body) VALUES (?,?,?,?)", [$l['id'], $me['id'], 'join', '']);
-    // ask the host's phone to send this viewer an offer
-    q("INSERT INTO live_signals (live_id, from_id, to_id, kind, payload) VALUES (?,?,?,?,?)", [$l['id'], $me['id'], $l['host_id'], 'join', '{}']);
+    q("UPDATE lives SET peak=GREATEST(peak, ?), viewers=? WHERE id=?", [$n, $n, $l['id']]);
+    if (!$already || $already['left_at']) { $jl = live_join_line($l['id'], $me['id']); if ($jl && $sfu) lk_send($l['id'], ['t' => 'c', 'c' => $jl]); }
+    // phone-to-phone: ask the host's phone to send this viewer an offer
+    if (!$sfu) q("INSERT INTO live_signals (live_id, from_id, to_id, kind, payload) VALUES (?,?,?,?,?)", [$l['id'], $me['id'], $l['host_id'], 'join', '{}']);
     $cm = rows("SELECT c.*, u.name, u.photo FROM live_comments c JOIN users u ON u.id=c.user_id WHERE c.live_id=? ORDER BY c.id DESC LIMIT 30", [$l['id']]);
-    ok(['live' => live_json(row("SELECT * FROM lives WHERE id=?", [$l['id']]), $me), 'ice' => ice_servers($me['id']), 'comments' => array_map('live_comment_json', array_reverse($cm)),
-        'after' => (int)val("SELECT COALESCE(MAX(id),0) FROM live_signals WHERE live_id=?", [$l['id']]) - 1]);
+    $lv = row("SELECT * FROM lives WHERE id=?", [$l['id']]);
+    ok(['live' => live_json($lv, $me), 'ice' => ice_servers($me['id']), 'comments' => array_map('live_comment_json', array_reverse($cm)),
+        'after' => (int)val("SELECT COALESCE(MAX(id),0) FROM live_signals WHERE live_id=?", [$l['id']]) - 1, 'lk' => $sfu ? lk_join($lv, $me, false) : null]);
 
 case 'live/signal':
     // offer / answer / ice between the host and one viewer (?to=<user id>)
@@ -1887,6 +2034,8 @@ case 'live/poll':
     if ($l['status'] === 'live') {
         if ($host) q("UPDATE lives SET beat_at=NOW() WHERE id=?", [$l['id']]);
         else q("UPDATE live_viewers SET seen_at=NOW() WHERE live_id=? AND user_id=? AND left_at IS NULL", [$l['id'], $me['id']]);
+        // on the live server the host's check-in (every few seconds) also sends the viewer and heart counts to everyone
+        if ($host && $l['mode'] === 'sfu') { $vc = live_viewer_count($l['id']); q("UPDATE lives SET viewers=?, peak=GREATEST(peak, ?) WHERE id=?", [$vc, $vc, $l['id']]); lk_send($l['id'], ['t' => 's', 'viewers' => $vc, 'hearts' => (int)$l['hearts']]); }
     }
     $sig = rows("SELECT id, from_id, kind, payload FROM live_signals WHERE live_id=? AND to_id=? AND id>? ORDER BY id ASC LIMIT 120", [$l['id'], $me['id'], inp_int('after')]);
     $cm = rows("SELECT c.*, u.name, u.photo FROM live_comments c JOIN users u ON u.id=c.user_id WHERE c.live_id=? AND c.id>? ORDER BY c.id ASC LIMIT 60", [$l['id'], inp_int('cafter')]);
@@ -1904,25 +2053,30 @@ case 'live/comment':
     if (!$host && !val("SELECT 1 FROM live_viewers WHERE live_id=? AND user_id=? AND left_at IS NULL", [$l['id'], $me['id']])) fail('Join the live first.', 409);
     if (val("SELECT 1 FROM live_comments WHERE live_id=? AND user_id=? AND kind='text' AND created_at > NOW() - INTERVAL 2 SECOND", [$l['id'], $me['id']])) fail('Slow down a little 🙂', 429, ['code' => 'slow']);
     q("INSERT INTO live_comments (live_id, user_id, kind, body) VALUES (?,?,?,?)", [$l['id'], $me['id'], 'text', $body]);
-    ok(['comment' => live_comment_json(row("SELECT c.*, u.name, u.photo FROM live_comments c JOIN users u ON u.id=c.user_id WHERE c.id=?", [db()->lastInsertId()]))]);
+    $cj = live_comment_json(row("SELECT c.*, u.name, u.photo FROM live_comments c JOIN users u ON u.id=c.user_id WHERE c.id=?", [db()->lastInsertId()]));
+    if ($l['mode'] === 'sfu') lk_send($l['id'], ['t' => 'c', 'c' => $cj]);
+    ok(['comment' => $cj]);
 
 case 'live/heart':
     $me = auth_user(); $l = live_for(inp_int('id'), $me);
     q("UPDATE lives SET hearts=hearts+1 WHERE id=?", [$l['id']]);
-    if (!val("SELECT 1 FROM live_comments WHERE live_id=? AND user_id=? AND kind='heart' AND created_at > NOW() - INTERVAL 3 SECOND", [$l['id'], $me['id']]))
+    $hn = (int)val("SELECT hearts FROM lives WHERE id=?", [$l['id']]);
+    if (!val("SELECT 1 FROM live_comments WHERE live_id=? AND user_id=? AND kind='heart' AND created_at > NOW() - INTERVAL 3 SECOND", [$l['id'], $me['id']])) {
         q("INSERT INTO live_comments (live_id, user_id, kind, body) VALUES (?,?,?,?)", [$l['id'], $me['id'], 'heart', '❤️']);
-    ok(['hearts' => (int)val("SELECT hearts FROM lives WHERE id=?", [$l['id']])]);
+        if ($l['mode'] === 'sfu') lk_send($l['id'], ['t' => 'h', 'hearts' => $hn, 'user_id' => (int)$me['id']]); // at most one per viewer every 3 seconds
+    }
+    ok(['hearts' => $hn]);
 
 case 'live/leave':
     $me = auth_user(); $l = live_for(inp_int('id'), $me, false);
     q("UPDATE live_viewers SET left_at=NOW() WHERE live_id=? AND user_id=? AND left_at IS NULL", [$l['id'], $me['id']]);
-    if ($l['status'] === 'live') q("INSERT INTO live_signals (live_id, from_id, to_id, kind, payload) VALUES (?,?,?,?,?)", [$l['id'], $me['id'], $l['host_id'], 'leave', '{}']);
+    if ($l['status'] === 'live' && $l['mode'] !== 'sfu') q("INSERT INTO live_signals (live_id, from_id, to_id, kind, payload) VALUES (?,?,?,?,?)", [$l['id'], $me['id'], $l['host_id'], 'leave', '{}']);
     ok([]);
 
 case 'live/end':
     $me = auth_user(); $l = live_for(inp_int('id'), $me, false);
     if ((int)$l['host_id'] !== (int)$me['id']) fail('Only the host can end this live.', 403);
-    if ($l['status'] === 'live') q("UPDATE lives SET status='ended', ended_at=NOW(), end_reason='host' WHERE id=?", [$l['id']]);
+    if ($l['status'] === 'live') { q("UPDATE lives SET status='ended', ended_at=NOW(), end_reason='host' WHERE id=?", [$l['id']]); live_closed($l['id'], 'host'); }
     $l = row("SELECT * FROM lives WHERE id=?", [$l['id']]);
     ok(['live' => live_json($l, $me), 'duration' => max(0, strtotime((string)$l['ended_at']) - strtotime($l['started_at']))]);
 
@@ -1939,8 +2093,35 @@ case 'live/violation':
     $S = safety_settings();
     $min = $kind === 'nsfw' ? $S['nsfw'] : ($kind === 'KNOWN_IMAGE' ? 0.5 : $S['parts']);
     if ($score < $min - 0.001) fail('Score too low.', 422);
-    if ($l['status'] === 'live') q("UPDATE lives SET status='ended', ended_at=NOW(), end_reason='safety' WHERE id=?", [$l['id']]);
+    if ($l['status'] === 'live') { q("UPDATE lives SET status='ended', ended_at=NOW(), end_reason='safety' WHERE id=?", [$l['id']]); live_closed($l['id'], 'safety'); }
     ok(safety_punish($me, (int)$l['host_id'], $who === 'self' ? 'self' : 'peer', $kind, $score, 'live #' . (int)$l['id'], 'live stream'));
+
+case 'live/webhook':
+    // LiveKit tells us who joined / left a live room. Signed with the live server key (sha256 of the body).
+    if (!lk_on()) fail('Not enabled.', 404);
+    $raw = (string)file_get_contents('php://input');
+    $auth = preg_replace('/^Bearer\s+/i', '', (string)($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? ''));
+    $cl = jwt_hs256_verify($auth, LIVEKIT_API_SECRET);
+    if (!$cl || ($cl['iss'] ?? '') !== LIVEKIT_API_KEY || !hash_equals((string)($cl['sha256'] ?? ''), base64_encode(hash('sha256', $raw, true)))) fail('Bad signature.', 401);
+    $ev = json_decode($raw, true) ?: [];
+    $room = (string)($ev['room']['name'] ?? '');
+    if (!preg_match('/^zav-live-(\d+)$/', $room, $mm)) ok([]);
+    $lv = row("SELECT * FROM lives WHERE id=?", [(int)$mm[1]]);
+    if (!$lv) ok([]);
+    $who = (int)preg_replace('/\D/', '', (string)($ev['participant']['identity'] ?? ''));
+    $event = (string)($ev['event'] ?? '');
+    if ($who && $who !== (int)$lv['host_id']) {
+        if ($event === 'participant_joined' && $lv['status'] === 'live') q("UPDATE live_viewers SET left_at=NULL, seen_at=NOW() WHERE live_id=? AND user_id=?", [$lv['id'], $who]);
+        if ($event === 'participant_left') q("UPDATE live_viewers SET left_at=NOW() WHERE live_id=? AND user_id=? AND left_at IS NULL", [$lv['id'], $who]);
+    }
+    if ($event === 'room_finished' && $lv['status'] === 'live') { q("UPDATE lives SET status='ended', ended_at=NOW(), end_reason='timeout' WHERE id=?", [$lv['id']]); q("UPDATE live_viewers SET left_at=NOW() WHERE live_id=? AND left_at IS NULL", [$lv['id']]); }
+    ok([]);
+
+case 'rt/token':
+    // WebSocket ticket for the real-time server: the member only receives their own channel.
+    $me = auth_user();
+    if (!rt_on()) ok(['enabled' => false]);
+    ok(['enabled' => true, 'url' => RT_WS_URL, 'token' => jwt_hs256(['sub' => (string)$me['id'], 'exp' => time() + 86400, 'channels' => [rt_channel($me['id'])]], RT_TOKEN_SECRET), 'channel' => rt_channel($me['id'])]);
 
 case 'call/signal':
     // WebRTC offer / answer / ICE candidates. Several can be sent in one request.

@@ -165,6 +165,7 @@
 "Could not load the quiz.": "কুইজ লোড করা যায়নি।",
 "Could not open Google Play checkout. Please try again.": "Google Play পেমেন্ট খোলা যায়নি। আবার চেষ্টা করুন।",
 "Could not reach ZAVENTRA. Please try again.": "ZAVENTRA-তে পৌঁছানো যায়নি। আবার চেষ্টা করুন।",
+"Could not reach the live server. Please try again.": "লাইভ সার্ভারে পৌঁছানো যায়নি। আবার চেষ্টা করুন।",
 "Could not start the call": "কল শুরু করা যায়নি",
 "Country": "দেশ",
 "Country: All": "দেশ: সব",

@@ -165,6 +165,7 @@
 "Could not load the quiz.": "Не удалось загрузить тест.",
 "Could not open Google Play checkout. Please try again.": "Не удалось открыть оплату Google Play. Попробуйте ещё раз.",
 "Could not reach ZAVENTRA. Please try again.": "Не удалось подключиться к ZAVENTRA. Попробуйте ещё раз.",
+"Could not reach the live server. Please try again.": "Не удалось подключиться к серверу эфира. Попробуйте ещё раз.",
 "Could not start the call": "Не удалось начать звонок",
 "Country": "Страна",
 "Country: All": "Страна: все",

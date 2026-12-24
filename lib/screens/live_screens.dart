@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
@@ -21,10 +22,24 @@ import '../ui/widgets.dart';
 import 'profile_screen.dart';
 
 /* =====================================================================
- *  LIVE STREAMS — same technology as video calls (WebRTC + server polling).
- *  The host's phone sends its camera straight to each viewer. Going live
- *  needs an active subscription; watching and commenting are free.
+ *  LIVE STREAMS — WebRTC, like video calls. Two ways, chosen by the server:
+ *  • Live video server (LiveKit, "sfu"): the host's phone sends ONE stream in
+ *    three qualities; the server gives each viewer the quality their network
+ *    can take. No viewer limit. Comments / hearts / counts arrive as room
+ *    messages, so viewers never poll.
+ *  • Phone to phone ("p2p", fallback): the host's phone sends a copy to each
+ *    viewer; small audiences only.
+ *  Going live needs an active subscription; watching and commenting are free.
  * ===================================================================== */
+
+/// Messages the API sends into a live room: c = comment, h = hearts, s = stats, end.
+Map<String, dynamic>? _lkMessage(List<int> data) {
+  try {
+    return asMap(jsonDecode(utf8.decode(data)));
+  } catch (_) {
+    return null;
+  }
+}
 
 Future<bool> _camMic() async {
   final res = await [Permission.camera, Permission.microphone].request();
@@ -368,15 +383,38 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
   Timer? _pollT, _flushT, _clockT, _guardT;
   bool _polling = false, _guardBusy = false;
   final _guard = VideoGuard();
+  // live video server
+  bool _sfu = false;
+  lk.Room? _room;
+  lk.EventsListener<lk.RoomEvent>? _roomL;
+  lk.LocalVideoTrack? _lkVideo;
+  lk.LocalAudioTrack? _lkAudio;
 
   @override
   void initState() {
     super.initState();
+    _sfu = context.read<AppState>().config['live_mode'] == 'sfu';
     _init();
   }
 
   Future<void> _init() async {
     await _localR.initialize();
+    if (_sfu) {
+      try {
+        // HD camera: the live server makes the smaller copies for slow networks
+        _lkVideo = await lk.LocalVideoTrack.createCameraTrack(
+            const lk.CameraCaptureOptions(cameraPosition: lk.CameraPosition.front, params: lk.VideoParametersPresets.h720_169, maxFrameRate: 30));
+        _lkAudio = await lk.LocalAudioTrack.create(const lk.AudioCaptureOptions());
+        _local = _lkVideo!.mediaStream;
+        _localR.srcObject = _local;
+        await Helper.setSpeakerphoneOn(true);
+      } catch (e) {
+        if (mounted) showSnack(context, tr('Allow the camera and microphone to go live.'), error: true);
+      }
+      VideoGuard.warmUp();
+      if (mounted) setState(() {});
+      return;
+    }
     try {
       _local = await navigator.mediaDevices.getUserMedia({
         'audio': {'echoCancellation': true, 'noiseSuppression': true, 'autoGainControl': true},
@@ -400,9 +438,22 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
       _ice = asMapList(r['ice']);
       _liveId = asInt(asMap(r['live'])['id']);
       _since = DateTime.now();
-      Monitor.event('live_start', {});
-      _pollT = Timer.periodic(const Duration(milliseconds: 1000), (_) => _poll());
-      _flushT = Timer.periodic(const Duration(milliseconds: 400), (_) => _flush());
+      final lkInfo = asMap(r['lk']);
+      if (lkInfo.isNotEmpty && _lkVideo != null) {
+        if (!await _connectRoom(asStr(lkInfo['url']) ?? '', asStr(lkInfo['token']) ?? '')) {
+          await _finish(tr('Could not reach the live server. Please try again.'));
+          return;
+        }
+        _pollT = Timer.periodic(const Duration(seconds: 2), (_) => _poll()); // comments + counts; no signalling needed
+      } else {
+        if (_lkVideo != null) {
+          // the server switched to phone-to-phone: use our camera tracks directly
+          await _local!.addTrack(_lkAudio!.mediaStreamTrack);
+        }
+        _pollT = Timer.periodic(const Duration(milliseconds: 1000), (_) => _poll());
+        _flushT = Timer.periodic(const Duration(milliseconds: 400), (_) => _flush());
+      }
+      Monitor.event('live_start', {'mode': lkInfo.isNotEmpty ? 'sfu' : 'p2p'});
       _clockT = Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted) setState(() {});
       });
@@ -417,6 +468,47 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
       }
     } finally {
       if (mounted) setState(() => _starting = false);
+    }
+  }
+
+  Future<bool> _connectRoom(String url, String token) async {
+    try {
+      final room = lk.Room(
+        roomOptions: const lk.RoomOptions(
+          dynacast: true,
+          defaultVideoPublishOptions: lk.VideoPublishOptions(simulcast: true, videoEncoding: lk.VideoEncoding(maxFramerate: 30, maxBitrate: 1700000)),
+        ),
+      );
+      _roomL = room.createListener()
+        ..on<lk.RoomDisconnectedEvent>((_) {
+          if (!_ended) _finish(tr('Your live has ended.'));
+        });
+      await room.connect(url, token);
+      await room.localParticipant!.publishVideoTrack(_lkVideo!);
+      await room.localParticipant!.publishAudioTrack(_lkAudio!);
+      _room = room;
+      return true;
+    } catch (e) {
+      Monitor.event('live_server_error', {'e': e.toString().substring(0, min(120, e.toString().length))});
+      return false;
+    }
+  }
+
+  Future<void> _closeRoom() async {
+    final room = _room;
+    _room = null;
+    await _roomL?.dispose();
+    _roomL = null;
+    if (room != null) {
+      try {
+        await room.disconnect();
+        await room.dispose();
+      } catch (_) {}
+    }
+    for (final t in [_lkVideo, _lkAudio]) {
+      try {
+        await t?.stop();
+      } catch (_) {}
     }
   }
 
@@ -574,8 +666,12 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
   }
 
   void _toggleMic() {
-    for (final t in _local?.getAudioTracks() ?? <MediaStreamTrack>[]) {
-      t.enabled = !_mic;
+    if (_lkAudio != null && _room != null) {
+      _mic ? _lkAudio!.mute(stopOnMute: false) : _lkAudio!.unmute(stopOnMute: false);
+    } else {
+      for (final t in _local?.getAudioTracks() ?? <MediaStreamTrack>[]) {
+        t.enabled = !_mic;
+      }
     }
     setState(() => _mic = !_mic);
   }
@@ -598,6 +694,7 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
       } catch (_) {}
     }
     _pcs.clear();
+    await _closeRoom();
     if (!mounted) return;
     setState(() {});
     if (_liveId != null) {
@@ -639,10 +736,14 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
     for (final v in _pcs.values) {
       v.pc.close();
     }
-    for (final t in _local?.getTracks() ?? <MediaStreamTrack>[]) {
-      t.stop();
+    if (_sfu) {
+      _closeRoom();
+    } else {
+      for (final t in _local?.getTracks() ?? <MediaStreamTrack>[]) {
+        t.stop();
+      }
+      _local?.dispose();
     }
-    _local?.dispose();
     _localR.dispose();
     _title.dispose();
     _comment.dispose();
@@ -780,12 +881,81 @@ class _LiveWatchScreenState extends State<LiveWatchScreen> {
   Timer? _pollT, _flushT, _guardT, _retryT;
   bool _polling = false, _guardBusy = false;
   final _guard = VideoGuard();
+  // live video server
+  lk.Room? _room;
+  lk.EventsListener<lk.RoomEvent>? _roomL;
+  final _seen = <int>{};
+  int _hostId = 0;
 
   @override
   void initState() {
     super.initState();
     _host = widget.host;
     _join();
+  }
+
+  void _addComments(Iterable<_Comment> cm) {
+    final fresh = cm.where((c) => c.id == 0 || _seen.add(c.id)).toList();
+    if (fresh.isEmpty || !mounted) return;
+    setState(() {
+      _comments.addAll(fresh);
+      if (_comments.length > 200) _comments.removeRange(0, _comments.length - 200);
+    });
+  }
+
+  Future<void> _connectRoom(String url, String token) async {
+    final room = lk.Room(roomOptions: const lk.RoomOptions(dynacast: true));
+    _roomL = room.createListener()
+      ..on<lk.TrackSubscribedEvent>((e) {
+        if (e.track is lk.VideoTrack) {
+          _remoteR.srcObject = e.track.mediaStream;
+          if (mounted) setState(() => _video = true);
+        }
+      })
+      ..on<lk.TrackUnsubscribedEvent>((e) {
+        if (e.track is lk.VideoTrack && mounted) setState(() => _video = false);
+      })
+      ..on<lk.DataReceivedEvent>((e) {
+        final m = _lkMessage(e.data);
+        if (m == null) return;
+        switch (asStr(m['t'])) {
+          case 'c':
+            _addComments([_Comment(asMap(m['c']))]);
+          case 'h':
+            if (mounted && asInt(m['user_id']) != context.read<AppState>().user?['id']) setState(() => _hearts = max(_hearts, asInt(m['hearts']) ?? _hearts));
+          case 's':
+            if (mounted) {
+              setState(() {
+                _viewers = asInt(m['viewers']) ?? _viewers;
+                _hearts = max(_hearts, asInt(m['hearts']) ?? _hearts);
+              });
+            }
+          case 'end':
+            _stop(asStr(m['reason']) == 'safety' ? tr('This live was stopped for safety.') : tr('This live has ended.'));
+        }
+      })
+      ..on<lk.ParticipantDisconnectedEvent>((e) {
+        // the host dropped: if they don't come back, the server ends the live within 30 seconds
+        if (e.participant.identity == 'u$_hostId') Future.delayed(const Duration(seconds: 35), () => _poll());
+      })
+      ..on<lk.RoomDisconnectedEvent>((_) {
+        if (!_ended) _poll();
+      });
+    _room = room;
+    await room.connect(url, token);
+  }
+
+  Future<void> _closeRoom() async {
+    final room = _room;
+    _room = null;
+    await _roomL?.dispose();
+    _roomL = null;
+    if (room != null) {
+      try {
+        await room.disconnect();
+        await room.dispose();
+      } catch (_) {}
+    }
   }
 
   Future<void> _join() async {
@@ -798,6 +968,7 @@ class _LiveWatchScreenState extends State<LiveWatchScreen> {
       final cm = asMapList(r['comments']).map(_Comment.new).toList();
       if (cm.isNotEmpty) _cafter = cm.last.id;
       if (!mounted) return;
+      _hostId = asInt(l['host_id']) ?? 0;
       setState(() {
         _joined = true;
         _host = Member(asMap(l['host']));
@@ -805,10 +976,23 @@ class _LiveWatchScreenState extends State<LiveWatchScreen> {
         _viewers = asInt(l['viewers']) ?? 0;
         _hearts = asInt(l['hearts']) ?? 0;
         _following = asBool(asMap(l['host'])['following']);
-        _comments.addAll(cm);
       });
+      _addComments(cm);
       await Helper.setSpeakerphoneOn(true).catchError((_) {});
       VideoGuard.warmUp();
+      final lkInfo = asMap(r['lk']);
+      if (lkInfo.isNotEmpty) {
+        // live video server: picture, comments and counts all come through the room
+        try {
+          await _connectRoom(asStr(lkInfo['url']) ?? '', asStr(lkInfo['token']) ?? '');
+        } catch (_) {
+          _stop(tr('Could not reach the live server. Please try again.'));
+          return;
+        }
+        _guardT = Timer.periodic(const Duration(milliseconds: 1500), (_) => _guardTick());
+        Monitor.event('live_watch', {'mode': 'sfu'});
+        return;
+      }
       _pollT = Timer.periodic(const Duration(milliseconds: 1000), (_) => _poll());
       _flushT = Timer.periodic(const Duration(milliseconds: 400), (_) => _flush());
       _guardT = Timer.periodic(const Duration(milliseconds: 1500), (_) => _guardTick());
@@ -893,12 +1077,21 @@ class _LiveWatchScreenState extends State<LiveWatchScreen> {
       }
       final cm = asMapList(r['comments']).map(_Comment.new).toList();
       if (cm.isNotEmpty) _cafter = cm.last.id;
+      _addComments(cm);
       if (mounted) {
         setState(() {
-          _comments.addAll(cm);
           _viewers = asInt(l['viewers']) ?? _viewers;
           _hearts = asInt(l['hearts']) ?? _hearts;
         });
+      }
+      // still live but the room connection dropped: connect again
+      if (_room != null && _room!.connectionState == lk.ConnectionState.disconnected && !_ended) {
+        final again = await Api.post('live/join', {'id': widget.liveId});
+        final info = asMap(again['lk']);
+        if (info.isNotEmpty) {
+          await _closeRoom();
+          await _connectRoom(asStr(info['url']) ?? '', asStr(info['token']) ?? '');
+        }
       }
     } on ApiException catch (e) {
       if (e.code == 'live_over') _stop(tr('This live has ended.'));
@@ -941,6 +1134,7 @@ class _LiveWatchScreenState extends State<LiveWatchScreen> {
     }
     _pc?.close();
     _pc = null;
+    _closeRoom();
     if (mounted) setState(() => _endText = text);
   }
 
@@ -949,8 +1143,12 @@ class _LiveWatchScreenState extends State<LiveWatchScreen> {
     if (t.isEmpty || _ended) return;
     _comment.clear();
     try {
-      await Api.post('live/comment', {'id': widget.liveId, 'body': t});
-      _poll();
+      final r = await Api.post('live/comment', {'id': widget.liveId, 'body': t});
+      if (_room != null) {
+        _addComments([_Comment(asMap(r['comment']))]); // shown at once; the room copy is skipped as a duplicate
+      } else {
+        _poll();
+      }
     } on ApiException catch (e) {
       if (mounted) showSnack(context, e.message, error: true);
     }
@@ -982,6 +1180,7 @@ class _LiveWatchScreenState extends State<LiveWatchScreen> {
     }
     if (_joined) Api.post('live/leave', {'id': widget.liveId}).catchError((_) => <String, dynamic>{});
     _pc?.close();
+    _closeRoom();
     _remoteR.dispose();
     _comment.dispose();
     Helper.setSpeakerphoneOn(false).catchError((_) {});

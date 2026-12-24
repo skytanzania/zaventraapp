@@ -165,6 +165,7 @@
 "Could not load the quiz.": "无法加载测试。",
 "Could not open Google Play checkout. Please try again.": "无法打开 Google Play 付款。请重试。",
 "Could not reach ZAVENTRA. Please try again.": "无法连接 ZAVENTRA。请重试。",
+"Could not reach the live server. Please try again.": "无法连接直播服务器，请重试。",
 "Could not start the call": "无法发起通话",
 "Country": "国家",
 "Country: All": "国家：全部",

@@ -10,11 +10,14 @@
 
 /* ---------------- CONFIGURATION ---------------- */
 // Credentials & moderation keys live in config.php (see config.sample.php) — never commit it.
-if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
+// On the ZAVENTRA server (Contabo) the installer writes config.server.php (database, live video, real-time); it wins over config.php.
+if (is_file(__DIR__ . '/config.server.php')) require __DIR__ . '/config.server.php';
+if (is_file(__DIR__ . '/config.php')) { if (defined('ZV_SERVER')) @include __DIR__ . '/config.php'; else require __DIR__ . '/config.php'; }
 foreach (['DB_HOST' => 'localhost', 'DB_NAME' => '', 'DB_USER' => '', 'DB_PASS' => '', 'SITE_URL' => '', 'MODERATION_PROVIDER' => 'none',
              'SIGHTENGINE_USER' => '', 'SIGHTENGINE_SECRET' => '', 'SAFETY_CONTACT_EMAIL' => '', 'OPENAI_API_KEY' => '', 'MODERATION_STRICT' => true,
              'GOOGLE_SERVICE_ACCOUNT_FILE' => '', 'GP_OAUTH_URL' => 'https://oauth2.googleapis.com/token', 'FIREBASE_PROJECT_ID' => '', 'FIREBASE_SERVICE_ACCOUNT_FILE' => '',
-             'FCM_API_BASE' => 'https://fcm.googleapis.com/v1', 'GOOGLE_WEB_CLIENT_ID' => '', 'GOOGLE_TOKENINFO_URL' => 'https://oauth2.googleapis.com/tokeninfo'] as $k => $v) {
+             'FCM_API_BASE' => 'https://fcm.googleapis.com/v1', 'GOOGLE_WEB_CLIENT_ID' => '', 'GOOGLE_TOKENINFO_URL' => 'https://oauth2.googleapis.com/tokeninfo',
+             'RT_WS_URL' => '', 'RT_API_URL' => '', 'RT_API_KEY' => '', 'RT_TOKEN_SECRET' => '', 'ZV_SECRETS' => ''] as $k => $v) {
     if (!defined($k)) define($k, $v);
 }
 define('APP_NAME', 'ZAVENTRA');
@@ -22,7 +25,7 @@ define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('UPLOAD_URL', 'uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 8);
-define('SCHEMA_REV', '2.8.0');
+define('SCHEMA_REV', '2.9.0');
 const AUTO_NUDITY_REASON = 'Nudity in a video call (auto-detected)';
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
 
@@ -110,7 +113,8 @@ function schema()
         'favorites' => ['cols' => ['id' => $id, 'user_id' => $uid, 'fav_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_fav (user_id, fav_id)']],
         'follows' => ['cols' => ['id' => $id, 'follower_id' => $uid, 'followed_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_follow (follower_id, followed_id)', 'KEY k_followed (followed_id)']],
         'lives' => ['cols' => ['id' => $id, 'host_id' => $uid, 'title' => "VARCHAR(80) NOT NULL DEFAULT ''", 'status' => "VARCHAR(10) NOT NULL DEFAULT 'live'", 'started_at' => $ts,
-            'beat_at' => "DATETIME NULL", 'ended_at' => "DATETIME NULL", 'end_reason' => "VARCHAR(20) NULL", 'peak' => "INT UNSIGNED NOT NULL DEFAULT 0", 'hearts' => "INT UNSIGNED NOT NULL DEFAULT 0"],
+            'beat_at' => "DATETIME NULL", 'ended_at' => "DATETIME NULL", 'end_reason' => "VARCHAR(20) NULL", 'peak' => "INT UNSIGNED NOT NULL DEFAULT 0", 'hearts' => "INT UNSIGNED NOT NULL DEFAULT 0",
+            'mode' => "VARCHAR(8) NOT NULL DEFAULT 'p2p'", 'viewers' => "INT UNSIGNED NOT NULL DEFAULT 0"],
             'idx' => ['KEY k_status (status, beat_at)', 'KEY k_host (host_id)']],
         'live_viewers' => ['cols' => ['id' => $id, 'live_id' => "INT UNSIGNED NOT NULL", 'user_id' => $uid, 'joined_at' => $ts, 'seen_at' => "DATETIME NULL", 'left_at' => "DATETIME NULL"],
             'idx' => ['UNIQUE KEY uq_lv (live_id, user_id)']],
@@ -422,7 +426,33 @@ function sync_bump($uids, $kind)
         if ($uid <= 0 || isset($seen[$uid . $kind])) continue;
         $seen[$uid . $kind] = true;
         try { q("INSERT INTO sync_events (user_id, kind) VALUES (?,?)", [$uid, substr($kind, 0, 20)]); } catch (Throwable $e) {}
+        rt_queue($uid, $kind);
     }
+}
+/* Also tell the member's app over its WebSocket (Centrifugo), in one batch after the page has been sent. */
+function rt_on() { return RT_WS_URL !== '' && RT_API_URL !== '' && RT_API_KEY !== '' && RT_TOKEN_SECRET !== ''; }
+function rt_queue($uid, $kind)
+{
+    global $ZRT;
+    if (!rt_on()) return;
+    if (!is_array($ZRT)) {
+        $ZRT = [];
+        register_shutdown_function(function () {
+            global $ZRT;
+            if (!$ZRT) return;
+            if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
+            $cmds = [];
+            foreach ($ZRT as $u => $kinds) $cmds[] = ['publish' => ['channel' => 'user' . (int)$u, 'data' => ['kinds' => array_keys($kinds)]]];
+            $ZRT = [];
+            foreach (array_chunk($cmds, 500) as $chunk) {
+                $ch = curl_init(rtrim(RT_API_URL, '/') . '/batch');
+                curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode(['commands' => $chunk, 'parallel' => true]), CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-API-Key: ' . RT_API_KEY], CURLOPT_CONNECTTIMEOUT => 2, CURLOPT_TIMEOUT => 5]);
+                curl_exec($ch); curl_close($ch);
+            }
+        });
+    }
+    $ZRT[(int)$uid][$kind] = true;
 }
 function notify($uid, $type, $from = null, $data = '')
 {
@@ -435,7 +465,8 @@ function notify($uid, $type, $from = null, $data = '')
 }
 
 /* ---------------- PUSH NOTIFICATIONS (Firebase Cloud Messaging, HTTP v1) ---------------- */
-function fcm_sa_file() { $f = FIREBASE_SERVICE_ACCOUNT_FILE !== '' ? FIREBASE_SERVICE_ACCOUNT_FILE : GOOGLE_SERVICE_ACCOUNT_FILE; return ($f !== '' && is_file($f)) ? $f : ''; }
+function sa_path($p) { if ($p === '' || is_file($p) || ZV_SECRETS === '') return $p; $alt = rtrim(ZV_SECRETS, '/') . '/' . basename($p); return is_file($alt) ? $alt : $p; }
+function fcm_sa_file() { $f = sa_path(FIREBASE_SERVICE_ACCOUNT_FILE !== '' ? FIREBASE_SERVICE_ACCOUNT_FILE : GOOGLE_SERVICE_ACCOUNT_FILE); return ($f !== '' && is_file($f)) ? $f : ''; }
 function fcm_configured() { return FIREBASE_PROJECT_ID !== '' && fcm_sa_file() !== '' && function_exists('curl_init'); }
 function fcm_http($method, $url, $headers = [], $body = null)
 {

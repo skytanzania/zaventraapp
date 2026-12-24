@@ -165,6 +165,7 @@
 "Could not load the quiz.": "No se pudo cargar el test.",
 "Could not open Google Play checkout. Please try again.": "No se pudo abrir el pago de Google Play. Inténtalo de nuevo.",
 "Could not reach ZAVENTRA. Please try again.": "No se pudo conectar con ZAVENTRA. Inténtalo de nuevo.",
+"Could not reach the live server. Please try again.": "No se pudo conectar con el servidor del directo. Inténtalo de nuevo.",
 "Could not start the call": "No se pudo iniciar la llamada",
 "Country": "País",
 "Country: All": "País: todos",

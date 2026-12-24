@@ -165,6 +165,7 @@
 "Could not load the quiz.": "診断を読み込めませんでした。",
 "Could not open Google Play checkout. Please try again.": "Google Playの決済を開けませんでした。もう一度お試しください。",
 "Could not reach ZAVENTRA. Please try again.": "ZAVENTRAに接続できませんでした。もう一度お試しください。",
+"Could not reach the live server. Please try again.": "ライブサーバーに接続できませんでした。もう一度お試しください。",
 "Could not start the call": "通話を開始できませんでした",
 "Country": "国",
 "Country: All": "国：すべて",
