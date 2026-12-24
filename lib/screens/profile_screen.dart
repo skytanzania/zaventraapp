@@ -609,25 +609,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
         child: Text(t, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: ZColors.ink)),
       );
 
-  Widget _detail(IconData icon, String label, String value) => Padding(
-        padding: EdgeInsets.only(bottom: 12),
-        child: Row(children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(color: ZColors.tint(Color(0xFFF6EFFC)), borderRadius: BorderRadius.circular(12)),
-            child: Icon(icon, color: ZColors.violet, size: 20),
-          ),
-          SizedBox(width: 12),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(tr(label), style: TextStyle(color: ZColors.muted, fontSize: 12, fontWeight: FontWeight.w600)),
-              Text(tr(value), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-            ]),
-          ),
-        ]),
-      );
-
   IconData _icon(String k) {
     switch (k) {
       case 'work':

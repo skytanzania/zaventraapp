@@ -311,7 +311,7 @@ class _CallScreenState extends State<CallScreen> {
             _blurWhy = why;
           });
           final v = _strike(_hitsPeer, j != null && j.ban ? j.kind : null);
-          if (v != null && j != null) return _violation('peer', j.score, v);
+          if (v != null && j != null) return await _violation('peer', j.score, v);
         }
       }
       // my own camera
@@ -323,7 +323,7 @@ class _CallScreenState extends State<CallScreen> {
           final warn = j != null || (_faceRequired && _tick > 2 && f.face < 0.3);
           if (mounted && warn != _selfWarn) setState(() => _selfWarn = warn);
           final v = _strike(_hitsSelf, j != null && j.ban ? j.kind : null);
-          if (v != null && j != null) return _violation('self', j.score, v);
+          if (v != null && j != null) return await _violation('self', j.score, v);
         }
       }
     } finally {

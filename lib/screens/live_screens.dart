@@ -594,7 +594,7 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
     try {
       final r = await Api.get('live/poll', {'id': _liveId, 'after': _after, 'cafter': _cafter});
       final l = asMap(r['live']);
-      if (asStr(l['status']) != 'live') return _finish(asStr(l['end_reason']) == 'safety' ? tr('Your live was stopped for safety.') : tr('Your live has ended.'));
+      if (asStr(l['status']) != 'live') return await _finish(asStr(l['end_reason']) == 'safety' ? tr('Your live was stopped for safety.') : tr('Your live has ended.'));
       for (final s in asMapList(r['signals'])) {
         _after = max(_after, asInt(s['id']) ?? 0);
         await _onSignal(s);
