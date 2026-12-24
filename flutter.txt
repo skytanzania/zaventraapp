@@ -1,0 +1,30 @@
+--------- beginning of main
+12-24 05:17:52.563  2931  3075 I flutter : [IMPORTANT:flutter/shell/platform/android/android_context_gl_impeller.cc(105)] Using the Impeller rendering backend (OpenGLES).
+12-24 05:17:55.857  2931  3329 I flutter : [IMPORTANT:flutter/shell/platform/android/android_context_gl_impeller.cc(105)] Using the Impeller rendering backend (OpenGLES).
+12-24 05:17:56.779  2931  2931 I flutter : ZAVENTRA startup: loading config
+12-24 05:17:57.592  2931  2931 I flutter : ZAVENTRA net 200 in 813ms r=config
+12-24 05:17:57.594  2931  2931 I flutter : ZAVENTRA net decoded ok=true keys=16
+12-24 05:17:57.596  2931  2931 I flutter : ZAVENTRA config reply received
+12-24 05:17:57.597  2931  2931 I flutter : ZAVENTRA config applied
+12-24 05:17:57.597  2931  2931 I flutter : ZAVENTRA startup: config loaded (true)
+12-24 05:17:57.597  2931  2931 I flutter : ZAVENTRA startup: ready (config true, user false)
+12-24 05:18:01.402  2931  2931 I flutter : ZAVENTRA tick 5s
+12-24 05:18:06.402  2931  2931 I flutter : ZAVENTRA tick 10s
+12-24 05:18:11.402  2931  2931 I flutter : ZAVENTRA tick 15s
+12-24 05:18:16.404  2931  2931 I flutter : ZAVENTRA tick 20s
+12-24 05:18:21.402  2931  2931 I flutter : ZAVENTRA tick 25s
+12-24 05:18:26.402  2931  2931 I flutter : ZAVENTRA tick 30s
+12-24 05:18:31.402  2931  2931 I flutter : ZAVENTRA tick 35s
+12-24 05:18:36.403  2931  2931 I flutter : ZAVENTRA tick 40s
+12-24 05:18:41.403  2931  2931 I flutter : ZAVENTRA tick 45s
+12-24 05:18:41.841  2931  2931 I flutter : ZAVENTRA net 200 in 438ms r=log%2Fevents
+12-24 05:18:41.841  2931  2931 I flutter : ZAVENTRA net decoded ok=true keys=2
+12-24 05:18:46.402  2931  2931 I flutter : ZAVENTRA tick 50s
+12-24 05:18:51.402  2931  2931 I flutter : ZAVENTRA tick 55s
+12-24 05:18:56.402  2931  2931 I flutter : ZAVENTRA tick 60s
+12-24 05:19:01.402  2931  2931 I flutter : ZAVENTRA tick 65s
+12-24 05:19:06.402  2931  2931 I flutter : ZAVENTRA tick 70s
+12-24 05:19:11.403  2931  2931 I flutter : ZAVENTRA tick 75s
+12-24 05:19:16.402  2931  2931 I flutter : ZAVENTRA tick 80s
+12-24 05:19:21.402  2931  2931 I flutter : ZAVENTRA tick 85s
+12-24 05:19:26.402  2931  2931 I flutter : ZAVENTRA tick 90s
