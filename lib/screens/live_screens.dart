@@ -635,9 +635,8 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
         } catch (_) {}
         await _finish(tr('Your live was stopped: nudity was detected on your camera.'));
         if (asStr(r['banned']) == 'me') {
-          final days = asInt(r['days']);
-          Future.delayed(const Duration(milliseconds: 1500), () => app.showBanned(asStr(r['action']) == 'suspended' && days != null
-              ? trf('Your account has been suspended for {0} days for showing nudity in a live stream. If it happens again, it will be banned.', [days])
+          Future.delayed(const Duration(milliseconds: 1500), () => app.showBanned(asStr(r['action']) == 'suspended'
+              ? tr('Your account has been suspended for showing nudity in a live stream. It stays suspended until an administrator reviews it.')
               : tr('Your account has been banned for showing nudity in a live stream.')));
         }
       }

@@ -372,33 +372,31 @@ function lift_suspension(&$u)
 function suspended_text($u)
 {
     if ($u['status'] === 'suspended' && !empty($u['suspended_until'])) return 'Your account is suspended until ' . date('j M Y, H:i', strtotime($u['suspended_until'])) . ' for breaking the video call rules.';
+    if ($u['status'] === 'suspended' && val("SELECT 1 FROM reports WHERE reported_id=? AND reason=? AND status<>'dismissed' LIMIT 1", [$u['id'], AUTO_NUDITY_REASON]))
+        return 'Your account is suspended for showing nudity or sexual content in a video call or live stream. It stays suspended until an administrator reviews it.';
     return 'Your account has been suspended.';
 }
 
-/* Suspend (first time) or ban (again / if admins chose so) after the on-device guard saw nudity.
- * $where: 'video call' or 'live stream'. Returns [banned => 'me'|'peer'|null, action, days]. */
+/* After the on-device guard saw nudity: the account is suspended with no end date, every time. It stays
+ * suspended until an administrator restores it (Admin → Members → Restore, or "Unban" on the report).
+ * $where: 'video call' or 'live stream'. Returns [banned => 'me'|'peer'|null, action, days (always null)]. */
 function safety_punish($me, $target, $who, $kind, $score, $tag, $where)
 {
-    $S = safety_settings();
     if (val("SELECT 1 FROM reports WHERE reported_id=? AND reason=? AND details LIKE ?", [$target, AUTO_NUDITY_REASON, '%' . $tag . ' %'])) return ['banned' => $who === 'self' ? 'me' : 'peer', 'action' => null, 'days' => null];
     // someone reporting other people's nudity many times: send it to a moderator instead of banning
     $flood = $who !== 'self' && (int)val("SELECT COUNT(*) FROM reports WHERE reporter_id=? AND reason=? AND created_at > NOW() - INTERVAL 30 DAY", [$me['id'], AUTO_NUDITY_REASON]) >= 3;
     $t = row("SELECT * FROM users WHERE id=?", [$target]);
     $ban = $t && $t['role'] !== 'admin' && !$flood;
-    $before = (int)val("SELECT COUNT(*) FROM reports WHERE reported_id=? AND reason=? AND status<>'dismissed'", [$target, AUTO_NUDITY_REASON]);
-    $action = ($S['first'] === 'ban' || $before > 0) ? 'banned' : 'suspended';
-    if ($ban) {
-        if ($action === 'banned') q("UPDATE users SET status='banned', suspended_until=NULL WHERE id=?", [$target]);
-        else q("UPDATE users SET status='suspended', suspended_until=DATE_ADD(NOW(), INTERVAL ? DAY) WHERE id=?", [$S['suspend_days'], $target]);
-    }
+    $action = 'suspended';
+    if ($ban) q("UPDATE users SET status='suspended', suspended_until=NULL WHERE id=? AND status<>'banned'", [$target]);
     $what = ['nsfw' => 'sexual content', 'KNOWN_IMAGE' => 'a known nudity picture', 'FEMALE_BREAST_EXPOSED' => 'exposed breasts', 'FEMALE_GENITALIA_EXPOSED' => 'exposed genitals',
         'MALE_GENITALIA_EXPOSED' => 'exposed genitals', 'BUTTOCKS_EXPOSED' => 'exposed buttocks', 'ANUS_EXPOSED' => 'exposed anus', 'BELLY_EXPOSED' => 'an exposed stomach', 'MALE_BREAST_EXPOSED' => 'a bare chest'][$kind] ?? 'nudity';
     q("INSERT INTO reports (reporter_id, reported_id, reason, details) VALUES (?,?,?,?)", [$me['id'], $target, AUTO_NUDITY_REASON,
         'Showed ' . $what . ' in a ' . $where . ' · seen on ' . ($who === 'self' ? 'their own camera by their app' : 'their video by another member\'s app') . ' · score ' . number_format($score, 2) . ' · ' . $tag . ' '
-        . ($ban ? ($action === 'banned' ? '· account banned automatically' : '· account suspended for ' . $S['suspend_days'] . ' days automatically') : ($flood ? '· not banned automatically (many reports from this member)' : '· not banned automatically (administrator account)') . ' — please review')
+        . ($ban ? '· account suspended automatically until an administrator restores it' : ($flood ? '· not banned automatically (many reports from this member)' : '· not banned automatically (administrator account)') . ' — please review')
         . '. Video frames are checked on the phone and never uploaded or stored.']);
-    foreach (rows("SELECT id FROM users WHERE role='admin'") as $ad) notify($ad['id'], 'system', $target, 'Member #' . $target . ($ban ? ' was ' . $action . ' automatically for' : ' was reported for') . ' ' . $what . ' in a ' . $where . '. Check Admin → Reports.');
-    return ['banned' => $ban ? ($who === 'self' ? 'me' : 'peer') : null, 'action' => $ban ? $action : null, 'days' => $ban && $action === 'suspended' ? $S['suspend_days'] : null];
+    foreach (rows("SELECT id FROM users WHERE role='admin'") as $ad) notify($ad['id'], 'system', $target, 'Member #' . $target . ($ban ? ' was suspended automatically (until you restore them) for' : ' was reported for') . ' ' . $what . ' in a ' . $where . '. Check Admin → Reports.');
+    return ['banned' => $ban ? ($who === 'self' ? 'me' : 'peer') : null, 'action' => $ban ? $action : null, 'days' => null];
 }
 
 /* ---------------- LIVE STREAMS ----------------

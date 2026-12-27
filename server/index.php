@@ -435,6 +435,8 @@ function lift_suspension(&$u)
 function suspended_text($u)
 {
     if ($u['status'] === 'suspended' && !empty($u['suspended_until'])) return 'Your account is suspended until ' . date('j M Y, H:i', strtotime($u['suspended_until'])) . ' for breaking the video call rules.';
+    if ($u['status'] === 'suspended' && val("SELECT 1 FROM reports WHERE reported_id=? AND reason=? AND status<>'dismissed' LIMIT 1", [$u['id'], AUTO_NUDITY_REASON]))
+        return 'Your account is suspended for showing nudity or sexual content in a video call or live stream. It stays suspended until an administrator reviews it.';
     return 'Your account has been suspended.';
 }
 
@@ -1541,7 +1543,10 @@ function act_admin_user($u)
     if ($id === (int)$u['id'] && in_array($op, ['ban', 'delete', 'remove_admin'], true)) { flash('You cannot do that to your own account.', 'error'); back(); }
     switch ($op) {
         case 'ban': q("UPDATE users SET status='banned' WHERE id=?", [$id]); flash($t['name'] . ' has been banned.'); break;
-        case 'unban': q("UPDATE users SET status='active' WHERE id=?", [$id]); flash($t['name'] . ' is active again.'); break;
+        case 'unban':
+            q("UPDATE users SET status='active', suspended_until=NULL WHERE id=?", [$id]);
+            if ($t['status'] === 'suspended') q("UPDATE reports SET status='resolved' WHERE reported_id=? AND reason=? AND status='open'", [$id, AUTO_NUDITY_REASON]);
+            flash($t['name'] . ' is active again.'); break;
         case 'verify': q("UPDATE users SET is_verified=1 WHERE id=?", [$id]); notify($id, 'verified'); flash('Member verified.'); break;
         case 'unverify': q("UPDATE users SET is_verified=0 WHERE id=?", [$id]); flash('Verification removed.'); break;
         case 'premium':
@@ -3321,10 +3326,11 @@ function page_admin()
 <?php
     } elseif ($tab === 'users') {
         $qq = mb_substr(trim((string)($_GET['q'] ?? '')), 0, 100);
-        $fl = in_array($_GET['f'] ?? '', ['banned', 'premium', 'verified', 'admin', 'online'], true) ? $_GET['f'] : '';
+        $fl = in_array($_GET['f'] ?? '', ['banned', 'suspended', 'premium', 'verified', 'admin', 'online'], true) ? $_GET['f'] : '';
         $w = "1"; $p = [];
         if ($qq !== '') { $w .= " AND (name LIKE ? OR email LIKE ? OR country LIKE ? OR city LIKE ?)"; $l = "%$qq%"; $p = [$l, $l, $l, $l]; if (ctype_digit($qq)) { $w = "id=?"; $p = [(int)$qq]; } }
         if ($fl === 'banned') $w .= " AND status='banned'";
+        if ($fl === 'suspended') $w .= " AND status='suspended'";
         if ($fl === 'premium') $w .= " AND premium_until>NOW()";
         if ($fl === 'verified') $w .= " AND is_verified=1";
         if ($fl === 'admin') $w .= " AND role='admin'";
@@ -3335,7 +3341,7 @@ function page_admin()
         ?>
   <form class="card filters-inline" method="get"><input type="hidden" name="page" value="admin"><input type="hidden" name="tab" value="users">
     <input type="search" name="q" value="<?= e($qq) ?>" placeholder="Search by name, email, country, city or ID">
-    <select name="f"><option value="">All members</option><?php foreach (['online' => 'Online now', 'premium' => 'Premium', 'verified' => 'Verified', 'banned' => 'Banned', 'admin' => 'Admins'] as $k => $v): ?><option value="<?= $k ?>"<?= $fl === $k ? ' selected' : '' ?>><?= $v ?></option><?php endforeach; ?></select>
+    <select name="f"><option value="">All members</option><?php foreach (['online' => 'Online now', 'premium' => 'Premium', 'verified' => 'Verified', 'suspended' => 'Suspended', 'banned' => 'Banned', 'admin' => 'Admins'] as $k => $v): ?><option value="<?= $k ?>"<?= $fl === $k ? ' selected' : '' ?>><?= $v ?></option><?php endforeach; ?></select>
     <button class="btn btn-primary">Filter</button><span class="muted small"><?= number_format($total) ?> found</span></form>
   <div class="card nopad mt"><div class="table-wrap"><table class="table">
     <thead><tr><th></th><th>Member</th><th>Info</th><th>Status</th><th>Joined / active</th><th>Actions</th></tr></thead><tbody>
@@ -3347,7 +3353,8 @@ function page_admin()
       <td><span class="status s-<?= e($r['status']) ?>"><?= e($r['status']) ?></span><?= $r['role'] === 'admin' ? ' <span class="status s-admin">admin</span>' : '' ?><?= $prem ? '<br><small class="gold">Premium → ' . e(date('M j, Y', strtotime($r['premium_until']))) . '</small>' : '' ?></td>
       <td><small><?= e(date('M j, Y', strtotime($r['created_at']))) ?><br><?= e(last_seen($r)) ?></small></td>
       <td class="acts">
-        <?= $r['status'] === 'active' ? $btn('admin_user', $r['id'], 'ban', '<i class="fa-solid fa-ban"></i> Ban', 'btn-danger', 'Ban ' . $r['name'] . '?') : $btn('admin_user', $r['id'], 'unban', 'Unban', 'btn-ok') ?>
+        <?= $r['status'] === 'active' ? $btn('admin_user', $r['id'], 'ban', '<i class="fa-solid fa-ban"></i> Ban', 'btn-danger', 'Ban ' . $r['name'] . '?')
+            : ($r['status'] === 'suspended' ? $btn('admin_user', $r['id'], 'unban', '<i class="fa-solid fa-rotate-left"></i> Restore', 'btn-ok', 'Restore ' . $r['name'] . '\'s account?') : $btn('admin_user', $r['id'], 'unban', 'Unban', 'btn-ok')) ?>
         <?= $r['is_verified'] ? $btn('admin_user', $r['id'], 'unverify', 'Unverify') : $btn('admin_user', $r['id'], 'verify', '<i class="fa-solid fa-circle-check"></i> Verify') ?>
         <?= $btn('admin_user', $r['id'], 'premium', '<i class="fa-solid fa-crown"></i> +Premium', 'btn-soft', '', '<input type="number" name="days" value="30" min="1" max="3650" class="mini-input" title="Days">') ?>
         <?= $prem ? $btn('admin_user', $r['id'], 'revoke_premium', 'Revoke', 'btn-ghost', 'Revoke Premium?') : '' ?>
@@ -3490,10 +3497,7 @@ function page_admin()
       <div class="field"><label>Bare stomach or bare chest on camera</label><select name="safety_belly">
         <option value="suspend"<?= $sel('belly', 'suspend') ?>>End the call and suspend the account</option>
         <option value="blur"<?= $sel('belly', 'blur') ?>>Blur that video until covered (no suspension)</option></select></div>
-      <div class="field"><label>First offence</label><select name="safety_first">
-        <option value="suspend"<?= $sel('first', 'suspend') ?>>Suspend for the days below, ban if it happens again</option>
-        <option value="ban"<?= $sel('first', 'ban') ?>>Ban at once</option></select></div>
-      <div class="field"><label>Suspension length (days)</label><input type="number" min="1" max="365" name="safety_suspend_days" value="<?= (int)$S['suspend_days'] ?>"></div>
+      <p class="small mb"><i class="fa-solid fa-user-lock"></i> <b>Nudity in a video call or live stream suspends the account with no end date.</b> It stays suspended until you restore it: <a href="?page=admin&tab=users&f=suspended">Members → Suspended → Restore</a>, or <i>Unban (false alarm)</i> on its report.</p>
       <p class="muted small mb">Always treated as nudity: exposed breasts, genitals, buttocks and anus, and sexual content. Exposed or covered, a face and clothed upper body are fine.</p>
       <button class="btn btn-primary"><i class="fa-solid fa-floppy-disk"></i> Save rules</button>
     </form>
@@ -4591,7 +4595,7 @@ async function callViolation(c, who, score, kind){
   try { r = await api('call/violation', {id: c.id, who: who, score: score.toFixed(3), kind: kind}); } catch (e) {}
   finish(who === 'self' ? 'Call ended: nudity was detected on your camera. Nudity and sexual content are not allowed.'
     : (r.action === 'suspended' ? 'Call ended: nudity was detected. The account has been suspended.' : 'Call ended: nudity or sexual content was detected. The account has been reported and banned.'));
-  if (r.banned === 'me') setTimeout(() => { alert(r.action === 'suspended' && r.days ? 'Your account has been suspended for ' + r.days + ' days for showing nudity in a video call. If it happens again, it will be banned.' : 'Your account has been banned for showing nudity in a video call.'); location.reload(); }, 1800);
+  if (r.banned === 'me') setTimeout(() => { alert(r.action === 'suspended' ? 'Your account has been suspended for showing nudity in a video call. It stays suspended until an administrator reviews it.' : 'Your account has been banned for showing nudity in a video call.'); location.reload(); }, 1800);
 }
 function finish(text, tell){
   const c = C;
@@ -4893,7 +4897,7 @@ async function liveHost(st){
           let r = {};
           try { r = await api('live/violation', {id: S.id, who: 'self', kind: k, score: j.score.toFixed(3)}); } catch (e) {}
           await finish('Your live was stopped: nudity was detected on your camera.');
-          if (r.banned === 'me') setTimeout(() => { alert(r.action === 'suspended' && r.days ? 'Your account has been suspended for ' + r.days + ' days for showing nudity in a live stream. If it happens again, it will be banned.' : 'Your account has been banned for showing nudity in a live stream.'); location.reload(); }, 1500);
+          if (r.banned === 'me') setTimeout(() => { alert(r.action === 'suspended' ? 'Your account has been suspended for showing nudity in a live stream. It stays suspended until an administrator reviews it.' : 'Your account has been banned for showing nudity in a live stream.'); location.reload(); }, 1500);
         }
       }
     } catch (e) {} finally { S.gBusy = false; }

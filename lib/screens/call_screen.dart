@@ -342,9 +342,8 @@ class _CallScreenState extends State<CallScreen> {
             ? tr('Call ended: nudity was detected. The account has been suspended.')
             : tr('Call ended: nudity or sexual content was detected. The account has been reported and banned.')));
     if (asStr(r['banned']) == 'me') {
-      final days = asInt(r['days']);
-      Future.delayed(const Duration(milliseconds: 1800), () => app.showBanned(action == 'suspended' && days != null
-          ? trf('Your account has been suspended for {0} days for showing nudity in a video call. If it happens again, it will be banned.', [days])
+      Future.delayed(const Duration(milliseconds: 1800), () => app.showBanned(action == 'suspended'
+          ? tr('Your account has been suspended for showing nudity in a video call. It stays suspended until an administrator reviews it.')
           : tr('Your account has been banned for showing nudity in a video call.')));
     }
   }
