@@ -41,7 +41,7 @@ foreach (['DB_HOST' => 'localhost', 'DB_NAME' => '', 'DB_USER' => '', 'DB_PASS' 
              'GOOGLE_PLAY_PACKAGE' => 'tz.co.salesmaster.zaventra', 'GOOGLE_SERVICE_ACCOUNT_FILE' => '', 'GOOGLE_RTDN_KEY' => '',
              'GP_API_BASE' => 'https://androidpublisher.googleapis.com/androidpublisher/v3', 'GP_OAUTH_URL' => 'https://oauth2.googleapis.com/token',
              'GOOGLE_WEB_CLIENT_ID' => '', 'GOOGLE_TOKENINFO_URL' => 'https://oauth2.googleapis.com/tokeninfo',
-             'FIREBASE_PROJECT_ID' => '', 'FIREBASE_API_KEY' => '', 'FIREBASE_APP_ID' => '', 'FIREBASE_SENDER_ID' => '', 'FIREBASE_SERVICE_ACCOUNT_FILE' => '',
+             'FIREBASE_PROJECT_ID' => '', 'FIREBASE_API_KEY' => '', 'FIREBASE_APP_ID' => '', 'FIREBASE_SENDER_ID' => '', 'FIREBASE_SERVICE_ACCOUNT_FILE' => '', 'FIREBASE_WEB_API_KEY' => '', 'FIREBASE_WEB_APP_ID' => '', 'FIREBASE_VAPID_KEY' => '',
              'FCM_API_BASE' => 'https://fcm.googleapis.com/v1',
              'TURN_URLS' => '', 'LIVE_MAX_VIEWERS' => 15, 'TURN_SECRET' => '', 'TURN_USERNAME' => '', 'TURN_PASSWORD' => '',
              // Live video server (LiveKit). Empty = phone-to-phone live (small audiences).
@@ -688,6 +688,27 @@ function fcm_access_token()
     q("REPLACE INTO settings (k, v) VALUES ('fcm_token', ?), ('fcm_token_exp', ?)", [$r['access_token'], (string)($now + (int)($r['expires_in'] ?? 3600))]);
     return $r['access_token'];
 }
+/* Website (browser) notifications: where a tap opens, plus icon and urgency. Phones ignore this part. */
+function push_web_link($data)
+{
+    $base = SITE_URL !== '' ? rtrim(SITE_URL, '/') . '/' : '';
+    if (strpos($base, 'https://') !== 0) return '';
+    $t = (string)($data['type'] ?? ''); $f = (int)($data['from'] ?? 0);
+    if ($t === 'live' && !empty($data['live'])) return $base . '?page=live&id=' . (int)$data['live'];
+    if ($f && in_array($t, ['message', 'match', 'automatch', 'capsule', 'duel', 'duel_done', 'missed_call', 'call', 'spark'], true)) return $base . '?page=chat&id=' . $f;
+    if ($f && in_array($t, ['follow', 'visit', 'super'], true)) return $base . '?page=profile&id=' . $f;
+    return $base . '?page=notifications';
+}
+function push_web_part($data, $title, $body, $isCall)
+{
+    $link = push_web_link($data);
+    if ($link === '') return null;
+    $base = rtrim(SITE_URL, '/') . '/';
+    return ['headers' => ['Urgency' => 'high', 'TTL' => $isCall ? '40' : '86400'],
+        'notification' => ['title' => $title, 'body' => $body, 'icon' => $base . 'index.php?icon=192', 'badge' => $base . 'index.php?icon=badge',
+            'tag' => (string)($data['type'] ?? 'zaventra') . (string)($data['from'] ?? ''), 'renotify' => true, 'requireInteraction' => (bool)$isCall],
+        'fcm_options' => ['link' => $link]];
+}
 /* The last push Google refused (shown in admin.php → System), so a wrong key or permission is never silent. */
 function push_note_error($code, $status, $message)
 {
@@ -717,7 +738,7 @@ function push_flush()
     try { $tok = fcm_access_token(); } catch (Throwable $e) { error_log('ZAVENTRA push: ' . $e->getMessage()); push_note_error(0, 'SIGN_IN', $e->getMessage()); return; }
     foreach ($ZPUSH as $p) {
         list($uid, $title, $body, $data) = $p;
-        $devices = rows("SELECT t.id, t.token, u.lang FROM push_tokens t JOIN users u ON u.id=t.user_id WHERE t.user_id=? AND u.push_enabled=1 AND u.status='active' ORDER BY t.id DESC LIMIT 5", [$uid]);
+        $devices = rows("SELECT t.id, t.token, t.platform, u.lang FROM push_tokens t JOIN users u ON u.id=t.user_id WHERE t.user_id=? AND u.push_enabled=1 AND u.status='active' ORDER BY t.id DESC LIMIT 5", [$uid]);
         $isCall = ($data['type'] ?? '') === 'call';
         foreach ($devices as $d) {
             $lt = $title; $lb = $body;
@@ -725,6 +746,7 @@ function push_flush()
             if ($isCall) $an['ttl'] = '40s';
             $msg = ['message' => ['token' => $d['token'], 'notification' => ['title' => $lt, 'body' => $lb],
                 'data' => array_map('strval', $data + ['title' => $lt, 'body' => $lb]), 'android' => $an]];
+            if ($d['platform'] === 'web' && ($wp = push_web_part($data, $lt, $lb, $isCall))) $msg['message']['webpush'] = $wp;
             try {
                 list($code, $r) = fcm_http('POST', FCM_API_BASE . '/projects/' . FIREBASE_PROJECT_ID . '/messages:send', ['Authorization: Bearer ' . $tok, 'Content-Type: application/json'], json_encode($msg));
                 $st = $r['error']['status'] ?? '';

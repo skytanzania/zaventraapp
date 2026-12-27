@@ -162,16 +162,17 @@ function push_test($uid)
     if (!$add((bool)$u, 'Member found', $u ? $u['name'] . ' #' . $u['id'] : 'No member with that email or ID.')) return $steps;
     if (!$add((int)$u['push_enabled'] === 1, 'Member has notifications turned on in the app', (int)$u['push_enabled'] === 1 ? 'Yes' : 'No — they turned notifications off in the app\'s settings.')) return $steps;
     $dev = rows("SELECT id, token, platform, COALESCE(updated_at, created_at) at FROM push_tokens WHERE user_id=? ORDER BY id DESC LIMIT 5", [$uid]);
-    if (!$add((bool)$dev, 'Member\'s phone is registered for push', $dev ? count($dev) . ' phone(s), last ' . ago($dev[0]['at']) : 'None. The member must allow notifications when the app asks (or in Android Settings → Apps → ZAVENTRA → Notifications), then open the app once while signed in. If it stays empty, the app settings in config.php are wrong.')) return $steps;
+    if (!$add((bool)$dev, 'Member\'s phone or browser is registered for push', $dev ? count($dev) . ' device(s), last ' . ago($dev[0]['at']) : 'None. The member must allow notifications when the app asks (or in Android Settings → Apps → ZAVENTRA → Notifications), then open the app once while signed in. If it stays empty, the app settings in config.php are wrong.')) return $steps;
     foreach ($dev as $i => $d) {
         $msg = ['message' => ['token' => $d['token'], 'notification' => ['title' => site() . ' test', 'body' => 'If you can see this, notifications work 🎉'],
             'data' => ['type' => 'system', 'title' => site() . ' test', 'body' => 'If you can see this, notifications work 🎉'],
             'android' => ['priority' => 'high', 'notification' => ['channel_id' => 'zaventra_main', 'sound' => 'default']]]];
+        if ($d['platform'] === 'web' && ($wp = push_web_part(['type' => 'system'], site() . ' test', 'If you can see this, notifications work 🎉', false))) $msg['message']['webpush'] = $wp;
         list($code, $r) = fcm_http('POST', FCM_API_BASE . '/projects/' . $proj . '/messages:send', ['Authorization: Bearer ' . $tok, 'Content-Type: application/json'], json_encode($msg));
         $st = (string)($r['error']['status'] ?? ''); $em = (string)($r['error']['message'] ?? '');
         foreach ((array)($r['error']['details'] ?? []) as $dd) if (!empty($dd['errorCode'])) $st = $dd['errorCode'];
         if ($code === 404 || $st === 'UNREGISTERED' || ($code === 400 && $st === 'INVALID_ARGUMENT')) q("DELETE FROM push_tokens WHERE id=?", [$d['id']]);
-        $add($code === 200, 'Phone ' . ($i + 1) . ' (registered ' . ago($d['at']) . ')', $code === 200 ? 'Google accepted it and is delivering it now.' : push_explain($code, $st, $em));
+        $add($code === 200, ($d['platform'] === 'web' ? 'Browser ' : 'Phone ') . ($i + 1) . ' (registered ' . ago($d['at']) . ')', $code === 200 ? 'Google accepted it and is delivering it now.' : push_explain($code, $st, $em));
     }
     return $steps;
 }
@@ -911,6 +912,7 @@ if ($tab === 'dashboard') {
         ['Push notifications (Firebase)', fcm_configured(), fcm_configured() ? 'project ' . cfg('FIREBASE_PROJECT_ID') : 'FIREBASE_PROJECT_ID or the key file is missing'],
         ['Google Play billing (service account)', cfg('GOOGLE_SERVICE_ACCOUNT_FILE') !== '' && is_file(sa_path(cfg('GOOGLE_SERVICE_ACCOUNT_FILE'))), cfg('GOOGLE_SERVICE_ACCOUNT_FILE') ? basename(cfg('GOOGLE_SERVICE_ACCOUNT_FILE')) : 'not set'],
         ['Live video server (LiveKit)', $lkCheck && $lkCheck[0] === 200, $lk === '' ? 'not set — lives run phone to phone' : ($lkCheck[0] === 200 ? $lk . ' answers' : $lk . ' does not answer (' . e($lkCheck[1]) . ')')],
+        ['Browser notifications (website)', web_push_ready(), web_push_ready() ? n(val("SELECT COUNT(*) FROM push_tokens WHERE platform='web'")) . ' browsers registered' : 'Missing: ' . implode(', ', web_push_missing())],
         ['Call relay (TURN)', cfg('TURN_URLS') !== '' && cfg('TURN_SECRET') !== '', cfg('TURN_URLS') !== '' ? explode(',', cfg('TURN_URLS'))[0] : 'not set — calls only connect directly'],
         ['Uploads folder writable', is_writable(UPLOAD_DIR), UPLOAD_DIR],
         ['HTTPS', (($_SERVER['HTTPS'] ?? '') !== '' && $_SERVER['HTTPS'] !== 'off') || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https', 'needed for calls and lives in browsers'],
@@ -926,7 +928,7 @@ if ($tab === 'dashboard') {
     <div class="card"><h3>Setup checks</h3><?php foreach ($checks as $c): ?><div class="chk <?= $c[1] ? 'ok' : 'no' ?>"><i class="fa-solid fa-<?= $c[1] ? 'circle-check' : 'circle-exclamation' ?>"></i><span><b><?= e($c[0]) ?></b><small><?= e($c[2]) ?></small></span></div><?php endforeach; ?></div>
     <div class="card"><h3>Push notifications</h3>
       <?php $pe = json_decode((string)setting('push_last_error', ''), true); $pok = setting('push_last_ok', ''); ?>
-      <p class="small"><?= n(val("SELECT COUNT(*) FROM push_tokens")) ?> phones registered · <?= n(val("SELECT COUNT(DISTINCT user_id) FROM push_tokens")) ?> members<?= $pok ? ' · last push delivered to Google ' . e(ago(date('Y-m-d H:i:s', strtotime($pok)))) : '' ?></p>
+      <p class="small"><?= n(val("SELECT COUNT(*) FROM push_tokens")) ?> phones and browsers registered · <?= n(val("SELECT COUNT(DISTINCT user_id) FROM push_tokens")) ?> members<?= $pok ? ' · last push delivered to Google ' . e(ago(date('Y-m-d H:i:s', strtotime($pok)))) : '' ?></p>
       <?php if ($pe && (!$pok || strtotime($pe['at']) > strtotime($pok))): ?><p class="warnbox mt"><i class="fa-solid fa-triangle-exclamation"></i> Last refusal, <?= e(ago(date('Y-m-d H:i:s', strtotime($pe['at'])))) ?>: <?= e(push_explain($pe['code'], $pe['status'], $pe['message'])) ?></p><?php endif; ?>
       <form method="post" class="form mt"><?= csrf_field() ?><input type="hidden" name="action" value="push_test">
         <label>Send a test push to (email or member ID)<input name="who" required placeholder="you@example.com" value="<?= e(me()['email']) ?>"></label>

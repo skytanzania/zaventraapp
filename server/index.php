@@ -16,6 +16,8 @@ if (is_file(__DIR__ . '/config.php')) { if (defined('ZV_SERVER')) @include __DIR
 foreach (['DB_HOST' => 'localhost', 'DB_NAME' => '', 'DB_USER' => '', 'DB_PASS' => '', 'SITE_URL' => '', 'MODERATION_PROVIDER' => 'none',
              'SIGHTENGINE_USER' => '', 'SIGHTENGINE_SECRET' => '', 'SAFETY_CONTACT_EMAIL' => '', 'OPENAI_API_KEY' => '', 'MODERATION_STRICT' => true,
              'GOOGLE_SERVICE_ACCOUNT_FILE' => '', 'GP_OAUTH_URL' => 'https://oauth2.googleapis.com/token', 'FIREBASE_PROJECT_ID' => '', 'FIREBASE_SERVICE_ACCOUNT_FILE' => '',
+             'FIREBASE_API_KEY' => '', 'FIREBASE_SENDER_ID' => '', 'FIREBASE_WEB_API_KEY' => '', 'FIREBASE_WEB_APP_ID' => '', 'FIREBASE_VAPID_KEY' => '',
+             'FIREBASE_JS_SDK' => 'https://www.gstatic.com/firebasejs/10.12.2/',
              'FCM_API_BASE' => 'https://fcm.googleapis.com/v1', 'GOOGLE_WEB_CLIENT_ID' => '', 'GOOGLE_TOKENINFO_URL' => 'https://oauth2.googleapis.com/tokeninfo',
              'RT_WS_URL' => '', 'RT_API_URL' => '', 'RT_API_KEY' => '', 'RT_TOKEN_SECRET' => '', 'ZV_SECRETS' => ''] as $k => $v) {
     if (!defined($k)) define($k, $v);
@@ -261,6 +263,40 @@ function web_api_token($fresh = false)
     q("INSERT INTO api_tokens (user_id, token_hash, device, last_used) VALUES (?,?,?,NOW())", [$u['id'], hash('sha256', $t), 'web']);
     $_SESSION['zv_api'] = $t;
     return $t;
+}
+/* Notifications in the browser for website members (Firebase web push). Needs a Web app + key pair in Firebase. */
+function web_push_missing()
+{
+    $miss = [];
+    if (!fcm_configured()) $miss[] = 'push notifications for the app (Firebase key)';
+    if (FIREBASE_WEB_APP_ID === '') $miss[] = 'FIREBASE_WEB_APP_ID';
+    if (FIREBASE_VAPID_KEY === '') $miss[] = 'FIREBASE_VAPID_KEY';
+    if (FIREBASE_SENDER_ID === '') $miss[] = 'FIREBASE_SENDER_ID';
+    if ((FIREBASE_WEB_API_KEY !== '' ? FIREBASE_WEB_API_KEY : FIREBASE_API_KEY) === '') $miss[] = 'FIREBASE_WEB_API_KEY';
+    if (strpos(SITE_URL, 'https://') !== 0) $miss[] = 'SITE_URL starting with https://';
+    return $miss;
+}
+function web_push_ready() { return !web_push_missing(); }
+function web_fb_config()
+{
+    return ['apiKey' => FIREBASE_WEB_API_KEY !== '' ? FIREBASE_WEB_API_KEY : FIREBASE_API_KEY, 'authDomain' => FIREBASE_PROJECT_ID . '.firebaseapp.com',
+        'projectId' => FIREBASE_PROJECT_ID, 'messagingSenderId' => FIREBASE_SENDER_ID, 'appId' => FIREBASE_WEB_APP_ID];
+}
+function web_push_sw()
+{
+    $sdk = json_encode(FIREBASE_JS_SDK);
+    $cfg = json_encode(web_fb_config(), JSON_UNESCAPED_SLASHES);
+    return "/* ZAVENTRA notifications (Firebase Cloud Messaging) */\n"
+        . "importScripts($sdk + 'firebase-app-compat.js', $sdk + 'firebase-messaging-compat.js');\n"
+        . "firebase.initializeApp($cfg);\n"
+        . "firebase.messaging(); // shows new-message, match and call notifications while no ZAVENTRA tab is open; a tap opens the chat\n"
+        . "self.addEventListener('install', function () { self.skipWaiting(); });\n"
+        . "self.addEventListener('activate', function (e) { e.waitUntil(self.clients.claim()); });\n";
+}
+function zv_icon_png($k)
+{
+    $png = ['192' => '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', 'badge' => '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'];
+    return base64_decode($png[$k] ?? $png['192']);
 }
 /* The member's live stream right now (host checked in within 30 seconds), or null. */
 function live_now($uid) { return row("SELECT * FROM lives WHERE host_id=? AND status='live' AND beat_at > NOW() - INTERVAL 30 SECOND ORDER BY id DESC LIMIT 1", [(int)$uid]); }
@@ -521,6 +557,27 @@ function fcm_access_token()
     q("REPLACE INTO settings (k, v) VALUES ('fcm_token', ?), ('fcm_token_exp', ?)", [$r['access_token'], (string)($now + (int)($r['expires_in'] ?? 3600))]);
     return $r['access_token'];
 }
+/* Website (browser) notifications: where a tap opens, plus icon and urgency. Phones ignore this part. */
+function push_web_link($data)
+{
+    $base = SITE_URL !== '' ? rtrim(SITE_URL, '/') . '/' : '';
+    if (strpos($base, 'https://') !== 0) return '';
+    $t = (string)($data['type'] ?? ''); $f = (int)($data['from'] ?? 0);
+    if ($t === 'live' && !empty($data['live'])) return $base . '?page=live&id=' . (int)$data['live'];
+    if ($f && in_array($t, ['message', 'match', 'automatch', 'capsule', 'duel', 'duel_done', 'missed_call', 'call', 'spark'], true)) return $base . '?page=chat&id=' . $f;
+    if ($f && in_array($t, ['follow', 'visit', 'super'], true)) return $base . '?page=profile&id=' . $f;
+    return $base . '?page=notifications';
+}
+function push_web_part($data, $title, $body, $isCall)
+{
+    $link = push_web_link($data);
+    if ($link === '') return null;
+    $base = rtrim(SITE_URL, '/') . '/';
+    return ['headers' => ['Urgency' => 'high', 'TTL' => $isCall ? '40' : '86400'],
+        'notification' => ['title' => $title, 'body' => $body, 'icon' => $base . 'index.php?icon=192', 'badge' => $base . 'index.php?icon=badge',
+            'tag' => (string)($data['type'] ?? 'zaventra') . (string)($data['from'] ?? ''), 'renotify' => true, 'requireInteraction' => (bool)$isCall],
+        'fcm_options' => ['link' => $link]];
+}
 /* The last push Google refused (shown in admin.php → System), so a wrong key or permission is never silent. */
 function push_note_error($code, $status, $message)
 {
@@ -550,7 +607,7 @@ function push_flush()
     try { $tok = fcm_access_token(); } catch (Throwable $e) { error_log('ZAVENTRA push: ' . $e->getMessage()); push_note_error(0, 'SIGN_IN', $e->getMessage()); return; }
     foreach ($ZPUSH as $p) {
         list($uid, $title, $body, $data) = $p;
-        $devices = rows("SELECT t.id, t.token, u.lang FROM push_tokens t JOIN users u ON u.id=t.user_id WHERE t.user_id=? AND u.push_enabled=1 AND u.status='active' ORDER BY t.id DESC LIMIT 5", [$uid]);
+        $devices = rows("SELECT t.id, t.token, t.platform, u.lang FROM push_tokens t JOIN users u ON u.id=t.user_id WHERE t.user_id=? AND u.push_enabled=1 AND u.status='active' ORDER BY t.id DESC LIMIT 5", [$uid]);
         $isCall = ($data['type'] ?? '') === 'call';
         foreach ($devices as $d) {
             $lt = $title; $lb = $body;
@@ -558,6 +615,7 @@ function push_flush()
             if ($isCall) $an['ttl'] = '40s';
             $msg = ['message' => ['token' => $d['token'], 'notification' => ['title' => $lt, 'body' => $lb],
                 'data' => array_map('strval', $data + ['title' => $lt, 'body' => $lb]), 'android' => $an]];
+            if ($d['platform'] === 'web' && ($wp = push_web_part($data, $lt, $lb, $isCall))) $msg['message']['webpush'] = $wp;
             try {
                 list($code, $r) = fcm_http('POST', FCM_API_BASE . '/projects/' . FIREBASE_PROJECT_ID . '/messages:send', ['Authorization: Bearer ' . $tok, 'Content-Type: application/json'], json_encode($msg));
                 $st = $r['error']['status'] ?? '';
@@ -997,6 +1055,12 @@ function likes_today($uid, $super = false)
 /* ---------------- ROUTING STATE ---------------- */
 // admin.php loads this file for its database, helpers and admin actions, then handles the request itself.
 if (defined('ZV_LIB')) return;
+if (isset($_GET['icon'])) { header('Content-Type: image/png'); header('Cache-Control: public, max-age=604800'); echo zv_icon_png((string)$_GET['icon']); exit; }
+if (isset($_GET['sw'])) {
+    header('Content-Type: application/javascript; charset=utf-8'); header('Cache-Control: no-cache');
+    echo web_push_ready() ? web_push_sw() : "/* notifications are not set up */\nself.addEventListener('install', function () { self.skipWaiting(); });\n";
+    exit;
+}
 $page = preg_replace('/[^a-z_]/', '', strtolower($_GET['page'] ?? ''));
 
 if (($u0 = me()) && (empty($u0['last_active']) || strtotime($u0['last_active']) < time() - 60)) {
@@ -1034,6 +1098,30 @@ if (isset($_GET['ajax'])) {
     $a = $_GET['ajax'];
 
     if ($a === 'api_token') json_out(['ok' => true, 'token' => web_api_token(true)]);
+
+    // Notifications in this browser: save its push ID (sent by Firebase), forget it, or send a test.
+    if ($a === 'push_token') {
+        $t = trim((string)($_POST['token'] ?? ''));
+        if ($t === '' || strlen($t) > 255 || !web_push_ready()) json_out(['ok' => false]);
+        q("INSERT INTO push_tokens (user_id, token, platform, updated_at) VALUES (?,?,'web',NOW()) ON DUPLICATE KEY UPDATE user_id=VALUES(user_id), platform='web', updated_at=NOW()", [$u['id'], $t]);
+        q("DELETE FROM push_tokens WHERE user_id=? AND id NOT IN (SELECT id FROM (SELECT id FROM push_tokens WHERE user_id=? ORDER BY updated_at DESC, id DESC LIMIT 5) x)", [$u['id'], $u['id']]);
+        $_SESSION['zv_push_tok'] = $t;
+        if (!empty($_POST['ask'])) q("UPDATE users SET push_enabled=1 WHERE id=?", [$u['id']]); // the member just chose to turn them on
+        json_out(['ok' => true]);
+    }
+    if ($a === 'push_forget') {
+        $t = (string)($_SESSION['zv_push_tok'] ?? ($_POST['token'] ?? ''));
+        if ($t !== '') q("DELETE FROM push_tokens WHERE token=? AND user_id=?", [$t, $u['id']]);
+        unset($_SESSION['zv_push_tok']);
+        json_out(['ok' => true]);
+    }
+    if ($a === 'push_test_me') {
+        if (time() - (int)($_SESSION['zv_push_test'] ?? 0) < 30) json_out(['ok' => false, 'error' => 'Wait a few seconds and try again.']);
+        $_SESSION['zv_push_test'] = time();
+        if (!(int)$u['push_enabled']) json_out(['ok' => false, 'error' => 'Notifications are turned off for your account. Use “Turn on” first.']);
+        push_user($u['id'], site(), 'Notifications are working 🎉', ['type' => 'system']);
+        json_out(['ok' => true, 'msg' => 'Sent! Close or hide this tab — it arrives in a few seconds.']);
+    }
 
     if ($a === 'counts') {
         json_out(['ok' => true,
@@ -1728,6 +1816,7 @@ function act_admin_broadcast($u)
 if ($page === 'logout') {
     if (hash_equals(csrf(), (string)($_GET['t'] ?? ''))) {
         if (!empty($_SESSION['zv_api'])) q("DELETE FROM api_tokens WHERE token_hash=?", [hash('sha256', (string)$_SESSION['zv_api'])]);
+        if (!empty($_SESSION['zv_push_tok'])) q("DELETE FROM push_tokens WHERE token=?", [(string)$_SESSION['zv_push_tok']]); // no notifications in this browser after logging out
         $_SESSION = []; session_regenerate_id(true); flash('You have been logged out. See you soon!', 'info');
     }
     redirect('?page=home');
@@ -1862,6 +1951,7 @@ function layout_bottom($active = '')
 <script>window.Z = {csrf: <?= json_encode(csrf()) ?>, logged: <?= $u ? 'true' : 'false' ?>, premium: <?= premium($u) ? 'true' : 'false' ?><?php if ($u): ?>, me: <?= (int)$u['id'] ?>, api: {url: 'api.php?r=', token: <?= json_encode(web_api_token()) ?>}<?php endif; ?>};</script>
 <script><?php js(); ?></script>
 <?php if ($u): ?><script><?php js_rtc(); ?></script><?php endif; ?>
+<?php if ($u && web_push_ready()): ?><script>window.Z.push = <?= json_encode(['cfg' => web_fb_config(), 'vapid' => FIREBASE_VAPID_KEY, 'sdk' => FIREBASE_JS_SDK, 'sw' => 'index.php?sw=1', 'on' => (bool)$u['push_enabled']], JSON_UNESCAPED_SLASHES) ?>;</script><script><?php js_push(); ?></script><?php endif; ?>
 </body>
 </html>
 <?php
@@ -3244,6 +3334,9 @@ function page_settings()
 <main class="container page narrow">
   <div class="card mb"><h3><i class="fa-solid fa-circle-half-stroke"></i> Appearance</h3><p class="muted small">Light, dark, ✨ Glow, or follow your device.</p>
     <div class="row-gap"><label class="check"><input type="radio" name="zv-theme" value="system"> System</label><label class="check"><input type="radio" name="zv-theme" value="light"> Light</label><label class="check"><input type="radio" name="zv-theme" value="dark"> Dark</label><label class="check"><input type="radio" name="zv-theme" value="glow"> ✨ Glow</label></div></div>
+  <?php if (web_push_ready()): ?><div class="card mb" id="pushCard"><h3><i class="fa-solid fa-bell"></i> Notifications in this browser</h3>
+    <p class="muted small" data-push-state>Checking…</p>
+    <div class="row-gap"><button type="button" class="btn btn-primary btn-sm" data-push-on hidden><i class="fa-solid fa-bell"></i> Turn on</button><button type="button" class="btn btn-sm" data-push-test hidden>Send me a test</button><button type="button" class="btn btn-sm" data-push-off hidden>Turn off in this browser</button></div></div><?php endif; ?>
   <div class="page-head"><div><h1>Settings & privacy</h1></div></div>
   <form method="post" class="card"><?= csrf_field() ?><input type="hidden" name="action" value="save_privacy">
     <h3><i class="fa-solid fa-user-shield"></i> Privacy</h3>
@@ -3672,6 +3765,9 @@ html[data-glow] .ucard .act,html[data-glow] .ucard a{color:#ffd1ec}
 .people-tabs a.active{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .loc-banner{display:flex;align-items:center;gap:12px;padding:12px 14px;margin:6px 0;border:1px solid var(--line);border-radius:16px;background:var(--card);font-weight:600;font-size:14px}
 .loc-banner i{color:var(--brand)}.loc-banner span{flex:1}
+.push-bar{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:60;width:min(560px,calc(100% - 24px));display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:18px;background:var(--card);box-shadow:0 12px 40px rgba(28,19,48,.18);font-weight:600;font-size:14px;animation:pushIn .3s ease}
+.push-bar>i{font-size:20px;color:var(--brand)}.push-bar span{flex:1}.push-bar .x{background:none;border:0;color:var(--muted);font-size:18px;cursor:pointer;padding:4px}
+@keyframes pushIn{from{opacity:0;transform:translate(-50%,12px)}}@media(max-width:760px){.push-bar{bottom:84px}}
 [hidden]{display:none!important}.skel-grid{margin-top:14px}.skel-card{aspect-ratio:.62;border-radius:20px;background:var(--line);animation:skel 1s ease-in-out infinite alternate}
 @keyframes skel{from{opacity:.45}to{opacity:1}}
 .gsi-wrap{display:flex;justify-content:center;min-height:44px}
@@ -4290,6 +4386,79 @@ CSS;
 /* =====================================================================
  *  JAVASCRIPT — calls and live streams (signed-in members only)
  * ===================================================================== */
+function js_push()
+{ ?>
+(function () {
+  var P = window.Z && Z.push; if (!P) return;
+  var can = 'serviceWorker' in navigator && 'Notification' in window && 'PushManager' in window && window.isSecureContext;
+  function ls(k, v) { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { return null; } }
+  function post(a, data) {
+    var fd = new FormData(); fd.append('csrf', Z.csrf); for (var k in (data || {})) fd.append(k, data[k]);
+    return fetch('?ajax=' + a, {method: 'POST', body: fd, credentials: 'same-origin'}).then(function (r) { return r.json(); });
+  }
+  var libs = null;
+  function load() {
+    if (libs) return libs;
+    libs = new Promise(function (ok, bad) {
+      var urls = [P.sdk + 'firebase-app-compat.js', P.sdk + 'firebase-messaging-compat.js'], i = 0;
+      (function next() { if (i >= urls.length) return ok(); var s = document.createElement('script'); s.src = urls[i++]; s.onload = next; s.onerror = function () { libs = null; bad(new Error('load')); }; document.head.appendChild(s); })();
+    });
+    return libs;
+  }
+  // Gets this browser's push ID from Firebase and gives it to ZAVENTRA (again only when it changed).
+  function register(ask) {
+    return load().then(function () {
+      if (!firebase.apps.length) firebase.initializeApp(P.cfg);
+      return navigator.serviceWorker.register(P.sw);
+    }).then(function (reg) {
+      return firebase.messaging().getToken({vapidKey: P.vapid, serviceWorkerRegistration: reg});
+    }).then(function (t) {
+      if (!t) throw new Error('no token');
+      var mark = Z.me + ':' + t;
+      if (!ask && ls('zvPushTok') === mark) return true;
+      return post('push_token', {token: t, ask: ask ? 1 : 0}).then(function (r) { if (r.ok) ls('zvPushTok', mark); return !!r.ok; });
+    });
+  }
+  function turnOn() {
+    return Notification.requestPermission().then(function (p) {
+      if (p !== 'granted') { show(); return false; }
+      return register(true).then(function (ok) { P.on = true; show(); if (window.toast) toast(ok ? 'Notifications are on 🔔' : 'Could not turn on notifications. Try again.'); return ok; });
+    }).catch(function () { show(); if (window.toast) toast('Could not turn on notifications in this browser.'); });
+  }
+  // Settings card
+  var card = document.getElementById('pushCard');
+  function show() {
+    if (!card) return;
+    var st = card.querySelector('[data-push-state]'), on = card.querySelector('[data-push-on]'), test = card.querySelector('[data-push-test]'), off = card.querySelector('[data-push-off]');
+    var perm = can ? Notification.permission : 'none', active = perm === 'granted' && ls('zvPushTok') && ls('zvPushTok').indexOf(Z.me + ':') === 0;
+    on.hidden = !(can && perm !== 'denied' && !active); test.hidden = off.hidden = !active;
+    st.textContent = !can ? 'This browser can’t show notifications. Use Chrome, Edge or Firefox on a computer or Android phone — or the ZAVENTRA app.'
+      : perm === 'denied' ? 'Notifications are blocked for this site. Click the lock icon next to the web address → Notifications → Allow, then reload this page.'
+      : active ? 'On — you get a notification for new messages, matches and calls, even when ZAVENTRA is closed.'
+      : 'Get a notification for new messages, matches and calls, even when ZAVENTRA is closed.';
+  }
+  if (card) {
+    card.querySelector('[data-push-on]').onclick = turnOn;
+    card.querySelector('[data-push-test]').onclick = function () { post('push_test_me').then(function (r) { if (window.toast) toast(r.ok ? r.msg : (r.error || 'Could not send.')); }); };
+    card.querySelector('[data-push-off]').onclick = function () { post('push_forget').then(function () { ls('zvPushTok', null); show(); if (window.toast) toast('Turned off in this browser.'); }); };
+    show();
+  }
+  if (!can) return;
+  // Already allowed: keep this browser's push ID up to date, silently.
+  if (Notification.permission === 'granted') { register(false).then(show).catch(function () {}); return; }
+  // Not asked yet: a friendly bar (browsers only allow the question after a click).
+  var later = parseInt(ls('zvPushLater') || '0', 10);
+  if (Notification.permission !== 'default' || card || document.querySelector('.live-page') || Date.now() - later < 7 * 864e5) return;
+  setTimeout(function () {
+    var b = document.createElement('div'); b.className = 'push-bar'; b.id = 'pushBar';
+    b.innerHTML = '<i class="fa-solid fa-bell"></i><span>Get notified when someone messages you — even when ZAVENTRA is closed.</span><button type="button" class="btn btn-primary btn-sm">Turn on</button><button type="button" class="x" aria-label="Not now">✕</button>';
+    b.querySelector('.btn').onclick = function () { b.remove(); turnOn(); };
+    b.querySelector('.x').onclick = function () { b.remove(); ls('zvPushLater', String(Date.now())); };
+    document.body.appendChild(b);
+  }, 2500);
+})();
+<?php }
+
 function js_rtc()
 {
     echo <<<'JS'
