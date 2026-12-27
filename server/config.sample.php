@@ -68,6 +68,12 @@ define('FIREBASE_APP_ID', '');        // e.g. '1:1234567890:android:abc123'
 define('FIREBASE_SENDER_ID', '');     // project number, e.g. '1234567890'
 define('FIREBASE_SERVICE_ACCOUNT_FILE', '');
 
+// Website (browser) notifications — Firebase → Project settings → General → Your apps → Add app → Web (</>).
+// From that Web app copy apiKey and appId; then Project settings → Cloud Messaging → Web Push certificates → Generate key pair.
+define('FIREBASE_WEB_API_KEY', '');   // apiKey of the Web app, e.g. 'AIza…'
+define('FIREBASE_WEB_APP_ID', '');    // appId of the Web app, e.g. '1:1046062738989:web:…'
+define('FIREBASE_VAPID_KEY', '');     // the Web Push "Key pair" (long text starting with B…)
+
 
 /* ---------------------------------------------------------------------
  *  VOICE & VIDEO CALLS — optional TURN relay (v1.6)
