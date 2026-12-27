@@ -6,11 +6,10 @@ import 'safety.dart';
 
 /// What the guard thinks of one video frame.
 class GuardVerdict {
-  final bool blur; // hide this video on screen (nudity seen, or no face)
-  final bool noFace;
+  final bool blur; // hide this video on screen (nudity seen)
   final String? violation; // set when the person must be stopped (nudity in 2 of the last 3 checks)
   final double score;
-  const GuardVerdict({this.blur = false, this.noFace = false, this.violation, this.score = 0});
+  const GuardVerdict({this.blur = false, this.violation, this.score = 0});
 }
 
 /// The free on-device video guard used by live streams (same rules as video calls):
@@ -23,7 +22,6 @@ class VideoGuard {
   static const _dressParts = ['BELLY_EXPOSED', 'MALE_BREAST_EXPOSED'];
 
   final List<String?> _hits = [];
-  int _checks = 0;
 
   static Future<void> warmUp() async {
     Nudity.load();
@@ -40,7 +38,6 @@ class VideoGuard {
   static double get _partsMin => asDouble(_rules?['parts']) ?? 0.6;
   static double get _nsfwMin => asDouble(_rules?['nsfw']) ?? 0.9;
   static bool get _bellyBans => (asStr(_rules?['belly']) ?? 'suspend') != 'blur';
-  static bool get _faceRequired => _rules == null || asBool(_rules!['face_required']);
 
   static ({String kind, double score, bool ban})? _judge(FrameResult f) {
     for (final h in _known) {
@@ -71,12 +68,10 @@ class VideoGuard {
       return null;
     }
     if (f == null) return null;
-    _checks++;
     final j = _judge(f);
     _hits.add(j != null && j.ban ? j.kind : null);
     if (_hits.length > 3) _hits.removeAt(0);
     final real = _hits.whereType<String>().toList();
-    final noFace = _faceRequired && _checks > 2 && f.face < 0.3;
-    return GuardVerdict(blur: j != null || noFace, noFace: noFace && j == null, violation: real.length >= 2 ? real.last : null, score: j?.score ?? 0);
+    return GuardVerdict(blur: j != null, violation: real.length >= 2 ? real.last : null, score: j?.score ?? 0);
   }
 }

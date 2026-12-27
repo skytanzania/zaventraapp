@@ -797,7 +797,7 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
                       child: Row(children: [
                         const Icon(Icons.warning_amber_rounded, color: Colors.white),
                         const SizedBox(width: 10),
-                        Expanded(child: Text(tr('Keep your face in view and stay dressed. Nudity stops the live and suspends your account.'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13))),
+                        Expanded(child: Text(tr('Stay dressed. Nudity stops the live and suspends your account.'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13))),
                       ]),
                     ),
                   const Spacer(),
@@ -816,7 +816,7 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    GlassChip(icon: Icons.shield_rounded, text: tr('Show your face, stay dressed. Nudity stops the live and suspends the account.')),
+                    GlassChip(icon: Icons.shield_rounded, text: tr('Stay dressed. Nudity stops the live and suspends the account.')),
                     const SizedBox(height: 12),
                     Row(children: [
                       _roundBtn(Icons.flip_camera_android_rounded, _flip),
@@ -1108,7 +1108,7 @@ class _LiveWatchScreenState extends State<LiveWatchScreen> {
       final tracks = _remoteR.srcObject?.getVideoTracks() ?? const <MediaStreamTrack>[];
       final v = await _guard.check(tracks.isEmpty ? null : tracks.first);
       if (v == null) return;
-      final why = v.blur ? (v.noFace ? tr('Video hidden: their face is not visible') : tr('Video hidden for safety')) : '';
+      final why = v.blur ? tr('Video hidden for safety') : '';
       if (mounted && (v.blur != _blur || why != _blurWhy)) {
         setState(() {
           _blur = v.blur;

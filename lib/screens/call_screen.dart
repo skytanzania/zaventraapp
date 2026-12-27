@@ -221,14 +221,13 @@ class _CallScreenState extends State<CallScreen> {
   // ---------------- free on-device video-call guard ----------------
   // Every 1.5 s one frame of the other person's video and one of my own camera are checked on
   // this phone by two free open-source models: open_nsfw (sexual content) and NudeNet (exposed
-  // breasts, genitals, buttocks, stomach… and faces). Frames never leave the phone.
+  // breasts, genitals, buttocks, stomach…). Frames never leave the phone.
   //  * Nudity in 2 of the last 3 checks ends the call; the server suspends or bans the person.
-  //  * Their video is blurred on my screen at once on any hit, and while no face is visible.
-  //  * Admins tune the rules in Admin → Safety (strictness, stomach rule, face rule).
+  //  * Their video is blurred on my screen at once on any hit.
+  //  * Admins tune the rules in Admin → Safety (strictness, stomach rule).
   Timer? _safetyT;
   bool _safetyBusy = false, _peerBlur = false, _selfWarn = false;
   String _blurWhy = '';
-  int _tick = 0;
   final List<String?> _hitsPeer = [], _hitsSelf = [];
   static Map<String, dynamic>? _rules;
   static List<String> _known = const [];
@@ -239,7 +238,6 @@ class _CallScreenState extends State<CallScreen> {
   double get _partsMin => asDouble(_rules?['parts']) ?? 0.6;
   double get _nsfwMin => asDouble(_rules?['nsfw']) ?? 0.9;
   bool get _bellyBans => (asStr(_rules?['belly']) ?? 'suspend') != 'blur';
-  bool get _faceRequired => _rules == null || asBool(_rules!['face_required']);
 
   void _startSafety() {
     if (!widget.video || _safetyT != null) return;
@@ -295,7 +293,6 @@ class _CallScreenState extends State<CallScreen> {
   Future<void> _safetyTick() async {
     if (_safetyBusy || _closing || _phase != _Phase.active) return;
     _safetyBusy = true;
-    _tick++;
     try {
       // the other person's video (what I see)
       if (_remoteVideo && !_peerCamOff) {
@@ -303,9 +300,8 @@ class _CallScreenState extends State<CallScreen> {
         final f = await _grab(tracks.isEmpty ? null : tracks.first);
         if (f != null) {
           final j = _judge(f);
-          final noFace = _faceRequired && _tick > 2 && f.face < 0.3;
-          final blur = j != null || noFace;
-          final why = j != null ? tr('Video hidden for safety') : (noFace ? tr('Video hidden: their face is not visible') : '');
+          final blur = j != null;
+          final why = j != null ? tr('Video hidden for safety') : '';
           if (mounted && (blur != _peerBlur || why != _blurWhy)) setState(() {
             _peerBlur = blur;
             _blurWhy = why;
@@ -320,7 +316,7 @@ class _CallScreenState extends State<CallScreen> {
         final f = await _grab(tracks.isEmpty ? null : tracks.first);
         if (f != null) {
           final j = _judge(f);
-          final warn = j != null || (_faceRequired && _tick > 2 && f.face < 0.3);
+          final warn = j != null;
           if (mounted && warn != _selfWarn) setState(() => _selfWarn = warn);
           final v = _strike(_hitsSelf, j != null && j.ban ? j.kind : null);
           if (v != null && j != null) return await _violation('self', j.score, v);
@@ -382,7 +378,12 @@ class _CallScreenState extends State<CallScreen> {
         if (st != 'ringing') _finish(st == 'accepted' ? tr('Answered on another device') : trf('Missed call from {0}', [widget.peer.name]));
       } else {
         final r = await Api.get('call/poll', {'id': widget.callId, 'after': _after});
+        // declined / no answer first: the "bye" that comes with them would only say "cancelled"
+        final st0 = asStr(asMap(r['call'])['status']);
+        if (st0 == 'rejected') _finish(trf('{0} declined the call', [widget.peer.name]));
+        if (st0 == 'missed') _finish(tr('No answer'));
         for (final s in asMapList(r['signals'])) {
+          if (_closing) break;
           _after = asInt(s['id']) ?? _after;
           await _onSignal(asStr(s['kind']) ?? '', asStr(s['payload']) ?? '{}');
           if (_closing) break;
@@ -647,7 +648,7 @@ class _CallScreenState extends State<CallScreen> {
                     const Icon(Icons.warning_amber_rounded, color: Colors.white),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Text(tr('Keep your face in view and stay dressed. Nudity ends the call and suspends your account.'),
+                      child: Text(tr('Stay dressed. Nudity ends the call and suspends your account.'),
                           style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
                     ),
                   ]),
@@ -732,7 +733,7 @@ class _CallScreenState extends State<CallScreen> {
       if (widget.video && _phase != _Phase.active && _phase != _Phase.ended)
         Padding(
           padding: const EdgeInsets.only(top: 14),
-          child: GlassChip(icon: Icons.shield_rounded, text: tr('Protected call: show your face, stay dressed. Nudity ends the call and suspends the account')),
+          child: GlassChip(icon: Icons.shield_rounded, text: tr('Protected call: stay dressed. Nudity ends the call and suspends the account')),
         ),
       if (_phase == _Phase.active && (_peerMuted || (widget.video && _peerCamOff)))
         Padding(

@@ -1828,7 +1828,7 @@ function layout_bottom($active = '')
   <div class="zc-blur" hidden><i class="fa-solid fa-eye-slash"></i><span></span></div>
   <video class="zc-local" id="zcLocal" playsinline autoplay muted></video>
   <div class="zc-info"><img class="zc-av" alt=""><h3 class="zc-name"></h3><p class="zc-status"></p></div>
-  <div class="zc-warn" hidden><i class="fa-solid fa-triangle-exclamation"></i> Keep your face in view and stay dressed. Nudity ends the call and suspends the account.</div>
+  <div class="zc-warn" hidden><i class="fa-solid fa-triangle-exclamation"></i> Stay dressed. Nudity ends the call and suspends the account.</div>
   <div class="zc-ctrls">
     <button type="button" class="zc-btn zc-red" data-zc="decline" title="Decline"><i class="fa-solid fa-phone-slash"></i></button>
     <button type="button" class="zc-btn zc-green" data-zc="accept" title="Answer"><i class="fa-solid fa-phone"></i></button>
@@ -2953,11 +2953,11 @@ function page_golive()
       <span class="lv-badge" hidden>LIVE</span><span class="lv-pill" hidden><i class="fa-solid fa-clock"></i> <b data-lv="clock">0:00</b></span><span class="lv-pill" hidden><i class="fa-solid fa-eye"></i> <b data-lv="viewers">0</b></span><span class="lv-pill" hidden><i class="fa-solid fa-heart"></i> <b data-lv="hearts">0</b></span>
       <a class="lv-close" href="?page=live" title="Close"><i class="fa-solid fa-xmark"></i></a>
     </div>
-    <div class="lv-warn" hidden><i class="fa-solid fa-triangle-exclamation"></i> Keep your face in view and stay dressed. Nudity stops the live and suspends your account.</div>
+    <div class="lv-warn" hidden><i class="fa-solid fa-triangle-exclamation"></i> Stay dressed. Nudity stops the live and suspends your account.</div>
     <div class="ls-setup">
       <input id="lsTitle" maxlength="80" placeholder="Add a title (optional)">
       <button type="button" class="btn btn-primary btn-lg" id="lsStart" disabled><i class="fa-solid fa-tower-broadcast"></i> Start live</button>
-      <p class="small">Show your face, stay dressed. Nudity stops the live and suspends the account.</p>
+      <p class="small">Stay dressed. Nudity stops the live and suspends the account.</p>
     </div>
     <div class="lv-feed" id="lvFeed"></div>
     <div class="lv-hearts" id="lvHearts"></div>
@@ -3494,7 +3494,6 @@ function page_admin()
         <option value="suspend"<?= $sel('first', 'suspend') ?>>Suspend for the days below, ban if it happens again</option>
         <option value="ban"<?= $sel('first', 'ban') ?>>Ban at once</option></select></div>
       <div class="field"><label>Suspension length (days)</label><input type="number" min="1" max="365" name="safety_suspend_days" value="<?= (int)$S['suspend_days'] ?>"></div>
-      <label class="check mb"><input type="checkbox" name="safety_face" value="1"<?= $S['face_required'] ? ' checked' : '' ?>> Face must be visible: video without a face is blurred for the other person</label>
       <p class="muted small mb">Always treated as nudity: exposed breasts, genitals, buttocks and anus, and sexual content. Exposed or covered, a face and clothed upper body are fine.</p>
       <button class="btn btn-primary"><i class="fa-solid fa-floppy-disk"></i> Save rules</button>
     </form>
@@ -4278,8 +4277,8 @@ function js_rtc()
 'use strict';
 /* ZAVENTRA website: voice / video calls and live streams. Same api.php routes and the same WebRTC signalling as
  * the Android app, so website and app members call and watch each other. Live video goes through the live server
- * (LiveKit) when the server is set up, phone-to-phone otherwise. A free on-device check (nsfwjs + face-api, run in
- * this browser; frames never leave it) hides nudity and ends calls / lives that show it. */
+ * (LiveKit) when the server is set up, phone-to-phone otherwise. A free on-device check (nsfwjs, run in this
+ * browser; frames never leave it) hides nudity and ends calls / lives that show it. */
 const Z = window.Z || {};
 if (!Z.logged || !Z.api) return;
 const $ = (s, r) => (r || document).querySelector(s);
@@ -4292,10 +4291,8 @@ let TOKEN = Z.api.token;
 const CDN = 'https://cdn.jsdelivr.net/npm/';
 const LIBS = {
   livekit: [CDN + 'livekit-client@2.26.3/dist/livekit-client.umd.js'],
-  nsfw: [CDN + 'nsfwjs@4.4.0/dist/models/mobilenet_v2/model.min.js', CDN + 'nsfwjs@4.4.0/dist/models/mobilenet_v2/group1-shard1of1.min.js', CDN + 'nsfwjs@4.4.0/dist/browser/nsfwjs.min.js'],
-  face: [CDN + '@vladmandic/face-api@1.7.15/dist/face-api.js']
+  nsfw: [CDN + 'nsfwjs@4.4.0/dist/models/mobilenet_v2/model.min.js', CDN + 'nsfwjs@4.4.0/dist/models/mobilenet_v2/group1-shard1of1.min.js', CDN + 'nsfwjs@4.4.0/dist/browser/nsfwjs.min.js']
 };
-const FACE_MODELS = CDN + '@vladmandic/face-api@1.7.15/model/';
 const loading = {};
 function script(src){
   if (!loading[src]) loading[src] = new Promise((ok, no) => {
@@ -4330,19 +4327,18 @@ const iceOf = c => ({candidate: c.candidate, sdpMid: c.sdpMid, sdpMLineIndex: c.
 
 /* ---------------- free on-device safety check ---------------- */
 const Guard = {
-  _p: null, rules: null, model: null, face: false, _c: null,
+  _p: null, rules: null, model: null, _c: null,
   load(){
     if (!this._p) this._p = (async () => {
       const rules = api('safety').then(r => { this.rules = r.safety || {}; }).catch(() => { this.rules = {}; });
       await lib('nsfw');
       this.model = await window.nsfwjs.load('MobileNetV2');
-      try { await lib('face'); await window.faceapi.nets.tinyFaceDetector.loadFromUri(FACE_MODELS); this.face = true; } catch (e) { this.face = false; }
       await rules;
       return this;
     })().catch(e => { this._p = null; throw e; });
     return this._p;
   },
-  /* What one frame of a <video> shows: {nsfw, sexy, face} (face = detector score, 1 when the detector isn't available). */
+  /* What one frame of a <video> shows: {nsfw, sexy}. */
   async frame(video){
     if (!video || video.readyState < 2 || !video.videoWidth) return null;
     await this.load();
@@ -4351,12 +4347,7 @@ const Guard = {
     c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
     const p = {};
     (await this.model.classify(c)).forEach(x => { p[x.className] = x.probability; });
-    let face = 1;
-    if (this.face){
-      const d = await window.faceapi.detectSingleFace(c, new window.faceapi.TinyFaceDetectorOptions({inputSize: 224, scoreThreshold: 0.3}));
-      face = d ? d.score : 0;
-    }
-    return {nsfw: (p.Porn || 0) + (p.Hentai || 0), sexy: p.Sexy || 0, face: face};
+    return {nsfw: (p.Porn || 0) + (p.Hentai || 0), sexy: p.Sexy || 0};
   },
   judge(f){
     const r = this.rules || {};
@@ -4365,7 +4356,6 @@ const Guard = {
     if (f.sexy >= Math.max(parseFloat(r.parts) || 0.6, 0.85)) return {kind: 'SEXY', score: f.sexy, ban: false}; // underwear / swimwear: hidden, never banned
     return null;
   },
-  faceRequired(){ const r = this.rules; if (!r || r.face_required === undefined || r.face_required === null) return true; return r.face_required === true || r.face_required === 1 || r.face_required === '1'; },
   /* 2 of the last 3 checks with a banned problem */
   strike(hits, kind){ hits.push(kind || null); if (hits.length > 3) hits.shift(); const real = hits.filter(Boolean); return real.length >= 2 ? real[real.length - 1] : null; }
 };
@@ -4415,7 +4405,7 @@ function cOpen(){ zc.hidden = false; document.body.classList.add('in-call'); cRe
 function cClose(){ zc.hidden = true; document.body.classList.remove('in-call'); zq('#zcRemote').srcObject = null; zq('#zcLocal').srcObject = null; }
 function newCall(call, user, ice, outgoing){
   return {id: call.id, peer: user || {name: 'ZAVENTRA member'}, ice: ice || [], video: call.type === 'video', outgoing: outgoing, phase: outgoing ? 'ringing' : 'incoming',
-    mic: true, cam: call.type === 'video', outbox: [], after: 0, pending: [], remoteSet: false, hitsPeer: [], hitsSelf: [], tick: 0};
+    mic: true, cam: call.type === 'video', outbox: [], after: 0, pending: [], remoteSet: false, hitsPeer: [], hitsSelf: []};
 }
 function media(video, hd){
   return navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true},
@@ -4570,15 +4560,14 @@ function onConnected(){
 }
 async function callSafety(c){
   if (c !== C || c.closing || c.phase !== 'active' || c.safetyBusy) return;
-  c.safetyBusy = true; c.tick++;
+  c.safetyBusy = true;
   try {
     if (c.remoteVideo && !c.peerCamOff){
       const f = await Guard.frame(zq('#zcRemote'));
       if (f && c === C && !c.closing){
         const j = Guard.judge(f);
-        const noFace = Guard.faceRequired() && c.tick > 2 && f.face < 0.3;
-        c.peerBlur = !!j || noFace;
-        c.blurWhy = j ? 'Video hidden for safety' : (noFace ? 'Video hidden: their face is not visible' : '');
+        c.peerBlur = !!j;
+        c.blurWhy = j ? 'Video hidden for safety' : '';
         cRender();
         const v = Guard.strike(c.hitsPeer, j && j.ban ? j.kind : null);
         if (v && j) return await callViolation(c, 'peer', j.score, v);
@@ -4588,7 +4577,7 @@ async function callSafety(c){
       const f = await Guard.frame(zq('#zcLocal'));
       if (f && c === C && !c.closing){
         const j = Guard.judge(f);
-        c.selfWarn = !!j || (Guard.faceRequired() && c.tick > 2 && f.face < 0.3);
+        c.selfWarn = !!j;
         cRender();
         const v = Guard.strike(c.hitsSelf, j && j.ban ? j.kind : null);
         if (v && j) return await callViolation(c, 'self', j.score, v);
@@ -4658,7 +4647,7 @@ if (stage && stage.dataset.on === '1') liveWatch(stage);
 async function liveWatch(st){
   const id = parseInt(st.dataset.live, 10), hostId = parseInt(st.dataset.host, 10);
   const v = $('#lvVideo', st);
-  const S = {id: id, seen: new Set(), feed: $('#lvFeed', st), hearts: 0, viewers: 0, after: 0, cafter: 0, out: [], pending: [], hits: [], tick: 0, ended: false};
+  const S = {id: id, seen: new Set(), feed: $('#lvFeed', st), hearts: 0, viewers: 0, after: 0, cafter: 0, out: [], pending: [], hits: [], ended: false};
   const stats = () => { setText(st, 'viewers', S.viewers); setText(st, 'hearts', S.hearts); };
   const playing = on => { st.classList.toggle('playing', on); };
   const sound = need => { $('.lv-sound', st).hidden = !need; };
@@ -4751,14 +4740,12 @@ async function liveWatch(st){
   // the free safety check on the host's video
   S.guardT = setInterval(async () => {
     if (S.ended || S.gBusy || !st.classList.contains('playing')) return;
-    S.gBusy = true; S.tick++;
+    S.gBusy = true;
     try {
       const f = await Guard.frame(v);
       if (f && !S.ended){
         const j = Guard.judge(f);
-        const noFace = Guard.faceRequired() && S.tick > 2 && f.face < 0.3;
-        const b = $('.lv-blur', st); b.hidden = !(j || noFace);
-        $('span', b).textContent = j ? 'Video hidden for safety' : 'Video hidden: the host’s face is not visible';
+        $('.lv-blur', st).hidden = !j;
         const k = Guard.strike(S.hits, j && j.ban ? j.kind : null);
         if (k && j){
           clearInterval(S.guardT);
@@ -4793,7 +4780,7 @@ const studio = $('#liveStudio');
 if (studio) liveHost(studio);
 async function liveHost(st){
   const v = $('#lsVideo', st), startBtn = $('#lsStart', st);
-  const S = {seen: new Set(), feed: $('#lvFeed', st), hearts: 0, viewers: 0, peak: 0, after: 0, cafter: 0, out: [], pcs: new Map(), hits: [], tick: 0, ended: false, mic: true, cam: true};
+  const S = {seen: new Set(), feed: $('#lvFeed', st), hearts: 0, viewers: 0, peak: 0, after: 0, cafter: 0, out: [], pcs: new Map(), hits: [], ended: false, mic: true, cam: true};
   try {
     S.local = await media(true, true);
     v.srcObject = S.local; await v.play().catch(() => {});
@@ -4894,12 +4881,12 @@ async function liveHost(st){
   }
   async function guard(){
     if (S.ended || S.gBusy || !S.cam) return;
-    S.gBusy = true; S.tick++;
+    S.gBusy = true;
     try {
       const f = await Guard.frame(v);
       if (f && !S.ended){
         const j = Guard.judge(f);
-        $('.lv-warn', st).hidden = !(j || (Guard.faceRequired() && S.tick > 2 && f.face < 0.3));
+        $('.lv-warn', st).hidden = !j;
         const k = Guard.strike(S.hits, j && j.ban ? j.kind : null);
         if (k && j){
           clearInterval(S.guardT);
