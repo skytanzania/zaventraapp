@@ -521,6 +521,18 @@ function fcm_access_token()
     q("REPLACE INTO settings (k, v) VALUES ('fcm_token', ?), ('fcm_token_exp', ?)", [$r['access_token'], (string)($now + (int)($r['expires_in'] ?? 3600))]);
     return $r['access_token'];
 }
+/* The last push Google refused (shown in admin.php → System), so a wrong key or permission is never silent. */
+function push_note_error($code, $status, $message)
+{
+    try { q("REPLACE INTO settings (k, v) VALUES ('push_last_error', ?)", [json_encode(['at' => gmdate('c'), 'code' => (int)$code, 'status' => (string)$status, 'message' => mb_substr((string)$message, 0, 300)])]); } catch (Throwable $e) {}
+}
+function push_note_ok()
+{
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    try { q("REPLACE INTO settings (k, v) VALUES ('push_last_ok', ?)", [gmdate('c')]); } catch (Throwable $e) {}
+}
 /* Queue a push to every device of a member; sent after the response has gone back to the phone. */
 function push_user($uid, $title, $body, $data = [])
 {
@@ -535,7 +547,7 @@ function push_flush()
     if (!$ZPUSH) return;
     if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
     elseif (function_exists('litespeed_finish_request')) @litespeed_finish_request();
-    try { $tok = fcm_access_token(); } catch (Throwable $e) { error_log('ZAVENTRA push: ' . $e->getMessage()); return; }
+    try { $tok = fcm_access_token(); } catch (Throwable $e) { error_log('ZAVENTRA push: ' . $e->getMessage()); push_note_error(0, 'SIGN_IN', $e->getMessage()); return; }
     foreach ($ZPUSH as $p) {
         list($uid, $title, $body, $data) = $p;
         $devices = rows("SELECT t.id, t.token, u.lang FROM push_tokens t JOIN users u ON u.id=t.user_id WHERE t.user_id=? AND u.push_enabled=1 AND u.status='active' ORDER BY t.id DESC LIMIT 5", [$uid]);
@@ -550,6 +562,8 @@ function push_flush()
                 list($code, $r) = fcm_http('POST', FCM_API_BASE . '/projects/' . FIREBASE_PROJECT_ID . '/messages:send', ['Authorization: Bearer ' . $tok, 'Content-Type: application/json'], json_encode($msg));
                 $st = $r['error']['status'] ?? '';
                 if ($code === 404 || $st === 'UNREGISTERED' || ($code === 400 && $st === 'INVALID_ARGUMENT')) q("DELETE FROM push_tokens WHERE id=?", [$d['id']]);
+                elseif ($code !== 200) push_note_error($code, $st, (string)($r['error']['message'] ?? ''));
+                else push_note_ok();
             } catch (Throwable $e) { error_log('ZAVENTRA push: ' . $e->getMessage()); }
         }
     }

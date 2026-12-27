@@ -120,6 +120,82 @@ function lk_close_room($lid)
     }
 }
 
+/* ---------------- push notification test ---------------- */
+function push_explain($code, $st, $msg)
+{
+    $proj = cfg('FIREBASE_PROJECT_ID');
+    $m = [
+        'SENDER_ID_MISMATCH' => "This phone got its push ID from a different Firebase project than the one the server sends with. FIREBASE_API_KEY, FIREBASE_APP_ID and FIREBASE_SENDER_ID in config.php must come from the same Firebase project as FIREBASE_PROJECT_ID ($proj) and the service account file. Fix config.php, then the member opens the app once to get a new push ID.",
+        'PERMISSION_DENIED' => "The service account file is not allowed to send pushes for project $proj. In Google Cloud Console (project $proj) open APIs & Services → Library and enable “Firebase Cloud Messaging API”. Use a service account key made in Firebase → Project settings → Service accounts → Generate new private key, from this same project.",
+        'UNAUTHENTICATED' => 'Google did not accept the server\'s sign-in. Make a new key in Firebase → Project settings → Service accounts → Generate new private key and upload it in place of the old file.',
+        'UNREGISTERED' => 'This phone\'s push ID is no longer valid (the app was removed, reinstalled or its data cleared). It was removed; the member gets a new one the next time they open the app.',
+        'NOT_FOUND' => 'This phone\'s push ID is no longer valid (the app was removed, reinstalled or its data cleared). It was removed; the member gets a new one the next time they open the app.',
+        'INVALID_ARGUMENT' => 'Google says this push ID is not valid. It was removed; the member gets a new one the next time they open the app.',
+        'QUOTA_EXCEEDED' => 'Too many pushes were sent in a short time. Try again in a few minutes.',
+        'UNAVAILABLE' => 'Google\'s push service was busy. Try again in a minute.',
+        'INTERNAL' => 'Google\'s push service had an error. Try again in a minute.',
+        'SIGN_IN' => 'The server could not sign in to Google with the service account file. ' . (stripos($msg, 'invalid_grant') !== false ? 'The key was deleted in Firebase, or the server clock is wrong. Make a new key in Firebase → Project settings → Service accounts → Generate new private key.' : 'Check that the file is the full JSON key downloaded from Firebase.'),
+    ];
+    return $m[$st] ?? ('Google answered ' . ($code ?: 'nothing') . ($st ? " ($st)" : '') . ($msg !== '' ? ': ' . $msg : '.'));
+}
+function push_test($uid)
+{
+    $steps = [];
+    $add = function ($ok, $label, $detail = '') use (&$steps) { $steps[] = [$ok, $label, $detail]; return $ok; };
+    $proj = cfg('FIREBASE_PROJECT_ID');
+    $app = ['FIREBASE_API_KEY' => cfg('FIREBASE_API_KEY'), 'FIREBASE_APP_ID' => cfg('FIREBASE_APP_ID'), 'FIREBASE_SENDER_ID' => cfg('FIREBASE_SENDER_ID')];
+    $missing = array_keys(array_filter($app, function ($v) { return $v === ''; }));
+    if (!$add($proj !== '', 'Firebase project in config.php', $proj !== '' ? $proj : 'FIREBASE_PROJECT_ID is empty in config.php.')) return $steps;
+    if (!$add(!$missing, 'App settings in config.php (the app needs them to get a push ID)', $missing ? implode(', ', $missing) . ' empty. Copy them from Firebase → Project settings → General → Your apps → Android app.' : 'API key, app ID and sender ID are set.')) return $steps;
+    if ($app['FIREBASE_APP_ID'] !== '' && strpos($app['FIREBASE_APP_ID'], ':' . $app['FIREBASE_SENDER_ID'] . ':') === false)
+        $add(false, 'App ID and sender ID belong together', 'FIREBASE_APP_ID (' . $app['FIREBASE_APP_ID'] . ') does not contain FIREBASE_SENDER_ID (' . $app['FIREBASE_SENDER_ID'] . '). They must both come from the same Android app in the same Firebase project.');
+    $f = fcm_sa_file();
+    if (!$add($f !== '', 'Service account file found', $f !== '' ? basename($f) : 'Set FIREBASE_SERVICE_ACCOUNT_FILE in config.php to the full path of the JSON key (keep it outside public_html).')) return $steps;
+    $sa = json_decode((string)@file_get_contents($f), true);
+    if (!$add(is_array($sa) && !empty($sa['private_key']) && !empty($sa['client_email']), 'Service account file is a valid key', is_array($sa) ? ($sa['client_email'] ?? '') : 'The file is not a JSON key. Download it again from Firebase → Project settings → Service accounts.')) return $steps;
+    if (!empty($sa['project_id']) && $sa['project_id'] !== $proj)
+        $add(false, 'Key and Firebase project match', "The key belongs to project “{$sa['project_id']}” but FIREBASE_PROJECT_ID is “{$proj}”. Either use a key from the $proj Firebase project (Project settings → Service accounts → Generate new private key), or give {$sa['client_email']} the “Firebase Cloud Messaging API Admin” role in $proj.");
+    q("DELETE FROM settings WHERE k IN ('fcm_token','fcm_token_exp')"); // test with a fresh sign-in
+    try { $tok = fcm_access_token(); $add(true, 'Server signs in to Google', 'OK'); }
+    catch (Throwable $e) { $add(false, 'Server signs in to Google', push_explain(0, 'SIGN_IN', $e->getMessage())); return $steps; }
+    $u = row("SELECT id, name, push_enabled, status FROM users WHERE id=?", [$uid]);
+    if (!$add((bool)$u, 'Member found', $u ? $u['name'] . ' #' . $u['id'] : 'No member with that email or ID.')) return $steps;
+    if (!$add((int)$u['push_enabled'] === 1, 'Member has notifications turned on in the app', (int)$u['push_enabled'] === 1 ? 'Yes' : 'No — they turned notifications off in the app\'s settings.')) return $steps;
+    $dev = rows("SELECT id, token, platform, COALESCE(updated_at, created_at) at FROM push_tokens WHERE user_id=? ORDER BY id DESC LIMIT 5", [$uid]);
+    if (!$add((bool)$dev, 'Member\'s phone is registered for push', $dev ? count($dev) . ' phone(s), last ' . ago($dev[0]['at']) : 'None. The member must allow notifications when the app asks (or in Android Settings → Apps → ZAVENTRA → Notifications), then open the app once while signed in. If it stays empty, the app settings in config.php are wrong.')) return $steps;
+    foreach ($dev as $i => $d) {
+        $msg = ['message' => ['token' => $d['token'], 'notification' => ['title' => site() . ' test', 'body' => 'If you can see this, notifications work 🎉'],
+            'data' => ['type' => 'system', 'title' => site() . ' test', 'body' => 'If you can see this, notifications work 🎉'],
+            'android' => ['priority' => 'high', 'notification' => ['channel_id' => 'zaventra_main', 'sound' => 'default']]]];
+        list($code, $r) = fcm_http('POST', FCM_API_BASE . '/projects/' . $proj . '/messages:send', ['Authorization: Bearer ' . $tok, 'Content-Type: application/json'], json_encode($msg));
+        $st = (string)($r['error']['status'] ?? ''); $em = (string)($r['error']['message'] ?? '');
+        foreach ((array)($r['error']['details'] ?? []) as $dd) if (!empty($dd['errorCode'])) $st = $dd['errorCode'];
+        if ($code === 404 || $st === 'UNREGISTERED' || ($code === 400 && $st === 'INVALID_ARGUMENT')) q("DELETE FROM push_tokens WHERE id=?", [$d['id']]);
+        $add($code === 200, 'Phone ' . ($i + 1) . ' (registered ' . ago($d['at']) . ')', $code === 200 ? 'Google accepted it and is delivering it now.' : push_explain($code, $st, $em));
+    }
+    return $steps;
+}
+function adm_push_test($me)
+{
+    $who = trim((string)($_POST['who'] ?? ''));
+    $uid = isset($_POST['id']) && (int)$_POST['id'] ? (int)$_POST['id'] : (ctype_digit($who) ? (int)$who : (int)val("SELECT id FROM users WHERE email=?", [strtolower($who)]));
+    $steps = push_test($uid);
+    $_SESSION['push_test'] = ['uid' => $uid, 'steps' => $steps, 'at' => time()];
+    $bad = array_filter($steps, function ($x) { return !$x[0]; });
+    flash($bad ? 'The test found a problem — see the steps below.' : 'Test push sent. Check the phone.', $bad ? 'error' : 'success');
+}
+function push_test_card()
+{
+    $t = $_SESSION['push_test'] ?? null;
+    unset($_SESSION['push_test']);
+    if (!$t) return '';
+    $h = '<div class="card"><h3>Push test result</h3>';
+    foreach ($t['steps'] as $s) $h .= '<div class="chk ' . ($s[0] ? 'ok' : 'no') . '"><i class="fa-solid fa-' . ($s[0] ? 'circle-check' : 'circle-exclamation') . '"></i><span><b>' . e($s[1]) . '</b><small>' . e($s[2]) . '</small></span></div>';
+    $allOk = !array_filter($t['steps'], function ($x) { return !$x[0]; });
+    if ($allOk) $h .= '<p class="small mt"><b>Google accepted the push.</b> If it still does not show on the phone while the app is closed, the phone is blocking it: see the phone settings tips on the System page.</p>';
+    return $h . '</div>';
+}
+
 /* ---------------- sign in / out ---------------- */
 if (isset($_GET['logout']) && hash_equals(csrf(), (string)($_GET['t'] ?? ''))) {
     alog('logout');
@@ -498,6 +574,7 @@ if ($tab === 'dashboard') {
     $self = $uid === (int)$me['id'];
     $prem = premium($u); ?>
   <p><a href="<?= e(A('users')) ?>">‹ Members</a></p>
+  <?= push_test_card() ?>
   <div class="card hero">
     <img class="big-av" src="<?= e(avatar($u)) ?>" alt="">
     <div class="grow">
@@ -530,6 +607,7 @@ if ($tab === 'dashboard') {
       <?= $prem ? abtn('admin_user', $uid, 'revoke_premium', 'Remove Premium', '', 'Remove Premium from ' . $u['name'] . '?') : '' ?>
       <?= $u['role'] === 'admin' ? ($self ? '' : abtn('admin_user', $uid, 'remove_admin', 'Remove admin', '', 'Remove admin rights?')) : abtn('admin_user', $uid, 'make_admin', '<i class="fa-solid fa-user-shield"></i> Make admin', '', 'Give ' . $u['name'] . ' full admin rights?') ?>
       <?= abtn('user_logout', $uid, '', '<i class="fa-solid fa-right-from-bracket"></i> Sign out everywhere', '', 'Sign ' . $u['name'] . ' out of the app and website?') ?>
+      <?= abtn('push_test', $uid, '', '<i class="fa-solid fa-bell"></i> Send test push') ?>
       <?= (int)$u['mod_strikes'] ? abtn('user_strikes', $uid, '', 'Reset photo strikes') : '' ?>
       <?= $self ? '' : abtn('admin_user', $uid, 'delete', '<i class="fa-solid fa-trash"></i> Delete account', 'danger', 'Permanently delete ' . $u['name'] . ' and all their data? This cannot be undone.') ?>
     </div></div>
@@ -837,6 +915,7 @@ if ($tab === 'dashboard') {
         ['Uploads folder writable', is_writable(UPLOAD_DIR), UPLOAD_DIR],
         ['HTTPS', (($_SERVER['HTTPS'] ?? '') !== '' && $_SERVER['HTTPS'] !== 'off') || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https', 'needed for calls and lives in browsers'],
     ]; ?>
+  <?= push_test_card() ?>
   <div class="stats">
     <div class="stat"><i class="fa-brands fa-php"></i><div><span>PHP</span><b><?= e(PHP_VERSION) ?></b><small>memory <?= e(ini_get('memory_limit')) ?> · upload <?= e(ini_get('upload_max_filesize')) ?></small></div></div>
     <div class="stat"><i class="fa-solid fa-database"></i><div><span>Database</span><b><?= human_bytes($dbsize) ?></b><small><?= e($dbv) ?> · <?= count($tables) ?> tables</small></div></div>
@@ -845,6 +924,24 @@ if ($tab === 'dashboard') {
   </div>
   <div class="g2">
     <div class="card"><h3>Setup checks</h3><?php foreach ($checks as $c): ?><div class="chk <?= $c[1] ? 'ok' : 'no' ?>"><i class="fa-solid fa-<?= $c[1] ? 'circle-check' : 'circle-exclamation' ?>"></i><span><b><?= e($c[0]) ?></b><small><?= e($c[2]) ?></small></span></div><?php endforeach; ?></div>
+    <div class="card"><h3>Push notifications</h3>
+      <?php $pe = json_decode((string)setting('push_last_error', ''), true); $pok = setting('push_last_ok', ''); ?>
+      <p class="small"><?= n(val("SELECT COUNT(*) FROM push_tokens")) ?> phones registered · <?= n(val("SELECT COUNT(DISTINCT user_id) FROM push_tokens")) ?> members<?= $pok ? ' · last push delivered to Google ' . e(ago(date('Y-m-d H:i:s', strtotime($pok)))) : '' ?></p>
+      <?php if ($pe && (!$pok || strtotime($pe['at']) > strtotime($pok))): ?><p class="warnbox mt"><i class="fa-solid fa-triangle-exclamation"></i> Last refusal, <?= e(ago(date('Y-m-d H:i:s', strtotime($pe['at'])))) ?>: <?= e(push_explain($pe['code'], $pe['status'], $pe['message'])) ?></p><?php endif; ?>
+      <form method="post" class="form mt"><?= csrf_field() ?><input type="hidden" name="action" value="push_test">
+        <label>Send a test push to (email or member ID)<input name="who" required placeholder="you@example.com" value="<?= e(me()['email']) ?>"></label>
+        <button class="b primary"><i class="fa-solid fa-bell"></i> Test push</button></form>
+      <details class="mt"><summary><b>Phone settings that block notifications when the app is closed</b></summary>
+        <ul class="tips small">
+          <li><b>All phones:</b> Settings → Apps → ZAVENTRA → Notifications → allow, and turn on every category.</li>
+          <li><b>Battery:</b> Settings → Apps → ZAVENTRA → Battery → <i>Unrestricted</i> (or “No restrictions” / “Don't optimise”).</li>
+          <li><b>Tecno, Infinix, itel:</b> Phone Master / Settings → App management → ZAVENTRA → <i>Auto-start</i> on, and in Power saving turn off “Smart power saving” for ZAVENTRA.</li>
+          <li><b>Xiaomi, Redmi, POCO:</b> Settings → Apps → ZAVENTRA → <i>Autostart</i> on, Battery saver → <i>No restrictions</i>.</li>
+          <li><b>Samsung:</b> Settings → Battery → Background usage limits → remove ZAVENTRA from “Sleeping apps” and “Deep sleeping apps”.</li>
+          <li><b>Oppo, Realme, Vivo:</b> Settings → Battery → ZAVENTRA → allow background activity and auto-launch.</li>
+          <li>Swiping the app away is fine on most phones; <b>“Force stop”</b> blocks all notifications until the app is opened again.</li>
+        </ul></details>
+    </div>
     <div class="card"><h3>Clean up</h3><p class="muted small">Removes old temporary data (sync events, call and live signals, app events older than 180 days, unused sign-ins older than 90 days) and closes stuck calls and lives. Member data is not touched.</p>
       <?= abtn('maintenance', 0, '', '<i class="fa-solid fa-broom"></i> Clean up now', 'primary', 'Remove old temporary data now?') ?>
       <h3 class="mt">Biggest tables</h3><?php foreach (array_slice($tables, 0, 12) as $t): ?><div class="hb"><span><?= e($t['t']) ?></span><i><em style="width:<?= $dbsize ? max(1, round(100 * $t['b'] / max(1, $tables[0]['b']))) : 0 ?>%"></em></i><b><?= human_bytes((int)$t['b']) ?> <small class="muted">· ~<?= n($t['r']) ?> rows</small></b></div><?php endforeach; ?>
@@ -857,7 +954,7 @@ if ($tab === 'dashboard') {
     $names = ['admin_user' => 'Member', 'user_suspend' => 'Suspended member', 'user_restore' => 'Restored member', 'user_logout' => 'Signed member out', 'user_message' => 'Messaged member',
         'user_password' => 'Changed password', 'user_edit' => 'Edited member', 'user_strikes' => 'Reset strikes', 'admin_report' => 'Report', 'admin_payment' => 'Payment', 'admin_verification' => 'Verification',
         'admin_photo_review' => 'Photo review', 'admin_photo_delete' => 'Deleted photo', 'admin_plan_save' => 'Saved plan', 'admin_plan_delete' => 'Deleted plan', 'admin_errors' => 'App errors',
-        'admin_safety' => 'Safety rules', 'admin_safety_add' => 'Added fingerprints', 'admin_safety_delete' => 'Removed fingerprints', 'admin_settings' => 'Settings', 'live_end' => 'Ended live',
+        'admin_safety' => 'Safety rules', 'admin_safety_add' => 'Added fingerprints', 'admin_safety_delete' => 'Removed fingerprints', 'admin_settings' => 'Settings', 'live_end' => 'Ended live', 'push_test' => 'Test push',
         'call_end' => 'Ended call', 'broadcast_start' => 'Sent notification', 'maintenance' => 'Clean up', 'login' => 'Signed in', 'logout' => 'Signed out', 'export_members' => 'Exported members']; ?>
   <div class="card flush"><div class="tbl"><table><thead><tr><th>When</th><th>Admin</th><th>Action</th><th>Details</th><th>IP</th></tr></thead><tbody>
     <?php if (!$list) echo '<tr><td colspan="5" class="muted center">Nothing yet.</td></tr>'; foreach ($list as $l): ?>
@@ -929,6 +1026,7 @@ a{color:var(--brand);text-decoration:none}a:hover{text-decoration:underline}
 .row .ico{width:38px;text-align:center;color:var(--warn)}
 .line{padding:7px 0;border-bottom:1px dashed var(--line)}.line:last-child{border:0}
 .tbl{overflow-x:auto}
+.tips{margin:8px 0 0 18px}.tips li{margin:5px 0}
 table{width:100%;border-collapse:collapse}
 th{text-align:left;font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:10px 14px;border-bottom:1px solid var(--line);background:#fcfaff;white-space:nowrap}
 td{padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:middle}
