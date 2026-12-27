@@ -197,6 +197,92 @@ function push_test_card()
     return $h . '</div>';
 }
 
+/* ---------------- email ---------------- */
+function mail_explain($err)
+{
+    $e = strtolower((string)$err);
+    if ($e === '') return '';
+    if (strpos($e, 'could not authenticate') !== false || strpos($e, '535') !== false || strpos($e, 'authentication failed') !== false)
+        return 'The email account or its password is wrong. MAIL_USER must be the full address (for example no-reply@salesmaster.co.tz) and MAIL_PASS that mailbox\'s password — reset it in cPanel → Email Accounts → Manage → Password if unsure.';
+    if (strpos($e, 'could not connect') !== false || strpos($e, 'failed to connect') !== false || strpos($e, 'connection refused') !== false || strpos($e, 'timed out') !== false || strpos($e, 'network is unreachable') !== false || strpos($e, 'getaddrinfo') !== false)
+        return 'The server could not reach ' . MAIL_HOST . ' on port ' . MAIL_PORT . '. On cPanel use MAIL_HOST \'mail.your-domain\' (or \'localhost\'), with port 465 + \'ssl\' or port 587 + \'tls\'. cPanel → Email Accounts → Connect Devices shows the exact “Outgoing Server”.';
+    if (strpos($e, 'certificate') !== false || strpos($e, 'ssl') !== false && strpos($e, 'peer') !== false || strpos($e, 'crypto') !== false)
+        return 'The mail server\'s security certificate does not match ' . MAIL_HOST . '. Use the server name shown in cPanel → Email Accounts → Connect Devices → Outgoing Server, or MAIL_HOST \'localhost\' with MAIL_PORT 587, MAIL_SECURE \'tls\' and MAIL_ALLOW_SELF_SIGNED true.';
+    if (strpos($e, 'sender address rejected') !== false || strpos($e, 'not owned') !== false || strpos($e, 'from address') !== false || strpos($e, '553') !== false)
+        return 'The mail server refused the sender address. MAIL_FROM must be an address on your own domain — best leave it empty so the MAIL_USER address is used.';
+    if (strpos($e, 'recipient') !== false || strpos($e, '550') !== false)
+        return 'The receiving server refused this address (it may not exist). Check the member\'s email.';
+    if (strpos($e, 'exceeded') !== false || strpos($e, 'too many') !== false || strpos($e, '421') !== false || strpos($e, '451') !== false)
+        return 'Your hosting\'s hourly email limit was reached. Wait an hour and continue, or choose a slower speed.';
+    if (strpos($e, 'mail()') !== false) return 'Emails are using PHP mail(). Fill MAIL_HOST, MAIL_USER and MAIL_PASS in config.php and upload the PHPMailer folder to send through your email account.';
+    return '';
+}
+function mail_compose($text, $name = '', $btn = '', $url = '')
+{
+    $h = htmlspecialchars((string)$text);
+    $h = str_replace(['{name}', '{NAME}', '{Name}'], htmlspecialchars((string)$name), $h);
+    $h = preg_replace('~(https?://[^\s<]+)~', '<a href="$1" style="color:#e11d74">$1</a>', $h);
+    $out = '';
+    foreach (preg_split("/\r?\n\s*\r?\n/", trim($h)) as $para) if (trim($para) !== '') $out .= '<p style="margin:0 0 14px">' . nl2br(trim($para)) . '</p>';
+    if ($btn !== '' && preg_match('~^https?://~', $url)) $out .= mail_button($btn, $url);
+    return $out;
+}
+function mail_subject($sub, $name) { return str_replace(['{name}', '{NAME}', '{Name}'], (string)$name, (string)$sub); }
+function first_name($n) { $n = trim((string)$n); return $n === '' ? '' : preg_split('/\s+/', $n)[0]; }
+function email_job() { $j = json_decode((string)setting('adm_email_job', ''), true); return is_array($j) ? $j : null; }
+function email_job_save($j) { q("REPLACE INTO settings (k, v) VALUES ('adm_email_job', ?)", [json_encode($j, JSON_UNESCAPED_UNICODE)]); }
+function email_aud_where($aud, $country) { return aud_sql($aud, $country) . " AND u.email_notify=1 AND u.email<>''"; }
+function adm_user_email($me)
+{
+    $u = row("SELECT * FROM users WHERE id=?", [(int)$_POST['id']]);
+    $sub = mb_substr(trim(strip_tags((string)($_POST['subject'] ?? ''))), 0, 150); $msg = trim((string)($_POST['message'] ?? ''));
+    if (!$u || $sub === '' || $msg === '') { flash('Write a subject and a message.', 'error'); return; }
+    $r = mail_send_raw($u['email'], mail_subject($sub, first_name($u['name'])), mail_layout(mail_compose(mb_substr($msg, 0, 5000), first_name($u['name'])), (int)$u['id']), ['name' => $u['name'], 'unsub' => mail_unsub_link($u['id'])]);
+    if ($r['ok']) { mail_note_ok(); flash('Email sent to ' . $u['email'] . '.' . (mail_smtp_ready() ? '' : ' (It used PHP mail(), so it may land in spam.)')); }
+    else { mail_note_error($r['error']); flash('The email was not sent: ' . (mail_explain($r['error']) ?: $r['error']), 'error'); }
+}
+function adm_email_test($me)
+{
+    $to = trim((string)($_POST['to'] ?? ''));
+    $html = mail_layout('<p style="margin:0 0 14px">Hello! 👋</p><p style="margin:0 0 14px">This is a test email from <b>' . htmlspecialchars(site()) . '</b>. If you can read it, sending emails works.</p>'
+        . '<p style="margin:0;color:#8a8199;font-size:13px">Sent ' . gmdate('j M Y, H:i') . ' UTC ' . (mail_smtp_ready() ? 'through ' . htmlspecialchars(MAIL_HOST) : 'with PHP mail()') . '.</p>');
+    $r = mail_send_raw($to, site() . ' test email', $html, ['debug' => true]);
+    $r['ok'] ? mail_note_ok() : mail_note_error($r['error']);
+    $_SESSION['email_test'] = ['to' => $to, 'ok' => $r['ok'], 'error' => $r['error'], 'explain' => mail_explain($r['error']), 'log' => mb_substr($r['log'], 0, 12000), 'smtp' => mail_smtp_ready()];
+    flash($r['ok'] ? 'Test email sent to ' . $to . '. Check the inbox (and the spam folder).' : 'The test email was not sent — see the details below.', $r['ok'] ? 'success' : 'error');
+}
+function email_form_values()
+{
+    $aud = in_array($_POST['audience'] ?? '', ['all', 'premium', 'free', 'new', 'inactive', 'country'], true) ? $_POST['audience'] : 'all';
+    return ['subject' => mb_substr(trim(strip_tags((string)($_POST['subject'] ?? ''))), 0, 150), 'body' => mb_substr(trim((string)($_POST['message'] ?? '')), 0, 8000),
+        'btn' => mb_substr(trim(strip_tags((string)($_POST['btn'] ?? ''))), 0, 40), 'url' => mb_substr(trim((string)($_POST['url'] ?? '')), 0, 300),
+        'aud' => $aud, 'country' => mb_substr((string)($_POST['country'] ?? ''), 0, 60), 'rate' => max(0, min(5000, (int)($_POST['rate'] ?? 300)))];
+}
+function adm_email_testme($me)
+{
+    $v = email_form_values();
+    $_SESSION['email_draft'] = $v;
+    if ($v['subject'] === '' || $v['body'] === '') { flash('Write a subject and a message first.', 'error'); return; }
+    $r = mail_send_raw($me['email'], '[TEST] ' . mail_subject($v['subject'], first_name($me['name'])), mail_layout(mail_compose($v['body'], first_name($me['name']), $v['btn'], $v['url']), (int)$me['id']), ['unsub' => mail_unsub_link($me['id'])]);
+    $r['ok'] ? mail_note_ok() : mail_note_error($r['error']);
+    flash($r['ok'] ? 'Test sent to ' . $me['email'] . '. Check how it looks, then press Start sending.' : 'The test was not sent: ' . (mail_explain($r['error']) ?: $r['error']), $r['ok'] ? 'success' : 'error');
+}
+function adm_email_start($me)
+{
+    $v = email_form_values();
+    $_SESSION['email_draft'] = $v;
+    if ($v['subject'] === '' || $v['body'] === '') { flash('Write a subject and a message first.', 'error'); return; }
+    $j = email_job();
+    if ($j && empty($j['done']) && empty($j['cancelled'])) { flash('Another email is still being sent. Cancel it first or wait until it finishes.', 'error'); return; }
+    $total = (int)val("SELECT COUNT(*) FROM users u WHERE " . email_aud_where($v['aud'], $v['country']));
+    if (!$total) { flash('No members in that group allow emails.', 'error'); return; }
+    email_job_save($v + ['last' => 0, 'sent' => 0, 'failed' => 0, 'total' => $total, 'at' => gmdate('c'), 'by' => (int)$me['id'], 'done' => false, 'cancelled' => false, 'paused' => '', 'errors' => []]);
+    unset($_SESSION['email_draft']);
+    flash('Sending to ' . n($total) . ' members has started. Keep this page open until it finishes — you can pause at any time.');
+}
+function adm_email_cancel($me) { $j = email_job(); if ($j) { $j['cancelled'] = true; email_job_save($j); } flash('Sending cancelled. ' . n($j['sent'] ?? 0) . ' emails had been sent.', 'info'); }
+function adm_email_resume($me) { $j = email_job(); if ($j) { $j['paused'] = ''; email_job_save($j); } flash('Sending continues.', 'info'); }
+
 /* ---------------- sign in / out ---------------- */
 if (isset($_GET['logout']) && hash_equals(csrf(), (string)($_GET['t'] ?? ''))) {
     alog('logout');
@@ -344,6 +430,41 @@ if (isset($_GET['ajax'])) {
         q("REPLACE INTO settings (k, v) VALUES ('adm_broadcast', ?)", [json_encode($j, JSON_UNESCAPED_UNICODE)]);
         json_out(['ok' => true, 'done' => $j['done'], 'sent' => $j['sent'], 'total' => $j['total']]);
     }
+    if ($_GET['ajax'] === 'email_preview') {
+        $v = email_form_values();
+        json_out(['ok' => true, 'subject' => mail_subject($v['subject'], first_name($me['name'])), 'html' => mail_layout(mail_compose($v['body'] !== '' ? $v['body'] : '(Your message appears here.)', first_name($me['name']), $v['btn'], $v['url']), (int)$me['id'])]);
+    }
+    if ($_GET['ajax'] === 'email_count') {
+        $v = email_form_values();
+        json_out(['ok' => true, 'n' => (int)val("SELECT COUNT(*) FROM users u WHERE " . email_aud_where($v['aud'], $v['country']))]);
+    }
+    if ($_GET['ajax'] === 'email_step') {
+        @set_time_limit(120); ignore_user_abort(true);
+        if (!(int)val("SELECT GET_LOCK('zv_email_job', 0)")) json_out(['ok' => true, 'busy' => true, 'wait' => 5]);
+        $j = email_job();
+        if (!$j || !empty($j['done']) || !empty($j['cancelled']) || !empty($j['paused'])) json_out(['ok' => true, 'done' => !empty($j['done']) || !empty($j['cancelled']), 'paused' => (string)($j['paused'] ?? ''), 'sent' => (int)($j['sent'] ?? 0), 'failed' => (int)($j['failed'] ?? 0), 'total' => (int)($j['total'] ?? 0)]);
+        $batch = 10; $t0 = microtime(true); $fails = 0;
+        $list = rows("SELECT u.id, u.name, u.email FROM users u WHERE " . email_aud_where($j['aud'], $j['country']) . " AND u.id > ? ORDER BY u.id LIMIT $batch", [(int)$j['last']]);
+        foreach ($list as $r) {
+            $res = mail_send_raw($r['email'], mail_subject($j['subject'], first_name($r['name'])), mail_layout(mail_compose($j['body'], first_name($r['name']), $j['btn'], $j['url']), (int)$r['id']), ['keep' => true, 'name' => $r['name'], 'unsub' => mail_unsub_link($r['id'])]);
+            $j['last'] = (int)$r['id'];
+            if ($res['ok']) { $j['sent']++; $fails = 0; mail_note_ok(); }
+            else {
+                $j['failed']++; $fails++; mail_note_error($res['error']);
+                $j['errors'] = array_slice(array_merge($j['errors'] ?? [], [$r['email'] . ': ' . mb_substr($res['error'], 0, 160)]), -5);
+                $ex = mail_explain($res['error']);
+                // a settings problem or the hourly limit: stop instead of failing for everyone
+                if ($fails >= 3 || ($ex !== '' && (stripos($res['error'], 'authenticate') !== false || stripos($res['error'], 'connect') !== false || stripos($ex, 'hourly') !== false))) { $j['paused'] = $ex ?: $res['error']; break; }
+            }
+            if (microtime(true) - $t0 > 40) break;
+        }
+        mail_close();
+        if (!$list || (count($list) < $batch && !$j['paused'])) $j['done'] = true;
+        email_job_save($j);
+        $per = $j['rate'] > 0 ? 3600 / $j['rate'] : 0; // seconds per email at the chosen speed
+        $wait = $j['done'] || $j['paused'] ? 0 : max(1, (int)ceil($per * max(1, count($list)) - (microtime(true) - $t0)));
+        json_out(['ok' => true, 'done' => $j['done'], 'paused' => (string)$j['paused'], 'sent' => $j['sent'], 'failed' => $j['failed'], 'total' => $j['total'], 'wait' => $wait, 'errors' => $j['errors']]);
+    }
     json_out(['ok' => false, 'error' => 'Unknown request.']);
 }
 
@@ -397,7 +518,7 @@ function a_top($title, $tab)
         'People' => ['users' => ['fa-users', 'Members'], 'reports' => ['fa-flag', 'Reports'], 'photos' => ['fa-images', 'Photo review'], 'verifications' => ['fa-circle-check', 'Verifications']],
         'Activity' => ['lives' => ['fa-tower-broadcast', 'Live streams'], 'calls' => ['fa-phone', 'Calls'], 'insights' => ['fa-chart-line', 'App insights']],
         'Money' => ['payments' => ['fa-money-bill-wave', 'Payments'], 'plans' => ['fa-crown', 'Plans']],
-        'Tools' => ['broadcast' => ['fa-bullhorn', 'Notify members'], 'safety' => ['fa-shield-halved', 'Safety'], 'settings' => ['fa-sliders', 'Settings'], 'system' => ['fa-server', 'System'], 'log' => ['fa-clock-rotate-left', 'Admin log']],
+        'Tools' => ['broadcast' => ['fa-bullhorn', 'Notify members'], 'email' => ['fa-envelope', 'Email members'], 'safety' => ['fa-shield-halved', 'Safety'], 'settings' => ['fa-sliders', 'Settings'], 'system' => ['fa-server', 'System'], 'log' => ['fa-clock-rotate-left', 'Admin log']],
     ]; ?><!DOCTYPE html>
 <html lang="en">
 <head>
@@ -470,7 +591,7 @@ if (!$isAdmin) {
 
 /* ---------------- pages ---------------- */
 $titles = ['dashboard' => 'Dashboard', 'users' => 'Members', 'user' => 'Member', 'reports' => 'Reports', 'photos' => 'Photo review', 'verifications' => 'Verifications',
-    'lives' => 'Live streams', 'calls' => 'Calls', 'insights' => 'App insights', 'payments' => 'Payments', 'plans' => 'Plans', 'broadcast' => 'Notify members',
+    'lives' => 'Live streams', 'calls' => 'Calls', 'insights' => 'App insights', 'payments' => 'Payments', 'plans' => 'Plans', 'broadcast' => 'Notify members', 'email' => 'Email members',
     'safety' => 'Safety', 'settings' => 'Settings', 'system' => 'System', 'log' => 'Admin log'];
 if (!isset($titles[$tab])) $tab = 'dashboard';
 $pg = max(1, (int)($_GET['p'] ?? 1));
@@ -616,6 +737,12 @@ if ($tab === 'dashboard') {
       <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="user_message"><input type="hidden" name="id" value="<?= $uid ?>">
         <textarea name="message" maxlength="250" rows="3" placeholder="It appears in their notifications<?= fcm_configured() ? ' and as a push on their phone' : '' ?>…" required></textarea>
         <button class="b primary"><i class="fa-solid fa-paper-plane"></i> Send</button></form>
+      <h3 class="mt">Send an email</h3>
+      <?= (int)$u['email_notify'] ? '' : '<p class="small muted">This member turned email notifications off; a direct email from you still arrives.</p>' ?>
+      <form method="post" class="form"><?= csrf_field() ?><input type="hidden" name="action" value="user_email"><input type="hidden" name="id" value="<?= $uid ?>">
+        <label>Subject<input name="subject" maxlength="150" required></label>
+        <textarea name="message" rows="4" maxlength="5000" required placeholder="Hi {name}, …"></textarea>
+        <button class="b"><i class="fa-solid fa-envelope"></i> Send email to <?= e($u['email']) ?></button></form>
     </div>
   </div>
   <div class="g2">
@@ -835,6 +962,50 @@ if ($tab === 'dashboard') {
     </div>
   </div>
 <?php
+} elseif ($tab === 'email') {
+    $j = email_job();
+    $d = $_SESSION['email_draft'] ?? []; unset($_SESSION['email_draft']);
+    $countries = array_column(rows("SELECT DISTINCT country FROM users WHERE status='active' AND country IS NOT NULL AND country<>'' ORDER BY country"), 'country');
+    $allow = (int)val("SELECT COUNT(*) FROM users WHERE status='active' AND email_notify=1");
+    $running = $j && empty($j['done']) && empty($j['cancelled']);
+    $dv = function ($k, $def = '') use ($d) { return e($d[$k] ?? $def); }; ?>
+  <?php if (!mail_smtp_ready()): ?><div class="card warnbox"><b><i class="fa-solid fa-triangle-exclamation"></i> Emails are sent with PHP mail() for now, and many will land in spam.</b>
+    <p class="small">To send through your own email account: upload the <b>PHPMailer</b> folder next to index.php and fill MAIL_HOST, MAIL_USER and MAIL_PASS in config.php. Missing: <?= e(implode(', ', mail_missing())) ?>. Then try <a href="<?= e(A('system')) ?>">System → Send test email</a>.</p></div><?php endif; ?>
+  <div class="g2">
+    <div class="card"><h3>Write an email</h3>
+      <form method="post" class="form" id="emailForm" data-confirm="Send this email to the chosen members?"><?= csrf_field() ?>
+        <label>Subject<input name="subject" maxlength="150" required value="<?= $dv('subject') ?>" placeholder="Habari! New on <?= e(site()) ?> this week"></label>
+        <label>Message<textarea name="message" rows="9" maxlength="8000" required placeholder="Hi {name},&#10;&#10;…"><?= $dv('body') ?></textarea></label>
+        <p class="muted small" style="margin:-6px 0 12px">Write {name} (in the subject or message) for each member's first name. Leave an empty line between paragraphs. Web addresses become links.</p>
+        <div class="two"><label>Button text (optional)<input name="btn" maxlength="40" value="<?= $dv('btn') ?>" placeholder="Open ZAVENTRA"></label><label>Button link<input name="url" maxlength="300" value="<?= $dv('url', mail_base()) ?>" placeholder="https://…"></label></div>
+        <div class="two"><label>Who gets it<select name="audience" id="emAud">
+          <?php foreach (['all' => 'Everyone (active members)', 'premium' => 'Premium members', 'free' => 'Free members', 'new' => 'New members (last 7 days)', 'inactive' => 'Not seen for 14+ days', 'country' => 'One country…'] as $k2 => $v2): ?><option value="<?= $k2 ?>"<?= ($d['aud'] ?? '') === $k2 ? ' selected' : '' ?>><?= $v2 ?></option><?php endforeach; ?></select></label>
+          <label>Speed<select name="rate"><?php foreach ([100 => '100 per hour', 200 => '200 per hour', 300 => '300 per hour (safe for most cPanel hosting)', 500 => '500 per hour', 1000 => '1,000 per hour', 0 => 'As fast as possible'] as $k2 => $v2): ?><option value="<?= $k2 ?>"<?= (int)($d['rate'] ?? 300) === $k2 ? ' selected' : '' ?>><?= $v2 ?></option><?php endforeach; ?></select></label></div>
+        <label id="emCountry"<?= ($d['aud'] ?? '') === 'country' ? '' : ' hidden' ?>>Country<select name="country"><?php foreach ($countries as $c): ?><option<?= ($d['country'] ?? '') === $c ? ' selected' : '' ?>><?= e($c) ?></option><?php endforeach; ?></select></label>
+        <p class="small"><b id="emCount">…</b> members will get it. Members who turned email notifications off are always skipped, and every email has an unsubscribe link.</p>
+        <div class="acts"><button type="button" class="b" id="emPreview"><i class="fa-solid fa-eye"></i> Preview</button>
+          <button class="b" name="action" value="email_testme" formnovalidate data-noconfirm><i class="fa-solid fa-flask"></i> Send test to me</button>
+          <button class="b primary" name="action" value="email_start"<?= $running ? ' disabled title="Another email is still being sent"' : '' ?>><i class="fa-solid fa-paper-plane"></i> Start sending</button></div>
+      </form>
+    </div>
+    <div class="card"><h3><?= $running ? 'Sending now' : 'Latest email' ?></h3>
+      <?php if (!$j): ?><p class="muted">Nothing sent yet. <?= n($allow) ?> active members allow emails.</p><?php else: $pct = $j['total'] ? min(100, round(100 * ($j['sent'] + $j['failed']) / $j['total'])) : 100; ?>
+        <p><b><?= e($j['subject']) ?></b></p>
+        <p class="muted small">Started <?= e(ago(date('Y-m-d H:i:s', strtotime($j['at'])))) ?> · <?= $j['rate'] ? n($j['rate']) . ' per hour' : 'full speed' ?></p>
+        <div class="prog" id="emProg" data-run="<?= $running && empty($j['paused']) ? '1' : '0' ?>"><i style="width:<?= $pct ?>%"></i></div>
+        <p class="small" id="emText"><?= n($j['sent']) ?> sent<?= $j['failed'] ? ' · ' . n($j['failed']) . ' failed' : '' ?> of <?= n($j['total']) ?><?= !empty($j['cancelled']) ? ' — cancelled.' : (!empty($j['done']) ? ' — done.' : '') ?></p>
+        <?php if ($running && !empty($j['paused'])): ?><p class="warnbox"><i class="fa-solid fa-circle-pause"></i> Paused: <?= e($j['paused']) ?></p><?php endif; ?>
+        <?php if (!empty($j['errors'])): ?><details class="err"><summary>Last problems (<?= count($j['errors']) ?>)</summary><pre><?= e(implode("\n", $j['errors'])) ?></pre></details><?php endif; ?>
+        <?php if ($running): ?><div class="acts mt">
+          <button type="button" class="b" id="emPause"<?= empty($j['paused']) ? '' : ' hidden' ?>><i class="fa-solid fa-pause"></i> Pause</button>
+          <?= abtn('email_resume', 0, '', '<i class="fa-solid fa-play"></i> Continue', 'ok', '', '') ?>
+          <?= abtn('email_cancel', 0, '', '<i class="fa-solid fa-xmark"></i> Cancel', 'danger', 'Stop sending this email?') ?></div>
+          <p class="muted small mt">Keep this page open while it sends. Closing it pauses sending; open this page again to continue.</p><?php endif; ?>
+      <?php endif; ?>
+    </div>
+  </div>
+  <div class="card" id="emPrevCard" hidden><h3>Preview <span class="muted small" id="emPrevSub"></span></h3><iframe id="emFrame" style="width:100%;height:560px;border:1px solid var(--line);border-radius:12px;background:#f6f3fa" sandbox></iframe></div>
+<?php
 } elseif ($tab === 'safety') {
     $S = safety_settings();
     $ex = rows("SELECT s.*, u.name admin FROM safety_hashes s LEFT JOIN users u ON u.id=s.added_by ORDER BY s.id DESC LIMIT 60");
@@ -914,9 +1085,18 @@ if ($tab === 'dashboard') {
         ['Live video server (LiveKit)', $lkCheck && $lkCheck[0] === 200, $lk === '' ? 'not set — lives run phone to phone' : ($lkCheck[0] === 200 ? $lk . ' answers' : $lk . ' does not answer (' . e($lkCheck[1]) . ')')],
         ['Browser notifications (website)', web_push_ready(), web_push_ready() ? n(val("SELECT COUNT(*) FROM push_tokens WHERE platform='web'")) . ' browsers registered' : 'Missing: ' . implode(', ', web_push_missing())],
         ['Call relay (TURN)', cfg('TURN_URLS') !== '' && cfg('TURN_SECRET') !== '', cfg('TURN_URLS') !== '' ? explode(',', cfg('TURN_URLS'))[0] : 'not set — calls only connect directly'],
+        ['Email sending (PHPMailer + your mailbox)', mail_smtp_ready(), mail_smtp_ready() ? MAIL_USER . ' via ' . MAIL_HOST . ':' . MAIL_PORT . (MAIL_SECURE !== '' ? ' (' . MAIL_SECURE . ')' : '') : 'Missing: ' . implode(', ', mail_missing()) . ' — emails now use PHP mail() and often land in spam'],
         ['Uploads folder writable', is_writable(UPLOAD_DIR), UPLOAD_DIR],
         ['HTTPS', (($_SERVER['HTTPS'] ?? '') !== '' && $_SERVER['HTTPS'] !== 'off') || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https', 'needed for calls and lives in browsers'],
     ]; ?>
+  <?php $et = $_SESSION['email_test'] ?? null; unset($_SESSION['email_test']); if ($et): ?>
+  <div class="card"><h3>Test email result</h3>
+    <div class="chk <?= $et['ok'] ? 'ok' : 'no' ?>"><i class="fa-solid fa-<?= $et['ok'] ? 'circle-check' : 'circle-exclamation' ?>"></i><span><b><?= $et['ok'] ? 'Sent to ' . e($et['to']) : 'Not sent to ' . e($et['to']) ?></b>
+      <small><?= $et['ok'] ? ($et['smtp'] ? 'Your mail server accepted it. If it is not in the inbox within a few minutes, look in spam and set up SPF and DKIM in cPanel → Email Deliverability.' : 'PHP mail() accepted it, but such emails often land in spam. Set up MAIL_* in config.php.') : e($et['explain'] ?: $et['error']) ?></small></span></div>
+    <?php if (!$et['ok'] && $et['explain'] && $et['error']): ?><p class="small muted mt">Server said: <?= e($et['error']) ?></p><?php endif; ?>
+    <?php if ($et['log'] !== ''): ?><details class="err mt"><summary>Conversation with the mail server (password hidden)</summary><pre><?= e($et['log']) ?></pre></details><?php endif; ?>
+  </div>
+  <?php endif; ?>
   <?= push_test_card() ?>
   <div class="stats">
     <div class="stat"><i class="fa-brands fa-php"></i><div><span>PHP</span><b><?= e(PHP_VERSION) ?></b><small>memory <?= e(ini_get('memory_limit')) ?> · upload <?= e(ini_get('upload_max_filesize')) ?></small></div></div>
@@ -944,6 +1124,14 @@ if ($tab === 'dashboard') {
           <li>Swiping the app away is fine on most phones; <b>“Force stop”</b> blocks all notifications until the app is opened again.</li>
         </ul></details>
     </div>
+    <div class="card"><h3>Email</h3>
+      <?php $me_ = me(); $mle = json_decode((string)setting('mail_last_error', ''), true); $mlo = setting('mail_last_ok', ''); ?>
+      <p class="small"><?= mail_smtp_ready() ? 'Sending through <b>' . e(MAIL_USER) . '</b> (' . e(MAIL_HOST) . ':' . (int)MAIL_PORT . ')' : 'Using PHP mail() — set up MAIL_* in config.php' ?><?= $mlo ? ' · last email sent ' . e(ago(date('Y-m-d H:i:s', strtotime($mlo)))) : '' ?></p>
+      <?php if ($mle && (!$mlo || strtotime($mle['at']) > strtotime($mlo))): ?><p class="warnbox mt"><i class="fa-solid fa-triangle-exclamation"></i> Last failure, <?= e(ago(date('Y-m-d H:i:s', strtotime($mle['at'])))) ?>: <?= e(mail_explain($mle['error']) ?: $mle['error']) ?></p><?php endif; ?>
+      <form method="post" class="form mt"><?= csrf_field() ?><input type="hidden" name="action" value="email_test">
+        <label>Send a test email to<input type="email" name="to" required value="<?= e($me_['email']) ?>"></label>
+        <button class="b primary"><i class="fa-solid fa-envelope"></i> Send test email</button></form>
+    </div>
     <div class="card"><h3>Clean up</h3><p class="muted small">Removes old temporary data (sync events, call and live signals, app events older than 180 days, unused sign-ins older than 90 days) and closes stuck calls and lives. Member data is not touched.</p>
       <?= abtn('maintenance', 0, '', '<i class="fa-solid fa-broom"></i> Clean up now', 'primary', 'Remove old temporary data now?') ?>
       <h3 class="mt">Biggest tables</h3><?php foreach (array_slice($tables, 0, 12) as $t): ?><div class="hb"><span><?= e($t['t']) ?></span><i><em style="width:<?= $dbsize ? max(1, round(100 * $t['b'] / max(1, $tables[0]['b']))) : 0 ?>%"></em></i><b><?= human_bytes((int)$t['b']) ?> <small class="muted">· ~<?= n($t['r']) ?> rows</small></b></div><?php endforeach; ?>
@@ -956,7 +1144,7 @@ if ($tab === 'dashboard') {
     $names = ['admin_user' => 'Member', 'user_suspend' => 'Suspended member', 'user_restore' => 'Restored member', 'user_logout' => 'Signed member out', 'user_message' => 'Messaged member',
         'user_password' => 'Changed password', 'user_edit' => 'Edited member', 'user_strikes' => 'Reset strikes', 'admin_report' => 'Report', 'admin_payment' => 'Payment', 'admin_verification' => 'Verification',
         'admin_photo_review' => 'Photo review', 'admin_photo_delete' => 'Deleted photo', 'admin_plan_save' => 'Saved plan', 'admin_plan_delete' => 'Deleted plan', 'admin_errors' => 'App errors',
-        'admin_safety' => 'Safety rules', 'admin_safety_add' => 'Added fingerprints', 'admin_safety_delete' => 'Removed fingerprints', 'admin_settings' => 'Settings', 'live_end' => 'Ended live', 'push_test' => 'Test push',
+        'admin_safety' => 'Safety rules', 'admin_safety_add' => 'Added fingerprints', 'admin_safety_delete' => 'Removed fingerprints', 'admin_settings' => 'Settings', 'live_end' => 'Ended live', 'push_test' => 'Test push', 'user_email' => 'Emailed member', 'email_test' => 'Test email', 'email_testme' => 'Email test to self', 'email_start' => 'Started email to members', 'email_cancel' => 'Cancelled email', 'email_resume' => 'Resumed email',
         'call_end' => 'Ended call', 'broadcast_start' => 'Sent notification', 'maintenance' => 'Clean up', 'login' => 'Signed in', 'logout' => 'Signed out', 'export_members' => 'Exported members']; ?>
   <div class="card flush"><div class="tbl"><table><thead><tr><th>When</th><th>Admin</th><th>Action</th><th>Details</th><th>IP</th></tr></thead><tbody>
     <?php if (!$list) echo '<tr><td colspan="5" class="muted center">Nothing yet.</td></tr>'; foreach ($list as $l): ?>
@@ -1099,9 +1287,46 @@ function a_js()
 { ?>
 document.addEventListener('submit', function (e) {
   var f = e.target, m = f.getAttribute('data-confirm');
+  if (e.submitter && e.submitter.hasAttribute('data-noconfirm')) m = null;
   if (m && !confirm(m)) { e.preventDefault(); return; }
-  var b = f.querySelector('button'); if (b) setTimeout(function () { b.disabled = true; }, 0);
+  var b = e.submitter || f.querySelector('button'); if (b) setTimeout(function () { b.disabled = true; }, 0);
 });
+(function () {
+  var f = document.getElementById('emailForm'); if (!f) return;
+  var csrf = f.querySelector('input[name=csrf]').value;
+  function fd() { var d = new FormData(f); d.set('csrf', csrf); return d; }
+  function post(a) { return fetch('admin.php?ajax=' + a, {method: 'POST', body: fd(), credentials: 'same-origin'}).then(function (r) { return r.json(); }); }
+  var aud = document.getElementById('emAud'), cnt = document.getElementById('emCount');
+  function count() { document.getElementById('emCountry').hidden = aud.value !== 'country'; post('email_count').then(function (r) { cnt.textContent = r.ok ? Number(r.n).toLocaleString() : '?'; }); }
+  aud.onchange = count; f.querySelector('[name=country]').onchange = count; count();
+  document.getElementById('emPreview').onclick = function () {
+    post('email_preview').then(function (r) {
+      if (!r.ok) return;
+      var c = document.getElementById('emPrevCard'); c.hidden = false;
+      document.getElementById('emPrevSub').textContent = '— ' + (r.subject || '(no subject)');
+      document.getElementById('emFrame').srcdoc = r.html; c.scrollIntoView({behavior: 'smooth'});
+    });
+  };
+})();
+(function () {
+  var p = document.getElementById('emProg'); if (!p) return;
+  var t = document.getElementById('emText'), pause = document.getElementById('emPause'), stop = p.dataset.run !== '1', timer = null;
+  var csrf = document.querySelector('input[name=csrf]').value;
+  if (pause) pause.onclick = function () { stop = true; clearTimeout(timer); pause.hidden = true; t.textContent += ' — paused (press Continue to go on).'; };
+  function step() {
+    if (stop) return;
+    var d = new FormData(); d.append('csrf', csrf);
+    fetch('admin.php?ajax=email_step', {method: 'POST', body: d, credentials: 'same-origin'}).then(function (r) { return r.json(); }).then(function (r) {
+      if (!r.ok) { t.textContent = r.error || 'Stopped.'; return; }
+      if (r.busy) { timer = setTimeout(step, r.wait * 1000); return; }
+      p.firstElementChild.style.width = (r.total ? Math.min(100, Math.round(100 * (r.sent + r.failed) / r.total)) : 100) + '%';
+      t.textContent = r.sent.toLocaleString() + ' sent' + (r.failed ? ' · ' + r.failed + ' failed' : '') + ' of ' + r.total.toLocaleString() + (r.done ? ' — done.' : r.paused ? ' — paused: ' + r.paused : ' — sending…');
+      if (r.done || r.paused) { setTimeout(function () { location.reload(); }, 1500); return; }
+      timer = setTimeout(step, (r.wait || 1) * 1000);
+    }).catch(function () { t.textContent = 'Connection lost — reload this page to continue sending.'; });
+  }
+  step();
+})();
 (function () {
   var p = document.getElementById('bcProg');
   if (!p || p.dataset.done === '1') return;

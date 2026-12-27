@@ -82,3 +82,15 @@ define('FIREBASE_VAPID_KEY', '');     // the Web Push "Key pair" (long text star
  * --------------------------------------------------------------------- */
 define('TURN_URLS', '');      // e.g. 'turn:turn.skytanzania.co.tz:3478?transport=udp,turn:turn.skytanzania.co.tz:3478?transport=tcp'
 define('TURN_SECRET', '');    // the same static-auth-secret as in turnserver.conf
+
+// Email (PHPMailer — upload the PHPMailer folder next to index.php). Create the mailbox in cPanel → Email Accounts,
+// then copy the "Outgoing Server" from Email Accounts → Connect Devices. Until MAIL_USER and MAIL_PASS are filled, PHP mail() is used.
+define('MAIL_HOST', 'mail.salesmaster.co.tz');
+define('MAIL_PORT', 465);              // 465 with 'ssl' (recommended) or 587 with 'tls'
+define('MAIL_SECURE', 'ssl');
+define('MAIL_USER', '');               // full address of the mailbox, e.g. 'no-reply@salesmaster.co.tz'
+define('MAIL_PASS', '');               // that mailbox's password
+define('MAIL_FROM', '');               // empty = send from MAIL_USER
+define('MAIL_FROM_NAME', 'ZAVENTRA');
+define('MAIL_REPLY_TO', '');           // where replies go; empty = Contact email in Admin → Settings
+define('MAIL_ALLOW_SELF_SIGNED', false); // true only if the test email reports a certificate problem with MAIL_HOST 'localhost'

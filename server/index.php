@@ -14,7 +14,7 @@
 if (is_file(__DIR__ . '/config.server.php')) require __DIR__ . '/config.server.php';
 if (is_file(__DIR__ . '/config.php')) { if (defined('ZV_SERVER')) @include __DIR__ . '/config.php'; else require __DIR__ . '/config.php'; }
 foreach (['DB_HOST' => 'localhost', 'DB_NAME' => '', 'DB_USER' => '', 'DB_PASS' => '', 'SITE_URL' => '', 'MODERATION_PROVIDER' => 'none',
-             'SIGHTENGINE_USER' => '', 'SIGHTENGINE_SECRET' => '', 'SAFETY_CONTACT_EMAIL' => '', 'OPENAI_API_KEY' => '', 'MODERATION_STRICT' => true,
+             'SIGHTENGINE_USER' => '', 'SIGHTENGINE_SECRET' => '', 'SAFETY_CONTACT_EMAIL' => '', 'MAIL_HOST' => '', 'MAIL_PORT' => 465, 'MAIL_SECURE' => 'ssl', 'MAIL_USER' => '', 'MAIL_PASS' => '', 'MAIL_FROM' => '', 'MAIL_FROM_NAME' => '', 'MAIL_REPLY_TO' => '', 'MAIL_ALLOW_SELF_SIGNED' => false, 'OPENAI_API_KEY' => '', 'MODERATION_STRICT' => true,
              'GOOGLE_SERVICE_ACCOUNT_FILE' => '', 'GP_OAUTH_URL' => 'https://oauth2.googleapis.com/token', 'FIREBASE_PROJECT_ID' => '', 'FIREBASE_SERVICE_ACCOUNT_FILE' => '',
              'FIREBASE_API_KEY' => '', 'FIREBASE_SENDER_ID' => '', 'FIREBASE_WEB_API_KEY' => '', 'FIREBASE_WEB_APP_ID' => '', 'FIREBASE_VAPID_KEY' => '',
              'FIREBASE_JS_SDK' => 'https://www.gstatic.com/firebasejs/10.12.2/',
@@ -400,13 +400,193 @@ function base_url()
     return ($IS_HTTPS ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $path;
 }
 
-function send_mail($to, $subject, $html)
+/* ---------------- EMAIL (PHPMailer through your own email account, no Composer) ----------------
+ * Upload the PHPMailer folder (PHPMailer.php, SMTP.php, Exception.php) next to this file and fill MAIL_* in config.php.
+ * Until then, emails fall back to PHP mail(), which often ends up in spam. Same code in api.php and index.php. */
+function mail_lib_dir()
 {
-    $host = preg_replace('/^www\./', '', preg_replace('/:\d+$/', '', $_SERVER['HTTP_HOST'] ?? 'localhost'));
-    $from = 'no-reply@' . $host;
-    $headers = "MIME-Version: 1.0\r\nContent-type: text/html; charset=UTF-8\r\nFrom: " . site() . " <$from>\r\nReply-To: " . (setting('contact_email') ?: $from) . "\r\n";
-    $body = '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;padding:24px;border:1px solid #eee;border-radius:14px"><h2 style="color:#e11d74;margin:0 0 16px">' . e(site()) . '</h2>' . $html . '<p style="color:#999;font-size:12px;margin-top:28px">You received this email because you have an account on ' . e(site()) . '.</p></div>';
-    return @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $body, $headers);
+    foreach ([__DIR__ . '/PHPMailer', __DIR__ . '/PHPMailer/src', __DIR__ . '/phpmailer'] as $d)
+        if (is_file($d . '/PHPMailer.php') && is_file($d . '/SMTP.php') && is_file($d . '/Exception.php')) return $d;
+    return '';
+}
+function mail_missing()
+{
+    $miss = [];
+    if (mail_lib_dir() === '') $miss[] = 'the PHPMailer folder next to index.php';
+    foreach (['MAIL_HOST', 'MAIL_USER', 'MAIL_PASS'] as $k) if (constant($k) === '') $miss[] = $k;
+    return $miss;
+}
+function mail_smtp_ready() { return !mail_missing(); }
+function mail_host() { return preg_replace('/^www\./', '', preg_replace('/:\d+$/', '', parse_url(SITE_URL, PHP_URL_HOST) ?: ($_SERVER['HTTP_HOST'] ?? 'localhost'))); }
+function mail_base() { return SITE_URL !== '' ? rtrim(SITE_URL, '/') . '/' : ''; }
+function mail_secret() { return hash('sha256', DB_PASS . '|' . DB_NAME . '|zaventra-mail'); }
+function mail_unsub_link($uid)
+{
+    $b = mail_base();
+    return $b === '' || !$uid ? '' : $b . 'index.php?unsub=' . (int)$uid . '.' . substr(hash_hmac('sha256', 'unsub|' . (int)$uid, mail_secret()), 0, 24);
+}
+function mail_unsub_check($v)
+{
+    if (!preg_match('/^(\d+)\.([0-9a-f]{24})$/', (string)$v, $m)) return 0;
+    return hash_equals(substr(hash_hmac('sha256', 'unsub|' . $m[1], mail_secret()), 0, 24), $m[2]) ? (int)$m[1] : 0;
+}
+function mail_from()
+{
+    if (MAIL_FROM !== '') return MAIL_FROM;
+    if (strpos(MAIL_USER, '@') !== false) return MAIL_USER;
+    return 'no-reply@' . mail_host();
+}
+function mail_button($label, $url)
+{
+    return '<p style="margin:24px 0"><a href="' . htmlspecialchars($url) . '" style="background:#e11d74;color:#ffffff;padding:13px 22px;border-radius:12px;text-decoration:none;display:inline-block;font-weight:bold">' . htmlspecialchars($label) . '</a></p>';
+}
+/* The ZAVENTRA look for every email: brand header, content, footer with unsubscribe. */
+function mail_layout($html, $uid = 0)
+{
+    $s = htmlspecialchars(site()); $b = mail_base(); $un = mail_unsub_link($uid);
+    return '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' . $s . '</title></head>'
+        . '<body style="margin:0;padding:24px 12px;background:#f6f3fa;font-family:Arial,Helvetica,sans-serif;color:#1c1330">'
+        . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td align="center">'
+        . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background:#ffffff;border-radius:18px;overflow:hidden">'
+        . '<tr><td style="background-color:#e11d74;background-image:linear-gradient(135deg,#ff4d94,#e11d74 45%,#7c3aed);padding:18px 24px">'
+        . ($b !== '' ? '<img src="' . htmlspecialchars($b) . 'index.php?icon=192" width="36" height="36" alt="" style="vertical-align:middle;border-radius:10px;margin-right:10px;border:0">' : '')
+        . '<span style="color:#ffffff;font-size:20px;font-weight:bold;vertical-align:middle;letter-spacing:.5px">' . $s . '</span></td></tr>'
+        . '<tr><td style="padding:26px 24px;font-size:15px;line-height:1.6;color:#1c1330">' . $html . '</td></tr>'
+        . '<tr><td style="padding:16px 24px 22px;border-top:1px solid #eeeaf3;color:#8a8199;font-size:12px;line-height:1.5">'
+        . 'You received this email because you have an account on ' . ($b !== '' ? '<a href="' . htmlspecialchars($b) . '" style="color:#8a8199">' . $s . '</a>' : $s) . '.'
+        . ($un !== '' ? ' <a href="' . htmlspecialchars($un) . '" style="color:#8a8199">Unsubscribe</a>' : '')
+        . '</td></tr></table></td></tr></table></body></html>';
+}
+/* Plain-text copy for email programs that do not show HTML (also helps keep mail out of spam). */
+function mail_text($html)
+{
+    $t = preg_replace('#<(style|title|head)[^>]*>.*?</\1>#si', '', $html);
+    $t = preg_replace_callback('#<a\s[^>]*href="([^"]+)"[^>]*>(.*?)</a>#si', function ($m) {
+        $label = trim(strip_tags($m[2])); $url = html_entity_decode($m[1]);
+        return $label === '' || $label === $url ? $url : "$label ($url)";
+    }, $t);
+    $t = preg_replace('#<br\s*/?>#i', "\n", $t);
+    $t = preg_replace('#</(p|div|h[1-6]|tr|li)>#i', "\n\n", $t);
+    $t = html_entity_decode(strip_tags($t), ENT_QUOTES, 'UTF-8');
+    $t = preg_replace("/[ \t]+/", ' ', $t);
+    $t = preg_replace("/\n[ \t]+/", "\n", $t);
+    return trim(preg_replace("/\n{3,}/", "\n\n", $t));
+}
+/* Never show the mailbox password or its encoded form in a test transcript. */
+function mail_mask($log)
+{
+    if ($log === '') return '';
+    $out = [];
+    $hide = false;
+    foreach (preg_split('/\r?\n/', $log) as $l) {
+        if (preg_match('/CLIENT -> SERVER:\s*AUTH (PLAIN|LOGIN)\s+\S+/i', $l)) { $out[] = preg_replace('/(AUTH (PLAIN|LOGIN))\s+\S+/i', '$1 [hidden]', $l); $hide = true; continue; }
+        if (preg_match('/CLIENT -> SERVER:\s*AUTH (LOGIN|CRAM-MD5|XOAUTH2)\s*$/i', $l)) { $out[] = $l; $hide = true; continue; }
+        if ($hide && preg_match('/CLIENT -> SERVER:\s*\S+\s*$/', $l)) { $out[] = preg_replace('/(CLIENT -> SERVER:\s*)\S+/', '$1[hidden]', $l); continue; }
+        if (preg_match('/SERVER -> CLIENT:\s*(235|535|5\d\d)/', $l)) $hide = false;
+        $out[] = $l;
+    }
+    $s = implode("\n", $out);
+    if (MAIL_PASS !== '') $s = str_replace([MAIL_PASS, base64_encode(MAIL_PASS)], '[hidden]', $s);
+    return $s;
+}
+/* One configured PHPMailer; kept open between emails when sending many in a row. */
+function mail_mailer($keep, &$log)
+{
+    static $open = null;
+    if ($keep && $open) return $open;
+    $d = mail_lib_dir();
+    require_once $d . '/Exception.php';
+    require_once $d . '/PHPMailer.php';
+    require_once $d . '/SMTP.php';
+    $m = new \PHPMailer\PHPMailer\PHPMailer(true);
+    $m->isSMTP();
+    $m->Host = MAIL_HOST;
+    $m->Port = (int)MAIL_PORT;
+    $m->SMTPAuth = true;
+    $m->Username = MAIL_USER;
+    $m->Password = MAIL_PASS;
+    $sec = strtolower((string)MAIL_SECURE);
+    if ($sec === 'ssl') $m->SMTPSecure = \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS;
+    elseif ($sec === 'tls') $m->SMTPSecure = \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS;
+    else { $m->SMTPSecure = ''; $m->SMTPAutoTLS = false; }
+    if (MAIL_ALLOW_SELF_SIGNED) $m->SMTPOptions = ['ssl' => ['verify_peer' => false, 'verify_peer_name' => false, 'allow_self_signed' => true]];
+    $m->Timeout = 20;
+    $m->CharSet = \PHPMailer\PHPMailer\PHPMailer::CHARSET_UTF8;
+    $m->Encoding = \PHPMailer\PHPMailer\PHPMailer::ENCODING_BASE64;
+    $m->XMailer = ' ';
+    $m->SMTPKeepAlive = (bool)$keep;
+    $m->Debugoutput = function ($str) use (&$log) { $log .= rtrim($str) . "\n"; };
+    if ($keep) $open = $m;
+    return $m;
+}
+function mail_close()
+{
+    $log = '';
+    if (mail_lib_dir() === '' || !class_exists('\PHPMailer\PHPMailer\PHPMailer', false)) return;
+    try { mail_mailer(true, $log)->smtpClose(); } catch (Throwable $e) {}
+}
+/* Send one email now. Returns ['ok' => bool, 'error' => text, 'log' => SMTP transcript when debug is on]. */
+function mail_send_raw($to, $subject, $html, $opt = [])
+{
+    $to = trim((string)$to);
+    if (!filter_var($to, FILTER_VALIDATE_EMAIL)) return ['ok' => false, 'error' => 'Not a valid email address: ' . $to, 'log' => ''];
+    $un = (string)($opt['unsub'] ?? '');
+    $reply = MAIL_REPLY_TO !== '' ? MAIL_REPLY_TO : (string)(setting('contact_email') ?: '');
+    $fromName = MAIL_FROM_NAME !== '' ? MAIL_FROM_NAME : site();
+    if (mail_smtp_ready()) {
+        $log = '';
+        $keep = !empty($opt['keep']);
+        $m = null;
+        try {
+            $m = mail_mailer($keep, $log);
+            $m->SMTPDebug = !empty($opt['debug']) ? 2 : 0;
+            $m->clearAllRecipients(); $m->clearReplyTos(); $m->clearCustomHeaders(); $m->clearAttachments();
+            $m->setFrom(mail_from(), $fromName);
+            if ($reply !== '' && filter_var($reply, FILTER_VALIDATE_EMAIL)) $m->addReplyTo($reply, $fromName);
+            $m->addAddress($to, (string)($opt['name'] ?? ''));
+            $m->Subject = $subject;
+            $m->isHTML(true);
+            $m->Body = $html;
+            $m->AltBody = mail_text($html);
+            if ($un !== '') { $m->addCustomHeader('List-Unsubscribe', '<' . $un . '>'); $m->addCustomHeader('List-Unsubscribe-Post', 'List-Unsubscribe=One-Click'); }
+            $m->send();
+            return ['ok' => true, 'error' => '', 'log' => mail_mask($log)];
+        } catch (Throwable $e) {
+            $err = ($m && $m->ErrorInfo) ? $m->ErrorInfo : $e->getMessage();
+            if ($keep && $m) { try { $m->smtpClose(); } catch (Throwable $x) {} }
+            return ['ok' => false, 'error' => mail_mask($err), 'log' => mail_mask($log)];
+        }
+    }
+    $headers = "MIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\nFrom: =?UTF-8?B?" . base64_encode($fromName) . "?= <" . mail_from() . ">\r\n"
+        . ($reply !== '' ? "Reply-To: $reply\r\n" : '') . ($un !== '' ? "List-Unsubscribe: <$un>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n" : '');
+    $ok = @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $html, $headers);
+    return ['ok' => (bool)$ok, 'error' => $ok ? '' : 'PHP mail() could not send it. Fill MAIL_* in config.php to send through your email account.', 'log' => ''];
+}
+function mail_note_error($err) { try { q("REPLACE INTO settings (k, v) VALUES ('mail_last_error', ?)", [json_encode(['at' => gmdate('c'), 'error' => mb_substr((string)$err, 0, 400)])]); } catch (Throwable $e) {} }
+function mail_note_ok() { static $done = false; if ($done) return; $done = true; try { q("REPLACE INTO settings (k, v) VALUES ('mail_last_ok', ?)", [gmdate('c')]); } catch (Throwable $e) {} }
+/* Queue an email; it is sent after the page or app has its answer, so nobody waits for the mail server.
+ * $uid adds an unsubscribe link (leave 0 for password resets and other emails members must always get). */
+function send_mail($to, $subject, $html, $uid = 0)
+{
+    global $ZMAIL;
+    if (!is_array($ZMAIL)) { $ZMAIL = []; register_shutdown_function('mail_flush'); }
+    $ZMAIL[] = [$to, $subject, $html, (int)$uid];
+    return true;
+}
+function mail_flush()
+{
+    global $ZMAIL;
+    if (!$ZMAIL) return;
+    $jobs = $ZMAIL; $ZMAIL = [];
+    ignore_user_abort(true);
+    @set_time_limit(90);
+    if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
+    $keep = count($jobs) > 1;
+    foreach ($jobs as $j) {
+        $r = mail_send_raw($j[0], $j[1], mail_layout($j[2], $j[3]), ['keep' => $keep, 'unsub' => mail_unsub_link($j[3])]);
+        if ($r['ok']) mail_note_ok(); else { mail_note_error($r['error']); error_log('ZAVENTRA mail: ' . $r['error']); }
+    }
+    if ($keep) mail_close();
 }
 
 /* ---------------- SAFETY (free, on-device + image fingerprints) ----------------
@@ -1007,10 +1187,7 @@ function child_safety_escalate($reportedId, $reporterId, $reason, $details)
     foreach (rows("SELECT id FROM users WHERE role='admin'") as $ad) notify($ad['id'], 'system', $reportedId, $msg);
     $to = SAFETY_CONTACT_EMAIL !== '' ? SAFETY_CONTACT_EMAIL : setting('contact_email');
     if ($to) {
-        $host = preg_replace('/^www\./', '', preg_replace('/:\d+$/', '', parse_url(SITE_URL, PHP_URL_HOST) ?: ($_SERVER['HTTP_HOST'] ?? 'localhost')));
-        @mail($to, '=?UTF-8?B?' . base64_encode('[ZAVENTRA] ' . $msg) . '?=',
-            $msg . "\n\nReason: " . $reason . "\nDetails: " . $details . "\n\nReview now in Admin → Reports. Confirmed child sexual abuse material must be removed and reported to NCMEC (report.cybertip.org) and the relevant national authorities.",
-            "From: ZAVENTRA Safety <no-reply@" . $host . ">\r\nContent-Type: text/plain; charset=UTF-8\r\n");
+        send_mail($to, '[ZAVENTRA] ' . $msg, nl2br(htmlspecialchars($msg . "\n\nReason: " . $reason . "\nDetails: " . $details . "\n\nReview now in Admin → Reports. Confirmed child sexual abuse material must be removed and reported to NCMEC (report.cybertip.org) and the relevant national authorities.")));
     }
 }
 
@@ -1055,6 +1232,29 @@ function likes_today($uid, $super = false)
 /* ---------------- ROUTING STATE ---------------- */
 // admin.php loads this file for its database, helpers and admin actions, then handles the request itself.
 if (defined('ZV_LIB')) return;
+// Unsubscribe link from emails (signed per member, works without logging in; Gmail/Outlook one-click uses POST).
+if (isset($_GET['unsub'])) {
+    $uid = mail_unsub_check((string)$_GET['unsub']);
+    $done = false;
+    if ($uid && $_SERVER['REQUEST_METHOD'] === 'POST') {
+        q("UPDATE users SET email_notify=0 WHERE id=?", [$uid]);
+        $done = true;
+        if (($_POST['List-Unsubscribe'] ?? '') === 'One-Click') { header('Content-Type: text/plain'); echo 'Unsubscribed'; exit; }
+    }
+    $who = $uid ? row("SELECT email, email_notify FROM users WHERE id=?", [$uid]) : null;
+    header('Content-Type: text/html; charset=utf-8'); header('X-Robots-Tag: noindex');
+    $title = !$who ? 'This link is not valid' : ($done || !(int)$who['email_notify'] ? 'You are unsubscribed' : 'Unsubscribe from emails?');
+    echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>' . e($title) . ' · ' . e(site()) . '</title>'
+        . '<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f6f3fa;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#1c1330;padding:20px}'
+        . '.c{background:#fff;border-radius:20px;max-width:420px;width:100%;padding:30px;text-align:center;box-shadow:0 10px 40px rgba(28,19,48,.08)}.m{width:56px;height:56px;border-radius:16px;margin:0 auto 14px;display:block}'
+        . 'h1{font-size:21px;margin:0 0 8px}p{color:#6e6585;line-height:1.55;margin:8px 0}button,a.b{display:inline-block;margin-top:14px;border:0;border-radius:12px;padding:12px 20px;font:inherit;font-weight:700;cursor:pointer;text-decoration:none}'
+        . 'button{background:#e11d74;color:#fff}a.b{background:#f1eff5;color:#1c1330}</style></head><body><div class="c"><img class="m" src="index.php?icon=192" alt=""><h1>' . e($title) . '</h1>';
+    if (!$who) echo '<p>The link may be incomplete. You can turn emails off in ' . e(site()) . ' → Settings → Email notifications.</p>';
+    elseif ($done || !(int)$who['email_notify']) echo '<p><b>' . e($who['email']) . '</b> will no longer get emails from ' . e(site()) . '. Password-reset emails you ask for still arrive.</p><p>Changed your mind? Turn emails on again in Settings.</p>';
+    else echo '<p><b>' . e($who['email']) . '</b> will stop getting emails about new messages, matches and news from ' . e(site()) . '.</p><form method="post"><button>Unsubscribe</button></form>';
+    echo '<a class="b" href="./">Open ' . e(site()) . '</a></div></body></html>';
+    exit;
+}
 if (isset($_GET['icon'])) { header('Content-Type: image/png'); header('Cache-Control: public, max-age=604800'); echo zv_icon_png((string)$_GET['icon']); exit; }
 if (isset($_GET['sw'])) {
     header('Content-Type: application/javascript; charset=utf-8'); header('Cache-Control: no-cache');
@@ -1158,7 +1358,7 @@ if (isset($_GET['ajax'])) {
                 if ($ins->rowCount() > 0) {
                     notify($to, 'match', $u['id']);
                     notify($u['id'], 'match', $to);
-                    if ($t['email_notify'] && !online($t)) send_mail($t['email'], "You have a new match on " . site() . "!", '<p>Hi ' . e($t['name']) . ',</p><p><b>' . e($u['name']) . '</b> liked you back — it\'s a match! Say hello now.</p><p><a href="' . e(base_url()) . '?page=chat&id=' . (int)$u['id'] . '" style="background:#e11d74;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;display:inline-block">Send a message</a></p>');
+                    if ($t['email_notify'] && !online($t)) send_mail($t['email'], "You have a new match on " . site() . "!", '<p>Hi ' . e($t['name']) . ',</p><p><b>' . e($u['name']) . '</b> liked you back — it\'s a match! Say hello now.</p><p><a href="' . e(base_url()) . '?page=chat&id=' . (int)$u['id'] . '" style="background:#e11d74;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;display:inline-block">Send a message</a></p>', $t['id']);
                 }
             } else {
                 notify($to, $type === 'super' ? 'superlike' : 'like', $u['id']);
@@ -1207,7 +1407,7 @@ if (isset($_GET['ajax'])) {
         push_user($to, $unlock ? '⏳ ' . $u['name'] . ' sent you a time capsule' : $u['name'], $unlock ? 'It opens in ' . $days . ' day' . ($days === 1 ? '' : 's') . '. No peeking!' : ($flag ? 'New message' : mb_substr($body, 0, 140)),
             ['type' => 'message', 'from' => (string)$u['id']]);
         if ($firstUnread && $t['email_notify'] && !online($t)) {
-            send_mail($t['email'], $u['name'] . ' sent you a message on ' . site(), '<p>Hi ' . e($t['name']) . ',</p><p>You have a new message from <b>' . e($u['name']) . '</b>.</p><p><a href="' . e(base_url()) . '?page=chat&id=' . (int)$u['id'] . '" style="background:#e11d74;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;display:inline-block">Read message</a></p>');
+            send_mail($t['email'], $u['name'] . ' sent you a message on ' . site(), '<p>Hi ' . e($t['name']) . ',</p><p>You have a new message from <b>' . e($u['name']) . '</b>.</p><p><a href="' . e(base_url()) . '?page=chat&id=' . (int)$u['id'] . '" style="background:#e11d74;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;display:inline-block">Read message</a></p>', $t['id']);
         }
         json_out(['ok' => true, 'msg' => msg_json($m, $u['id'])]);
     }
