@@ -250,6 +250,31 @@ function site() { return setting('site_name', APP_NAME); }
 function csrf() { if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(32)); return $_SESSION['csrf']; }
 function csrf_field() { return '<input type="hidden" name="csrf" value="' . csrf() . '">'; }
 function csrf_ok() { $t = $_POST['csrf'] ?? ''; return is_string($t) && $t !== '' && hash_equals(csrf(), $t); }
+/* The website's live streams and calls use api.php, the same routes as the app, so web and app users can call and
+ * watch each other. Each signed-in browser gets its own API token (kept in the session, device "web"). */
+function web_api_token($fresh = false)
+{
+    $u = me(); if (!$u) return null;
+    $t = $fresh ? '' : (string)($_SESSION['zv_api'] ?? '');
+    if ($t !== '' && val("SELECT 1 FROM api_tokens WHERE token_hash=? AND user_id=?", [hash('sha256', $t), $u['id']])) return $t;
+    $t = bin2hex(random_bytes(32));
+    q("INSERT INTO api_tokens (user_id, token_hash, device, last_used) VALUES (?,?,?,NOW())", [$u['id'], hash('sha256', $t), 'web']);
+    $_SESSION['zv_api'] = $t;
+    return $t;
+}
+/* The member's live stream right now (host checked in within 30 seconds), or null. */
+function live_now($uid) { return row("SELECT * FROM lives WHERE host_id=? AND status='live' AND beat_at > NOW() - INTERVAL 30 SECOND ORDER BY id DESC LIMIT 1", [(int)$uid]); }
+function lives_now($me, $limit = 30)
+{
+    $mid = (int)$me['id'];
+    return rows("SELECT l.*, u.name, u.photo, u.soul_first, u.is_verified,
+        (SELECT COUNT(*) FROM live_viewers v WHERE v.live_id=l.id AND v.left_at IS NULL) AS watching,
+        (l.host_id IN (SELECT followed_id FROM follows WHERE follower_id=$mid)) AS followed
+        FROM lives l JOIN users u ON u.id=l.host_id AND u.status='active'
+        WHERE l.status='live' AND l.beat_at > NOW() - INTERVAL 30 SECOND
+          AND l.host_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=$mid) AND l.host_id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id=$mid)
+        ORDER BY followed DESC, watching DESC, l.id DESC LIMIT " . (int)$limit);
+}
 
 function redirect($u) { header('Location: ' . $u); exit; }
 function back($fallback = '?page=discover')
@@ -990,6 +1015,8 @@ if (isset($_GET['ajax'])) {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !csrf_ok()) json_out(['ok' => false, 'error' => 'Session expired. Refresh the page.']);
     $a = $_GET['ajax'];
 
+    if ($a === 'api_token') json_out(['ok' => true, 'token' => web_api_token(true)]);
+
     if ($a === 'counts') {
         json_out(['ok' => true,
             'msgs' => (int)val("SELECT COUNT(*) FROM messages WHERE receiver_id=? AND is_read=0", [$u['id']]),
@@ -1678,11 +1705,14 @@ function act_admin_broadcast($u)
 
 /* ---------------- PAGE ROUTER ---------------- */
 if ($page === 'logout') {
-    if (hash_equals(csrf(), (string)($_GET['t'] ?? ''))) { $_SESSION = []; session_regenerate_id(true); flash('You have been logged out. See you soon!', 'info'); }
+    if (hash_equals(csrf(), (string)($_GET['t'] ?? ''))) {
+        if (!empty($_SESSION['zv_api'])) q("DELETE FROM api_tokens WHERE token_hash=?", [hash('sha256', (string)$_SESSION['zv_api'])]);
+        $_SESSION = []; session_regenerate_id(true); flash('You have been logged out. See you soon!', 'info');
+    }
     redirect('?page=home');
 }
 $PUBLIC = ['home', 'login', 'register', 'forgot', 'reset', 'terms', 'privacy', 'safety', 'child_safety', 'google_finish'];
-$PRIVATE = ['people', 'discover', 'search', 'profile', 'follows', 'edit', 'matches', 'messages', 'chat', 'likes', 'notifications', 'premium', 'settings', 'admin', 'duel'];
+$PRIVATE = ['people', 'discover', 'search', 'profile', 'follows', 'edit', 'matches', 'messages', 'chat', 'likes', 'notifications', 'premium', 'settings', 'admin', 'duel', 'live', 'golive'];
 if ($page === '') $page = me() ? 'people' : 'home';
 if (me() && in_array($page, ['home', 'login', 'register', 'forgot', 'google_finish'], true)) redirect('?page=people');
 if (in_array($page, $PRIVATE, true)) { require_login(); if ($page === 'admin' && !is_admin()) redirect('?page=people'); }
@@ -1728,6 +1758,7 @@ function layout_top($title, $active = '')
         <?= $nav('matches', 'fa-heart', 'Matches') ?>
         <?= $nav('messages', 'fa-comment-dots', 'Messages', $badge('msgs', $um)) ?>
         <?= $nav('likes', 'fa-star', 'Likes') ?>
+        <?= $nav('live', 'fa-tower-broadcast', 'Live') ?>
       </nav>
       <div class="nav-right">
         <?php if (!premium($u)): ?><a class="btn btn-gold btn-sm hide-sm" href="?page=premium"><i class="fa-solid fa-crown"></i> Go Premium</a><?php endif; ?>
@@ -1791,8 +1822,25 @@ function layout_bottom($active = '')
 </footer>
     <?php endif; ?>
 <div class="toast" id="toast"></div>
-<script>window.Z = {csrf: <?= json_encode(csrf()) ?>, logged: <?= $u ? 'true' : 'false' ?>, premium: <?= premium($u) ? 'true' : 'false' ?>};</script>
+<?php if ($u): ?>
+<div class="zcall" id="zCall" hidden>
+  <video class="zc-remote" id="zcRemote" playsinline autoplay></video>
+  <div class="zc-blur" hidden><i class="fa-solid fa-eye-slash"></i><span></span></div>
+  <video class="zc-local" id="zcLocal" playsinline autoplay muted></video>
+  <div class="zc-info"><img class="zc-av" alt=""><h3 class="zc-name"></h3><p class="zc-status"></p></div>
+  <div class="zc-warn" hidden><i class="fa-solid fa-triangle-exclamation"></i> Keep your face in view and stay dressed. Nudity ends the call and suspends the account.</div>
+  <div class="zc-ctrls">
+    <button type="button" class="zc-btn zc-red" data-zc="decline" title="Decline"><i class="fa-solid fa-phone-slash"></i></button>
+    <button type="button" class="zc-btn zc-green" data-zc="accept" title="Answer"><i class="fa-solid fa-phone"></i></button>
+    <button type="button" class="zc-btn" data-zc="mic" title="Microphone"><i class="fa-solid fa-microphone"></i></button>
+    <button type="button" class="zc-btn" data-zc="cam" title="Camera"><i class="fa-solid fa-video"></i></button>
+    <button type="button" class="zc-btn zc-red" data-zc="end" title="End call"><i class="fa-solid fa-phone-slash"></i></button>
+  </div>
+</div>
+<?php endif; ?>
+<script>window.Z = {csrf: <?= json_encode(csrf()) ?>, logged: <?= $u ? 'true' : 'false' ?>, premium: <?= premium($u) ? 'true' : 'false' ?><?php if ($u): ?>, me: <?= (int)$u['id'] ?>, api: {url: 'api.php?r=', token: <?= json_encode(web_api_token()) ?>}<?php endif; ?>};</script>
 <script><?php js(); ?></script>
+<?php if ($u): ?><script><?php js_rtc(); ?></script><?php endif; ?>
 </body>
 </html>
 <?php
@@ -2146,6 +2194,7 @@ function page_people()
     ?>
 <main class="container page">
   <div class="page-head"><div><h1>People</h1><p>Everyone on <?= e(site()) ?>, worldwide</p></div></div>
+  <?php live_strip($me); ?>
   <form class="people-bar" method="get" id="peopleForm">
     <input type="hidden" name="page" value="people"><input type="hidden" name="tab" value="<?= e($tab) ?>">
     <div class="people-search"><i class="fa-solid fa-magnifying-glass"></i><input type="search" name="q" value="<?= e($kw) ?>" placeholder="Search name, country, city, interest…"></div>
@@ -2541,6 +2590,9 @@ function page_profile()
             </div>
           </div>
         </div>
+        <?php if (!$self && ($lvNow = live_now($uid))): ?>
+          <a class="live-bar" href="?page=live&id=<?= (int)$lvNow['id'] ?>"><i class="fa-solid fa-tower-broadcast"></i><b><?= e($u['name']) ?> is live now</b><span>Watch <i class="fa-solid fa-chevron-right"></i></span></a>
+        <?php endif; ?>
         <?php if ($self): ?>
           <div class="p-actions"><a href="?page=edit" class="btn btn-primary"><i class="fa-solid fa-pen"></i> Edit profile</a><span class="muted small"><i class="fa-regular fa-eye"></i> <?= (int)$u['profile_views'] ?> profile views</span></div>
         <?php else: ?>
@@ -2555,8 +2607,8 @@ function page_profile()
             <?php if ($canMsg): ?><a class="btn btn-ghost" href="?page=chat&id=<?= $uid ?>"><i class="fa-solid fa-comment"></i> Message</a>
             <?php else: ?><a class="btn btn-ghost" href="?page=premium" title="Match first, or message anyone with Premium"><i class="fa-solid fa-lock"></i> Message</a><?php endif; ?>
             <?php if ($canCall): ?>
-              <button class="btn btn-ghost icon-btn" data-open="callAppModal" title="Voice call"><i class="fa-solid fa-phone"></i></button>
-              <button class="btn btn-ghost icon-btn" data-open="callAppModal" title="Video call"><i class="fa-solid fa-video"></i></button>
+              <button class="btn btn-ghost icon-btn" data-call="voice" data-to="<?= $uid ?>" title="Voice call"><i class="fa-solid fa-phone"></i></button>
+              <button class="btn btn-ghost icon-btn" data-call="video" data-to="<?= $uid ?>" title="Video call"><i class="fa-solid fa-video"></i></button>
             <?php elseif ($canMsg): ?>
               <a class="btn btn-ghost icon-btn" href="?page=premium" title="Calls are free with your matches. Go Premium to call anyone you can message."><i class="fa-solid fa-phone"></i></a>
               <a class="btn btn-ghost icon-btn" href="?page=premium" title="Calls are free with your matches. Go Premium to call anyone you can message."><i class="fa-solid fa-video"></i></a>
@@ -2581,13 +2633,6 @@ function page_profile()
   </div>
 </main>
 <?php if (!$self): ?>
-<div class="modal" id="callAppModal"><div class="modal-box center">
-  <div class="empty-ico"><i class="fa-solid fa-phone-volume"></i></div>
-  <h2>Call <?= e($u['name']) ?> in the app</h2>
-  <p class="muted mb">Voice and video calls work in the ZAVENTRA app for Android. Open <?= e($u['name']) ?>'s profile there and tap the phone or camera button.</p>
-  <a class="btn btn-primary btn-lg btn-block" href="<?= e(APP_PLAY_URL) ?>" target="_blank" rel="noopener"><i class="fa-brands fa-google-play"></i> Get the app on Google Play</a>
-  <button class="btn btn-ghost btn-block mt-sm" data-close>Close</button>
-</div></div>
 <div class="modal" id="reportModal"><div class="modal-box">
   <h2>Report <?= e($u['name']) ?></h2><p class="muted mb">Reports are confidential. <?= e($u['name']) ?> won't know who reported them.</p>
   <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="report"><input type="hidden" name="id" value="<?= $uid ?>">
@@ -2826,6 +2871,108 @@ function page_messages()
     layout_bottom('messages');
 }
 
+/* ---------------- LIVE STREAMS ---------------- */
+function live_strip($me)
+{
+    $lives = lives_now($me, 20); ?>
+  <div class="live-strip">
+    <a class="ls-item ls-go" href="<?= premium($me) ? '?page=golive' : '?page=premium' ?>"><span class="ls-ring"><i class="fa-solid fa-video"></i></span><b>Go live</b></a>
+    <?php foreach ($lives as $l): ?>
+      <a class="ls-item" href="?page=live&id=<?= (int)$l['id'] ?>"><span class="ls-ring on"><img src="<?= e(avatar($l)) ?>" alt=""><em>LIVE</em></span><b><?= e($l['name']) ?></b><small><i class="fa-solid fa-eye"></i> <?= (int)$l['watching'] ?></small></a>
+    <?php endforeach; ?>
+    <?php if (!$lives): ?><span class="ls-empty muted small">No one is live right now. Be the first!</span><?php endif; ?>
+  </div>
+<?php }
+
+function page_live()
+{
+    $me = me(); $id = (int)($_GET['id'] ?? 0);
+    if (!$id) {
+        $lives = lives_now($me, 60);
+        layout_top('Live', 'live'); ?>
+<main class="container page">
+  <div class="page-head"><div><h1>Live</h1><p>Watch, comment and send hearts — free for everyone</p></div>
+    <a class="btn btn-primary" href="<?= premium($me) ? '?page=golive' : '?page=premium' ?>"><i class="fa-solid fa-video"></i> Go live</a></div>
+  <?php if (!premium($me)): ?><p class="muted small mb">Going live is for members with an active subscription. Watching lives is free.</p><?php endif; ?>
+  <?php if ($lives): ?>
+  <div class="live-grid">
+    <?php foreach ($lives as $l): ?>
+      <a class="live-card" href="?page=live&id=<?= (int)$l['id'] ?>">
+        <img src="<?= e(avatar($l)) ?>" alt="">
+        <span class="lc-badge">LIVE</span><span class="lc-eye"><i class="fa-solid fa-eye"></i> <?= (int)$l['watching'] ?></span>
+        <div class="lc-info"><b><?= e($l['name']) ?><?= $l['is_verified'] ? ' <i class="fa-solid fa-circle-check verified"></i>' : '' ?></b><?php if ($l['title'] !== ''): ?><small><?= e($l['title']) ?></small><?php endif; ?></div>
+      </a>
+    <?php endforeach; ?>
+  </div>
+  <?php else: empty_state('fa-tower-broadcast', 'No one is live right now', 'Be the first! When someone you follow goes live, you will get a notification.', '<a class="btn btn-primary" href="' . (premium($me) ? '?page=golive' : '?page=premium') . '"><i class="fa-solid fa-video"></i> Go live</a>'); endif; ?>
+</main>
+<?php   layout_bottom('live'); return;
+    }
+    $l = row("SELECT * FROM lives WHERE id=?", [$id]);
+    $h = $l ? row("SELECT * FROM users WHERE id=?", [$l['host_id']]) : null;
+    if (!$l || !$h || $h['status'] !== 'active' || blocked($me['id'], $h['id'])) { flash('This live is not available.', 'error'); redirect('?page=live'); }
+    if ((int)$h['id'] === (int)$me['id'] && $l['status'] === 'live') redirect('?page=golive');
+    $on = $l['status'] === 'live';
+    $iFollow = is_following($me['id'], $h['id']);
+    layout_top($h['name'] . ' · Live', 'live'); ?>
+<main class="live-page">
+  <div class="live-stage" id="liveStage" data-live="<?= (int)$l['id'] ?>" data-host="<?= (int)$h['id'] ?>" data-on="<?= $on ? '1' : '0' ?>">
+    <video id="lvVideo" playsinline autoplay muted></video>
+    <div class="lv-blur" hidden><i class="fa-solid fa-eye-slash"></i><span>Video hidden for safety</span></div>
+    <div class="lv-wait"><span class="spinner"></span><span>Connecting…</span></div>
+    <div class="lv-top">
+      <a class="lv-host" href="?page=profile&id=<?= (int)$h['id'] ?>"><img src="<?= e(avatar($h)) ?>" alt=""><b><?= e($h['name']) ?></b></a>
+      <button class="lv-follow<?= $iFollow ? ' following' : '' ?>" data-follow="<?= (int)$h['id'] ?>" data-on="<?= $iFollow ? '1' : '0' ?>"><?= $iFollow ? '<i class="fa-solid fa-user-check"></i> Following' : '<i class="fa-solid fa-user-plus"></i> Follow' ?></button>
+      <span class="lv-badge">LIVE</span><span class="lv-pill"><i class="fa-solid fa-eye"></i> <b data-lv="viewers">0</b></span><span class="lv-pill"><i class="fa-solid fa-heart"></i> <b data-lv="hearts"><?= (int)$l['hearts'] ?></b></span>
+      <a class="lv-close" href="?page=live" title="Close"><i class="fa-solid fa-xmark"></i></a>
+    </div>
+    <?php if ($l['title'] !== ''): ?><div class="lv-title"><?= e($l['title']) ?></div><?php endif; ?>
+    <button type="button" class="lv-sound" hidden><i class="fa-solid fa-volume-high"></i> Tap for sound</button>
+    <div class="lv-feed" id="lvFeed"></div>
+    <div class="lv-hearts" id="lvHearts"></div>
+    <form class="lv-box" id="lvBox" autocomplete="off"><input maxlength="200" placeholder="Say something…"><button class="lv-send" title="Send"><i class="fa-solid fa-paper-plane"></i></button><button type="button" class="lv-heart" title="Send a heart"><i class="fa-solid fa-heart"></i></button></form>
+    <div class="lv-end"<?= $on ? ' hidden' : '' ?>><i class="fa-solid fa-tower-broadcast"></i><h3><?= $on ? '' : 'This live has ended.' ?></h3>
+      <a class="btn btn-primary" href="?page=profile&id=<?= (int)$h['id'] ?>">See <?= e($h['name']) ?>’s profile</a><a class="btn btn-ghost" href="?page=live">More lives</a></div>
+  </div>
+</main>
+<?php
+    layout_bottom('live');
+}
+
+function page_golive()
+{
+    $me = me();
+    if (!premium($me)) { flash('Going live is for members with an active subscription. Watching lives is free.', 'info'); redirect('?page=premium'); }
+    layout_top('Go live', 'live'); ?>
+<main class="live-page">
+  <div class="live-stage studio" id="liveStudio">
+    <video id="lsVideo" class="mirror" playsinline autoplay muted></video>
+    <div class="lv-wait"><span class="spinner"></span><span>Starting your camera…</span></div>
+    <div class="lv-top">
+      <span class="lv-host"><img src="<?= e(avatar($me)) ?>" alt=""><b><?= e($me['name']) ?></b></span>
+      <span class="lv-badge" hidden>LIVE</span><span class="lv-pill" hidden><i class="fa-solid fa-clock"></i> <b data-lv="clock">0:00</b></span><span class="lv-pill" hidden><i class="fa-solid fa-eye"></i> <b data-lv="viewers">0</b></span><span class="lv-pill" hidden><i class="fa-solid fa-heart"></i> <b data-lv="hearts">0</b></span>
+      <a class="lv-close" href="?page=live" title="Close"><i class="fa-solid fa-xmark"></i></a>
+    </div>
+    <div class="lv-warn" hidden><i class="fa-solid fa-triangle-exclamation"></i> Keep your face in view and stay dressed. Nudity stops the live and suspends your account.</div>
+    <div class="ls-setup">
+      <input id="lsTitle" maxlength="80" placeholder="Add a title (optional)">
+      <button type="button" class="btn btn-primary btn-lg" id="lsStart" disabled><i class="fa-solid fa-tower-broadcast"></i> Start live</button>
+      <p class="small">Show your face, stay dressed. Nudity stops the live and suspends the account.</p>
+    </div>
+    <div class="lv-feed" id="lvFeed"></div>
+    <div class="lv-hearts" id="lvHearts"></div>
+    <div class="ls-ctrls" hidden>
+      <button type="button" class="zc-btn" data-ls="mic" title="Microphone"><i class="fa-solid fa-microphone"></i></button>
+      <button type="button" class="zc-btn" data-ls="cam" title="Camera"><i class="fa-solid fa-video"></i></button>
+      <button type="button" class="zc-btn zc-red" data-ls="end" title="End live"><i class="fa-solid fa-stop"></i></button>
+    </div>
+    <div class="lv-end" hidden><i class="fa-solid fa-tower-broadcast"></i><h3></h3><p class="lv-sum"></p><a class="btn btn-primary" href="?page=live">Back to lives</a></div>
+  </div>
+</main>
+<?php
+    layout_bottom('live');
+}
+
 function page_chat()
 {
     $me = me(); $oid = (int)($_GET['id'] ?? 0);
@@ -2843,7 +2990,11 @@ function page_chat()
     <header class="chat-head">
       <a href="?page=messages" class="nav-ico"><i class="fa-solid fa-arrow-left"></i></a>
       <a href="?page=profile&id=<?= $oid ?>" class="chat-user"><img class="av" src="<?= e(avatar($o)) ?>" alt=""><div><b><?= e($o['name']) ?> <?= $o['is_verified'] ? '<i class="fa-solid fa-circle-check verified"></i>' : '' ?></b><small id="chatStatus" class="<?= online($o) ? 'on-txt' : '' ?>"><?= e(last_seen($o)) ?></small></div></a>
-      <details class="dropdown ml-auto">
+      <?php if ($can && ($isMatch || premium($me))): ?>
+      <button type="button" class="nav-ico ml-auto" data-call="voice" data-to="<?= $oid ?>" title="Voice call"><i class="fa-solid fa-phone"></i></button>
+      <button type="button" class="nav-ico" data-call="video" data-to="<?= $oid ?>" title="Video call"><i class="fa-solid fa-video"></i></button>
+      <?php endif; ?>
+      <details class="dropdown<?= ($can && ($isMatch || premium($me))) ? '' : ' ml-auto' ?>">
         <summary class="nav-ico"><i class="fa-solid fa-ellipsis-vertical"></i></summary>
         <div class="menu">
           <a href="?page=profile&id=<?= $oid ?>"><i class="fa-regular fa-user"></i> View profile</a>
@@ -4018,7 +4169,764 @@ html[data-theme=dark] .tag,html[data-glow] .tag{background:rgba(255,77,148,.14);
   .modal-box{padding:24px}
   .match-avs img{width:88px;height:88px}
 }
+/* ---------- live strip, live cards, profile live bar ---------- */
+.live-strip{display:flex;gap:14px;overflow-x:auto;padding:4px 2px 14px;margin:0 0 10px;scrollbar-width:none}
+.live-strip::-webkit-scrollbar{display:none}
+.ls-item{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:74px;color:var(--ink);text-decoration:none;font-size:12.5px}
+.ls-item b{max-width:78px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+.ls-item small{color:var(--muted);font-size:11px}
+.ls-ring{position:relative;width:66px;height:66px;border-radius:50%;display:grid;place-items:center;background:var(--card);border:2px dashed var(--brand);color:var(--brand);font-size:22px}
+.ls-ring.on{border:3px solid transparent;background:linear-gradient(var(--card),var(--card)) padding-box,linear-gradient(135deg,#ef4444,#ec4899) border-box}
+.ls-ring img{width:56px;height:56px;border-radius:50%;object-fit:cover}
+.ls-ring em{position:absolute;bottom:-6px;left:50%;transform:translateX(-50%);background:#ef4444;color:#fff;font-style:normal;font-size:9.5px;font-weight:800;letter-spacing:.06em;padding:1px 6px;border-radius:6px}
+.ls-empty{align-self:center}
+.live-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:14px}
+.live-card{position:relative;display:block;aspect-ratio:3/4;border-radius:var(--r);overflow:hidden;box-shadow:var(--sh);background:#1c1330}
+.live-card img{width:100%;height:100%;object-fit:cover}
+.live-card::after{content:'';position:absolute;inset:0;background:linear-gradient(transparent 55%,rgba(0,0,0,.75))}
+.lc-badge,.lv-badge{background:#ef4444;color:#fff;font-weight:800;font-size:11px;letter-spacing:.08em;padding:3px 8px;border-radius:8px}
+.lc-badge{position:absolute;top:10px;left:10px;z-index:1}
+.lc-eye{position:absolute;top:10px;right:10px;z-index:1;background:rgba(0,0,0,.45);color:#fff;font-size:12px;padding:3px 8px;border-radius:8px}
+.lc-info{position:absolute;left:12px;right:12px;bottom:10px;z-index:1;color:#fff;display:flex;flex-direction:column}
+.lc-info small{opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.live-bar{display:flex;align-items:center;gap:10px;margin:14px 0 4px;padding:12px 16px;border-radius:16px;background:linear-gradient(90deg,#ef4444,#ec4899);color:#fff;text-decoration:none}
+.live-bar b{flex:1}
+/* ---------- live page ---------- */
+.live-page{display:flex;justify-content:center;padding:12px 12px 90px}
+.live-stage{position:relative;width:100%;max-width:480px;aspect-ratio:9/16;max-height:calc(100vh - 120px);border-radius:24px;overflow:hidden;background:#0d0717;color:#fff}
+.live-stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#0d0717}
+.live-stage video.mirror{transform:scaleX(-1)}
+.lv-top{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:8px;padding:12px;background:linear-gradient(rgba(0,0,0,.55),transparent);z-index:3;flex-wrap:wrap}
+.lv-host{display:flex;align-items:center;gap:8px;color:#fff;text-decoration:none;background:rgba(0,0,0,.35);padding:4px 10px 4px 4px;border-radius:24px;max-width:46%}
+.lv-host img{width:32px;height:32px;border-radius:50%;object-fit:cover}
+.lv-host b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+.lv-follow{border:0;border-radius:20px;padding:6px 12px;font-weight:700;font-size:12.5px;background:var(--brand);color:#fff;cursor:pointer}
+.lv-follow.following{background:rgba(255,255,255,.2)}
+.lv-pill{background:rgba(0,0,0,.4);padding:3px 9px;border-radius:10px;font-size:12.5px}
+.lv-close{margin-left:auto;color:#fff;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.35)}
+.lv-title{position:absolute;top:64px;left:14px;right:14px;z-index:3;font-weight:700;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+.lv-wait{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;z-index:2;color:rgba(255,255,255,.85)}
+.live-stage.playing .lv-wait{display:none}
+.spinner{width:34px;height:34px;border:3px solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;animation:zspin 1s linear infinite}
+@keyframes zspin{to{transform:rotate(360deg)}}
+.lv-blur,.zc-blur{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:24px;background:rgba(13,7,23,.6);backdrop-filter:blur(40px);-webkit-backdrop-filter:blur(40px);font-weight:700}
+.lv-blur i,.zc-blur i{font-size:34px}
+.lv-sound{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:4;border:0;border-radius:24px;padding:12px 20px;background:rgba(0,0,0,.6);color:#fff;font-weight:700;cursor:pointer}
+.lv-feed{position:absolute;left:12px;right:70px;bottom:72px;max-height:42%;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;z-index:3;-webkit-mask-image:linear-gradient(transparent,#000 22%);mask-image:linear-gradient(transparent,#000 22%)}
+.lv-c{display:flex;gap:8px;align-items:flex-start;font-size:13.5px;line-height:1.35;text-shadow:0 1px 2px rgba(0,0,0,.7)}
+.lv-c img{width:26px;height:26px;border-radius:50%;object-fit:cover;flex:none}
+.lv-c b{margin-right:6px;opacity:.85}
+.lv-c.join{opacity:.75;font-size:12.5px}
+.lv-box{position:absolute;left:10px;right:10px;bottom:12px;display:flex;gap:8px;z-index:3}
+.lv-box input{flex:1;min-width:0;border:0;border-radius:24px;padding:11px 16px;background:rgba(255,255,255,.16);color:#fff;font:inherit;outline:none}
+.lv-box input::placeholder{color:rgba(255,255,255,.7)}
+.lv-box button{width:44px;height:44px;flex:none;border:0;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;font-size:17px;cursor:pointer}
+.lv-box .lv-heart{background:linear-gradient(135deg,#ff4d94,#e11d74)}
+.lv-hearts{position:absolute;right:14px;bottom:70px;width:44px;height:55%;pointer-events:none;z-index:3}
+.lv-hearts i{position:absolute;bottom:0;left:10px;color:#ff4d94;font-size:22px;animation:zheart 2.2s ease-out forwards}
+@keyframes zheart{0%{transform:translate(0,0) scale(.6);opacity:1}100%{transform:translate(var(--dx,-10px),-260px) scale(1.25);opacity:0}}
+.lv-end{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:28px;background:rgba(13,7,23,.92)}
+.lv-end>i{font-size:40px;color:#ff4d94}
+.lv-end .btn-ghost{color:#fff;border-color:rgba(255,255,255,.3)}
+.lv-warn,.zc-warn{position:absolute;left:12px;right:12px;top:64px;z-index:4;background:rgba(220,38,38,.88);color:#fff;padding:10px 12px;border-radius:12px;font-size:13px;font-weight:600}
+.ls-setup{position:absolute;left:16px;right:16px;bottom:24px;z-index:3;display:flex;flex-direction:column;gap:10px;text-align:center}
+.ls-setup input{border:0;border-radius:14px;padding:12px 14px;background:rgba(255,255,255,.16);color:#fff;font:inherit;outline:none}
+.ls-setup input::placeholder{color:rgba(255,255,255,.75)}
+.ls-setup p{opacity:.8}
+.studio.on .ls-setup{display:none}
+.ls-ctrls{position:absolute;right:12px;bottom:18px;z-index:3;display:flex;flex-direction:column;gap:10px}
+.studio .lv-feed{right:76px;bottom:20px}
+/* ---------- call screen ---------- */
+.zcall{position:fixed;inset:0;z-index:9999;background:radial-gradient(circle at 50% 30%,#3b1b5e,#0d0717 70%);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.zcall[hidden]{display:none}
+body.in-call{overflow:hidden}
+.zc-remote{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;pointer-events:none}
+.zcall.is-video.has-remote .zc-remote{opacity:1}
+.zc-local{position:absolute;right:16px;top:16px;width:120px;aspect-ratio:3/4;object-fit:cover;border-radius:16px;transform:scaleX(-1);z-index:3;background:#000;box-shadow:0 8px 24px rgba(0,0,0,.4);display:none}
+.zcall.is-video:not(.phase-incoming) .zc-local{display:block}
+.zc-info{position:relative;z-index:3;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:20px}
+.zcall.is-video.has-remote.phase-active .zc-info{position:absolute;top:16px;left:16px;align-items:flex-start;padding:0}
+.zc-av{width:120px;height:120px;border-radius:50%;object-fit:cover;border:4px solid rgba(255,255,255,.2)}
+.zcall.phase-incoming .zc-av,.zcall.phase-ringing .zc-av{animation:zpulse 1.6s ease-in-out infinite}
+@keyframes zpulse{50%{box-shadow:0 0 0 16px rgba(255,77,148,.15)}}
+.zcall.is-video.has-remote.phase-active .zc-av{display:none}
+.zc-name{font-size:24px}
+.zc-status{opacity:.8;font-variant-numeric:tabular-nums}
+.zc-ctrls{position:absolute;bottom:34px;left:0;right:0;display:flex;justify-content:center;gap:18px;z-index:4;flex-wrap:wrap}
+.zc-btn{width:58px;height:58px;border-radius:50%;border:0;background:rgba(255,255,255,.18);color:#fff;font-size:21px;cursor:pointer;display:grid;place-items:center}
+.zc-btn.off{background:#fff;color:#1c1330}
+.zc-btn.zc-red{background:#ef4444}.zc-btn.zc-green{background:#16a34a}
+.zcall [data-zc]{display:none}
+.zcall.phase-incoming [data-zc=decline],.zcall.phase-incoming [data-zc=accept]{display:grid}
+.zcall.phase-ringing [data-zc=end],.zcall.phase-connecting [data-zc=end],.zcall.phase-active [data-zc=end]{display:grid}
+.zcall.phase-ringing [data-zc=mic],.zcall.phase-connecting [data-zc=mic],.zcall.phase-active [data-zc=mic]{display:grid}
+.zcall.is-video.phase-ringing [data-zc=cam],.zcall.is-video.phase-connecting [data-zc=cam],.zcall.is-video.phase-active [data-zc=cam]{display:grid}
+.zc-warn{top:auto;bottom:110px;z-index:5}
+.zcall .zc-blur{z-index:2}
+body:has(.live-page) .bottomnav{display:none}
+@media(max-width:560px){.live-page{padding:0}.live-stage{border-radius:0;max-width:none;max-height:none;height:calc(100vh - 70px);height:calc(100dvh - 70px);aspect-ratio:auto}.zc-local{width:96px}}
 CSS;
+}
+
+/* =====================================================================
+ *  JAVASCRIPT — calls and live streams (signed-in members only)
+ * ===================================================================== */
+function js_rtc()
+{
+    echo <<<'JS'
+(function(){
+'use strict';
+/* ZAVENTRA website: voice / video calls and live streams. Same api.php routes and the same WebRTC signalling as
+ * the Android app, so website and app members call and watch each other. Live video goes through the live server
+ * (LiveKit) when the server is set up, phone-to-phone otherwise. A free on-device check (nsfwjs + face-api, run in
+ * this browser; frames never leave it) hides nudity and ends calls / lives that show it. */
+const Z = window.Z || {};
+if (!Z.logged || !Z.api) return;
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const say = m => (window.toast ? window.toast(m) : alert(m));
+let TOKEN = Z.api.token;
+
+/* ---------------- libraries (free, loaded only when needed) ---------------- */
+const CDN = 'https://cdn.jsdelivr.net/npm/';
+const LIBS = {
+  livekit: [CDN + 'livekit-client@2.26.3/dist/livekit-client.umd.js'],
+  nsfw: [CDN + 'nsfwjs@4.4.0/dist/models/mobilenet_v2/model.min.js', CDN + 'nsfwjs@4.4.0/dist/models/mobilenet_v2/group1-shard1of1.min.js', CDN + 'nsfwjs@4.4.0/dist/browser/nsfwjs.min.js'],
+  face: [CDN + '@vladmandic/face-api@1.7.15/dist/face-api.js']
+};
+const FACE_MODELS = CDN + '@vladmandic/face-api@1.7.15/model/';
+const loading = {};
+function script(src){
+  if (!loading[src]) loading[src] = new Promise((ok, no) => {
+    const s = document.createElement('script'); s.src = src; s.async = false; s.crossOrigin = 'anonymous';
+    s.onload = ok; s.onerror = () => { delete loading[src]; no(new Error('Could not load ' + src)); };
+    document.head.appendChild(s);
+  });
+  return loading[src];
+}
+async function lib(name){ for (const s of LIBS[name]) await script(s); }
+
+/* ---------------- api.php ---------------- */
+async function api(route, data, get, retried){
+  let url = Z.api.url + route;
+  if (get) url += '&' + new URLSearchParams(get).toString();
+  const h = {'Accept': 'application/json', 'Authorization': 'Bearer ' + TOKEN, 'X-Auth-Token': TOKEN, 'X-App-Version': '2.2.0', 'X-Client': 'web'};
+  const opt = {method: data ? 'POST' : 'GET', headers: h, credentials: 'same-origin'};
+  if (data){ h['Content-Type'] = 'application/json'; opt.body = JSON.stringify(data); }
+  if (data && data._keepalive){ delete data._keepalive; opt.body = JSON.stringify(data); opt.keepalive = true; }
+  let r, j;
+  try { r = await fetch(url, opt); j = await r.json(); }
+  catch (e) { const er = new Error('No connection. Check your internet.'); er.code = 'network'; throw er; }
+  if (r.status === 401 && !retried && window.zpost){
+    const t = await window.zpost('api_token', {}).catch(() => null);
+    if (t && t.ok && t.token){ TOKEN = t.token; return api(route, data, get, true); }
+  }
+  if (!r.ok || !j || j.ok === false){ const er = new Error((j && j.error) || 'Something went wrong.'); er.code = (j && j.code) || ''; er.status = r.status; er.data = j || {}; throw er; }
+  return j;
+}
+const sig = (kind, payload, to) => { const o = {kind: kind, payload: JSON.stringify(payload)}; if (to) o.to = to; return o; };
+const iceOf = c => ({candidate: c.candidate, sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex});
+
+/* ---------------- free on-device safety check ---------------- */
+const Guard = {
+  _p: null, rules: null, model: null, face: false, _c: null,
+  load(){
+    if (!this._p) this._p = (async () => {
+      const rules = api('safety').then(r => { this.rules = r.safety || {}; }).catch(() => { this.rules = {}; });
+      await lib('nsfw');
+      this.model = await window.nsfwjs.load('MobileNetV2');
+      try { await lib('face'); await window.faceapi.nets.tinyFaceDetector.loadFromUri(FACE_MODELS); this.face = true; } catch (e) { this.face = false; }
+      await rules;
+      return this;
+    })().catch(e => { this._p = null; throw e; });
+    return this._p;
+  },
+  /* What one frame of a <video> shows: {nsfw, sexy, face} (face = detector score, 1 when the detector isn't available). */
+  async frame(video){
+    if (!video || video.readyState < 2 || !video.videoWidth) return null;
+    await this.load();
+    const c = this._c || (this._c = document.createElement('canvas'));
+    c.width = 320; c.height = Math.max(1, Math.round(320 * video.videoHeight / video.videoWidth));
+    c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+    const p = {};
+    (await this.model.classify(c)).forEach(x => { p[x.className] = x.probability; });
+    let face = 1;
+    if (this.face){
+      const d = await window.faceapi.detectSingleFace(c, new window.faceapi.TinyFaceDetectorOptions({inputSize: 224, scoreThreshold: 0.3}));
+      face = d ? d.score : 0;
+    }
+    return {nsfw: (p.Porn || 0) + (p.Hentai || 0), sexy: p.Sexy || 0, face: face};
+  },
+  judge(f){
+    const r = this.rules || {};
+    const nm = parseFloat(r.nsfw) || 0.9;
+    if (f.nsfw >= nm) return {kind: 'nsfw', score: f.nsfw, ban: true};
+    if (f.sexy >= Math.max(parseFloat(r.parts) || 0.6, 0.85)) return {kind: 'SEXY', score: f.sexy, ban: false}; // underwear / swimwear: hidden, never banned
+    return null;
+  },
+  faceRequired(){ const r = this.rules; if (!r || r.face_required === undefined || r.face_required === null) return true; return r.face_required === true || r.face_required === 1 || r.face_required === '1'; },
+  /* 2 of the last 3 checks with a banned problem */
+  strike(hits, kind){ hits.push(kind || null); if (hits.length > 3) hits.shift(); const real = hits.filter(Boolean); return real.length >= 2 ? real[real.length - 1] : null; }
+};
+window.ZGuard = Guard;
+
+/* ---------------- sounds (no files: a tone made by the browser) ---------------- */
+let AC = null;
+function ac(){ try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); } catch (e) {} return AC; }
+document.addEventListener('pointerdown', ac, {once: true});
+function tone(freqs, dur, vol){ const a = ac(); if (!a || a.state !== 'running') return; const g = a.createGain(); g.gain.value = vol || 0.07; g.connect(a.destination); freqs.forEach(f => { const o = a.createOscillator(); o.frequency.value = f; o.connect(g); o.start(); o.stop(a.currentTime + dur); }); }
+let ringT = null, backT = null;
+function ring(on){ clearInterval(ringT); ringT = null; if (on){ const b = () => { tone([440, 480], 0.9); setTimeout(() => tone([440, 480], 0.9), 1100); }; b(); ringT = setInterval(b, 3500); } }
+function ringback(on){ clearInterval(backT); backT = null; if (on){ const b = () => tone([425], 1.0, 0.05); b(); backT = setInterval(b, 4000); } }
+
+/* =====================================================================
+ *  CALLS
+ * ===================================================================== */
+const zc = $('#zCall');
+let C = null;
+const ignored = new Set();
+const zq = s => $(s, zc);
+const fmt = ms => { const t = Math.floor(ms / 1000), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s2 = t % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s2).padStart(2, '0'); };
+
+function cRender(){
+  if (!C || !zc) return;
+  zc.className = 'zcall phase-' + C.phase + (C.video ? ' is-video' : ' is-voice') + (C.remoteVideo && !C.peerCamOff ? ' has-remote' : '');
+  zq('.zc-name').textContent = C.peer.name || '';
+  const av = zq('.zc-av'), src = C.peer.photo || initialAvatar(C.peer);
+  if (av.getAttribute('src') !== src) av.src = src;
+  let st = C.text || ({incoming: C.video ? 'Incoming video call…' : 'Incoming voice call…', ringing: 'Ringing…', connecting: 'Connecting…', active: fmt(Date.now() - (C.since || Date.now()))}[C.phase] || '');
+  if (C.phase === 'active' && C.reconnecting) st = 'Reconnecting…';
+  if (C.phase === 'active' && C.peerMuted) st += ' · ' + (C.peer.name || '') + ' is muted';
+  if (C.phase === 'active' && C.peerCamOff && C.video) st += ' · camera off';
+  zq('.zc-status').textContent = st;
+  zq('[data-zc=mic]').classList.toggle('off', !C.mic);
+  zq('[data-zc=cam]').classList.toggle('off', !C.cam);
+  zq('.zc-blur').hidden = !C.peerBlur; zq('.zc-blur span').textContent = C.blurWhy || '';
+  zq('.zc-warn').hidden = !C.selfWarn;
+}
+/* members without a photo: their initial on a gradient, like the rest of the website */
+function initialAvatar(u){
+  const pal = [['#ff3d8b', '#7c3aed'], ['#f97316', '#e11d74'], ['#06b6d4', '#7c3aed'], ['#10b981', '#0ea5e9'], ['#8b5cf6', '#ec4899']];
+  const c = pal[(parseInt(u.id, 10) || 0) % pal.length], ch = esc(((u.name || '?').trim()[0] || '?').toUpperCase());
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="' + c[0] + '"/><stop offset="1" stop-color="' + c[1] + '"/></linearGradient></defs><rect width="200" height="200" fill="url(#g)"/><text x="100" y="135" font-size="100" text-anchor="middle" fill="#fff" font-family="Arial,Helvetica,sans-serif" font-weight="700">' + ch + '</text></svg>');
+}
+function cOpen(){ zc.hidden = false; document.body.classList.add('in-call'); cRender(); }
+function cClose(){ zc.hidden = true; document.body.classList.remove('in-call'); zq('#zcRemote').srcObject = null; zq('#zcLocal').srcObject = null; }
+function newCall(call, user, ice, outgoing){
+  return {id: call.id, peer: user || {name: 'ZAVENTRA member'}, ice: ice || [], video: call.type === 'video', outgoing: outgoing, phase: outgoing ? 'ringing' : 'incoming',
+    mic: true, cam: call.type === 'video', outbox: [], after: 0, pending: [], remoteSet: false, hitsPeer: [], hitsSelf: [], tick: 0};
+}
+function media(video, hd){
+  return navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true},
+    video: video ? {facingMode: 'user', width: {ideal: hd ? 1280 : 960}, height: {ideal: hd ? 720 : 540}, frameRate: {ideal: hd ? 30 : 24}} : false});
+}
+function showLocal(){ if (C && C.video && C.local){ const l = zq('#zcLocal'); l.srcObject = C.local; l.play().catch(() => {}); } }
+
+function newPc(){
+  const c = C;
+  const pc = new RTCPeerConnection({iceServers: c.ice});
+  c.local.getTracks().forEach(t => pc.addTrack(t, c.local));
+  pc.onicecandidate = e => { if (e.candidate && e.candidate.candidate) c.outbox.push(sig('ice', iceOf(e.candidate))); };
+  pc.ontrack = e => {
+    const r = zq('#zcRemote');
+    if (e.streams[0] && r.srcObject !== e.streams[0]){ r.srcObject = e.streams[0]; r.play().catch(() => {}); }
+    if (e.track.kind === 'video'){ c.remoteVideo = true; cRender(); }
+  };
+  pc.onconnectionstatechange = () => {
+    if (c !== C || c.closing) return;
+    const s = pc.connectionState;
+    if (s === 'connected'){ clearTimeout(c.dropT); c.reconnecting = false; onConnected(); cRender(); }
+    else if (s === 'disconnected'){ c.reconnecting = true; cRender(); clearTimeout(c.dropT); c.dropT = setTimeout(() => finish('Connection lost', true), 15000); }
+    else if (s === 'failed') finish('Connection lost', true);
+  };
+  c.pc = pc;
+  c.flushT = setInterval(flush, 350);
+}
+
+async function startCall(to, type){
+  if (C){ say('You are already in a call.'); return; }
+  if (!window.RTCPeerConnection || !navigator.mediaDevices){ say('This browser cannot make calls. Try Chrome, Edge, Firefox or Safari.'); return; }
+  const video = type === 'video';
+  ac();
+  let local;
+  try { local = await media(video); }
+  catch (e) { say(video ? 'Allow the camera and microphone to make video calls.' : 'Allow the microphone to make calls.'); return; }
+  let r;
+  try { r = await api('call/start', {to: to, type: video ? 'video' : 'voice'}); }
+  catch (e) {
+    local.getTracks().forEach(t => t.stop());
+    say(e.message);
+    if (e.code === 'call_premium') setTimeout(() => { location.href = '?page=premium'; }, 2200);
+    return;
+  }
+  C = newCall(r.call, r.user, r.ice_servers, true);
+  C.local = local;
+  if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+  cOpen(); showLocal(); ringback(true);
+  try {
+    newPc();
+    const o = await C.pc.createOffer({offerToReceiveAudio: true, offerToReceiveVideo: video});
+    await C.pc.setLocalDescription(o);
+    await api('call/signal', {id: C.id, signals: [sig('offer', {type: o.type, sdp: o.sdp})]});
+    poll(1000);
+  } catch (e) { finish('Could not start the call', true); }
+}
+
+async function checkIncoming(){
+  if (C) return;
+  try {
+    const r = await api('call/incoming');
+    if (!r.call || C || ignored.has(r.call.id)) return;
+    C = newCall(r.call, r.user, r.ice_servers, false);
+    cOpen(); ring(true);
+    if (document.hidden && 'Notification' in window && Notification.permission === 'granted'){
+      try { const n = new Notification(C.video ? '📹 Incoming video call' : '📞 Incoming voice call', {body: (C.peer.name || 'Someone') + ' is calling you…', tag: 'zcall'}); n.onclick = () => { window.focus(); n.close(); }; } catch (e) {}
+    }
+    poll(1500);
+  } catch (e) {}
+}
+
+async function accept(){
+  const c = C;
+  if (!c || c.phase !== 'incoming') return;
+  ring(false); c.phase = 'connecting'; cRender();
+  try { c.local = await media(c.video); }
+  catch (e) { say(c.video ? 'Allow the camera and microphone to answer video calls.' : 'Allow the microphone to answer calls.'); return decline(); }
+  try { await api('call/answer', {id: c.id}); }
+  catch (e) { c.local.getTracks().forEach(t => t.stop()); return finish(e.code === 'call_over' ? 'Call ended' : e.message); }
+  showLocal(); newPc(); c.after = 0; poll(100);
+}
+function decline(){ if (!C) return; ring(false); api('call/reject', {id: C.id}).catch(() => {}); finish('Call declined'); }
+function hangUp(){ if (C) finish(C.phase === 'active' ? 'Call ended' : 'Call cancelled', true); }
+
+function poll(ms){ const c = C; if (!c || c.closing) return; clearTimeout(c.pollT); c.pollT = setTimeout(() => pollNow(c), ms); }
+async function pollNow(c){
+  if (c !== C || c.closing || c.polling) return;
+  c.polling = true;
+  try {
+    if (c.phase === 'incoming'){
+      const r = await api('call', null, {id: c.id});
+      const st = r.call.status;
+      if (st !== 'ringing') finish(st === 'accepted' ? 'Answered on another device' : 'Missed call from ' + (c.peer.name || ''));
+    } else {
+      const r = await api('call/poll', null, {id: c.id, after: c.after});
+      const st = r.call.status;
+      // declined / no answer / cancelled first: the "bye" that comes with them would only say "cancelled"
+      if (st === 'rejected') finish((c.peer.name || 'They') + ' declined the call');
+      else if (st === 'missed') finish('No answer');
+      else if (st === 'cancelled') finish('Call cancelled');
+      for (const s of r.signals || []){ if (c.closing) break; c.after = s.id; await onSignal(c, s.kind, s.payload); }
+      if (!c.closing){
+        if (st === 'accepted' && c.phase === 'ringing'){ ringback(false); c.phase = 'connecting'; cRender(); }
+        if (st === 'ended') finish('Call ended');
+      }
+    }
+  } catch (e) { if (e.code === 'call_missing' || e.status === 404) finish('Call ended'); }
+  c.polling = false;
+  if (!c.closing && c === C) poll({incoming: 1500, ringing: 1200, connecting: 600}[c.phase] || 2500);
+}
+async function onSignal(c, kind, payload){
+  let p = {};
+  try { p = JSON.parse(payload || '{}') || {}; } catch (e) {}
+  const pc = c.pc;
+  try {
+    if (kind === 'offer'){
+      if (!pc || c.outgoing) return;
+      await pc.setRemoteDescription({type: p.type || 'offer', sdp: p.sdp});
+      c.remoteSet = true; await drain(c);
+      const a = await pc.createAnswer();
+      await pc.setLocalDescription(a);
+      await api('call/signal', {id: c.id, signals: [sig('answer', {type: a.type, sdp: a.sdp})]});
+    } else if (kind === 'answer'){
+      if (!pc || !c.outgoing || c.remoteSet) return;
+      await pc.setRemoteDescription({type: p.type || 'answer', sdp: p.sdp});
+      c.remoteSet = true; await drain(c);
+    } else if (kind === 'ice'){
+      const cand = {candidate: p.candidate, sdpMid: p.sdpMid, sdpMLineIndex: p.sdpMLineIndex};
+      if (c.remoteSet && pc){ try { await pc.addIceCandidate(cand); } catch (e) {} } else c.pending.push(cand);
+    } else if (kind === 'cam'){ c.peerCamOff = p.on === false; cRender(); }
+    else if (kind === 'mute'){ c.peerMuted = p.on === true; cRender(); }
+    else if (kind === 'bye'){ finish(p.reason === 'nudity' ? 'Call ended for safety: nudity or sexual content was detected.' : (c.phase === 'active' ? 'Call ended' : 'Call cancelled')); }
+  } catch (e) {}
+}
+async function drain(c){ for (const x of c.pending.splice(0)){ try { await c.pc.addIceCandidate(x); } catch (e) {} } }
+async function flush(){
+  const c = C;
+  if (!c || c.closing || c.flushing || !c.outbox.length) return;
+  c.flushing = true;
+  const b = c.outbox.splice(0);
+  try { await api('call/signal', {id: c.id, signals: b}); } catch (e) { if (!c.closing) c.outbox.unshift(...b); }
+  c.flushing = false;
+}
+function onConnected(){
+  const c = C;
+  if (!c || c.phase === 'active' || c.closing) return;
+  ringback(false);
+  c.phase = 'active'; c.since = Date.now();
+  c.clockT = setInterval(cRender, 1000);
+  if (c.video) c.safetyT = setInterval(() => callSafety(c), 1500);
+  cRender();
+}
+async function callSafety(c){
+  if (c !== C || c.closing || c.phase !== 'active' || c.safetyBusy) return;
+  c.safetyBusy = true; c.tick++;
+  try {
+    if (c.remoteVideo && !c.peerCamOff){
+      const f = await Guard.frame(zq('#zcRemote'));
+      if (f && c === C && !c.closing){
+        const j = Guard.judge(f);
+        const noFace = Guard.faceRequired() && c.tick > 2 && f.face < 0.3;
+        c.peerBlur = !!j || noFace;
+        c.blurWhy = j ? 'Video hidden for safety' : (noFace ? 'Video hidden: their face is not visible' : '');
+        cRender();
+        const v = Guard.strike(c.hitsPeer, j && j.ban ? j.kind : null);
+        if (v && j) return await callViolation(c, 'peer', j.score, v);
+      }
+    }
+    if (c.cam && !c.closing){
+      const f = await Guard.frame(zq('#zcLocal'));
+      if (f && c === C && !c.closing){
+        const j = Guard.judge(f);
+        c.selfWarn = !!j || (Guard.faceRequired() && c.tick > 2 && f.face < 0.3);
+        cRender();
+        const v = Guard.strike(c.hitsSelf, j && j.ban ? j.kind : null);
+        if (v && j) return await callViolation(c, 'self', j.score, v);
+      }
+    }
+  } catch (e) {} finally { c.safetyBusy = false; }
+}
+async function callViolation(c, who, score, kind){
+  clearInterval(c.safetyT);
+  let r = {};
+  try { r = await api('call/violation', {id: c.id, who: who, score: score.toFixed(3), kind: kind}); } catch (e) {}
+  finish(who === 'self' ? 'Call ended: nudity was detected on your camera. Nudity and sexual content are not allowed.'
+    : (r.action === 'suspended' ? 'Call ended: nudity was detected. The account has been suspended.' : 'Call ended: nudity or sexual content was detected. The account has been reported and banned.'));
+  if (r.banned === 'me') setTimeout(() => { alert(r.action === 'suspended' && r.days ? 'Your account has been suspended for ' + r.days + ' days for showing nudity in a video call. If it happens again, it will be banned.' : 'Your account has been banned for showing nudity in a video call.'); location.reload(); }, 1800);
+}
+function finish(text, tell){
+  const c = C;
+  if (!c || c.closing) return;
+  c.closing = true;
+  ring(false); ringback(false);
+  clearTimeout(c.pollT); clearTimeout(c.dropT); clearInterval(c.flushT); clearInterval(c.clockT); clearInterval(c.safetyT);
+  if (tell) api('call/end', {id: c.id}).catch(() => {});
+  try { if (c.pc) c.pc.close(); } catch (e) {}
+  if (c.local) c.local.getTracks().forEach(t => t.stop());
+  ignored.add(c.id);
+  c.phase = 'ended'; c.text = text; cRender();
+  setTimeout(() => { if (C === c){ C = null; cClose(); } }, 2000);
+}
+if (zc){
+  zc.addEventListener('click', e => {
+    const b = e.target.closest('[data-zc]'); if (!b || !C) return;
+    const k = b.dataset.zc;
+    if (k === 'accept') accept();
+    else if (k === 'decline') decline();
+    else if (k === 'end') hangUp();
+    else if (k === 'mic'){ C.mic = !C.mic; (C.local ? C.local.getAudioTracks() : []).forEach(t => { t.enabled = C.mic; }); C.outbox.push(sig('mute', {on: !C.mic})); cRender(); }
+    else if (k === 'cam'){ C.cam = !C.cam; (C.local ? C.local.getVideoTracks() : []).forEach(t => { t.enabled = C.cam; }); C.outbox.push(sig('cam', {on: C.cam})); cRender(); }
+  });
+  document.addEventListener('click', e => { const b = e.target.closest('[data-call]'); if (!b) return; e.preventDefault(); startCall(parseInt(b.dataset.to, 10), b.dataset.call); });
+  window.addEventListener('beforeunload', () => { if (C && !C.closing) api(C.phase === 'incoming' ? 'call/reject' : 'call/end', {id: C.id, _keepalive: true}).catch(() => {}); });
+  checkIncoming();
+  setInterval(checkIncoming, 4000);
+}
+window.ZCall = {start: startCall, state: () => C};
+
+/* =====================================================================
+ *  LIVE — shared bits
+ * ===================================================================== */
+function feedAdd(S, c){
+  if (!c || (c.id && S.seen.has(c.id))) return;
+  if (c.id) S.seen.add(c.id);
+  if (c.kind === 'heart') return;
+  const d = document.createElement('div');
+  d.className = 'lv-c' + (c.kind === 'join' ? ' join' : '');
+  d.innerHTML = (c.photo ? '<img src="' + esc(c.photo) + '" alt="">' : '') + '<span><b>' + esc(c.name) + '</b>' + (c.kind === 'join' ? 'joined 👋' : esc(c.body)) + '</span>';
+  S.feed.appendChild(d);
+  while (S.feed.children.length > 40) S.feed.removeChild(S.feed.firstChild);
+}
+function floatHeart(box){ if (!box) return; const i = document.createElement('i'); i.className = 'fa-solid fa-heart'; i.style.setProperty('--dx', (Math.random() * 40 - 30) + 'px'); box.appendChild(i); setTimeout(() => i.remove(), 2300); }
+function setText(root, key, v){ const el = $('[data-lv=' + key + ']', root); if (el) el.textContent = v; }
+
+/* =====================================================================
+ *  LIVE — watching (free)
+ * ===================================================================== */
+const stage = $('#liveStage');
+if (stage && stage.dataset.on === '1') liveWatch(stage);
+async function liveWatch(st){
+  const id = parseInt(st.dataset.live, 10), hostId = parseInt(st.dataset.host, 10);
+  const v = $('#lvVideo', st);
+  const S = {id: id, seen: new Set(), feed: $('#lvFeed', st), hearts: 0, viewers: 0, after: 0, cafter: 0, out: [], pending: [], hits: [], tick: 0, ended: false};
+  const stats = () => { setText(st, 'viewers', S.viewers); setText(st, 'hearts', S.hearts); };
+  const playing = on => { st.classList.toggle('playing', on); };
+  const sound = need => { $('.lv-sound', st).hidden = !need; };
+  function end(text){
+    if (S.ended) return;
+    S.ended = true;
+    [S.pollT, S.flushT, S.guardT].forEach(clearInterval); clearTimeout(S.retryT);
+    try { if (S.pc) S.pc.close(); } catch (e) {}
+    if (S.room) S.room.disconnect().catch(() => {});
+    const e = $('.lv-end', st); $('h3', e).textContent = text; e.hidden = false;
+  }
+  async function check(){
+    if (S.ended) return;
+    try {
+      const r = await api('live/poll', null, {id: id, after: S.after, cafter: S.cafter});
+      const l = r.live;
+      (r.comments || []).forEach(c => { S.cafter = Math.max(S.cafter, c.id); feedAdd(S, c); });
+      S.viewers = l.viewers; S.hearts = Math.max(S.hearts, l.hearts); stats();
+      if (l.status !== 'live') return end(l.end_reason === 'safety' ? 'This live was stopped for safety.' : 'This live has ended.');
+      for (const s of r.signals || []){ S.after = Math.max(S.after, s.id); await p2pSignal(s); }
+    } catch (e) { if (e.code === 'live_over' || e.status === 404) end('This live has ended.'); }
+  }
+  let r;
+  try { r = await api('live/join', {id: id}); }
+  catch (e) { return end(e.code === 'live_full' ? e.message : (e.code === 'network' ? e.message : 'This live has ended.')); }
+  (r.comments || []).forEach(c => { S.cafter = Math.max(S.cafter, c.id); feedAdd(S, c); });
+  S.viewers = r.live.viewers; S.hearts = r.live.hearts; stats();
+  if (r.lk){
+    // live video server: picture, comments and counts all come through the room
+    try { await lib('livekit'); } catch (e) { return end('Could not reach the live server. Please try again.'); }
+    const LK = window.LivekitClient;
+    const room = new LK.Room({adaptiveStream: true, dynacast: true});
+    S.room = room;
+    room.on(LK.RoomEvent.TrackSubscribed, track => {
+      if (track.kind === 'video'){ track.attach(v); playing(true); }
+      else if (track.kind === 'audio'){ const a = track.attach(); a.hidden = true; st.appendChild(a); }
+    });
+    room.on(LK.RoomEvent.TrackUnsubscribed, track => { track.detach(); if (track.kind === 'video') playing(false); });
+    room.on(LK.RoomEvent.AudioPlaybackStatusChanged, () => sound(!room.canPlaybackAudio));
+    room.on(LK.RoomEvent.DataReceived, payload => {
+      let m; try { m = JSON.parse(new TextDecoder().decode(payload)); } catch (e) { return; }
+      if (m.t === 'c') feedAdd(S, m.c);
+      else if (m.t === 'h'){ if (m.user_id !== Z.me){ S.hearts = Math.max(S.hearts, m.hearts || 0); stats(); floatHeart($('#lvHearts', st)); } }
+      else if (m.t === 's'){ S.viewers = m.viewers; S.hearts = Math.max(S.hearts, m.hearts || 0); stats(); }
+      else if (m.t === 'end') end(m.reason === 'safety' ? 'This live was stopped for safety.' : 'This live has ended.');
+    });
+    room.on(LK.RoomEvent.ParticipantDisconnected, p => { if (p.identity === 'u' + hostId) setTimeout(check, 35000); });
+    $('.lv-sound', st).onclick = () => { room.startAudio().then(() => sound(false)).catch(() => {}); };
+    try { await room.connect(r.lk.url, r.lk.token); }
+    catch (e) { return end('Could not reach the live server. Please try again.'); }
+    room.on(LK.RoomEvent.Disconnected, () => { if (!S.ended) check(); });
+    sound(!room.canPlaybackAudio);
+  } else {
+    // phone to phone: the host's device sends us an offer
+    S.ice = r.ice || []; S.after = r.after || 0;
+    v.muted = true; sound(true);
+    $('.lv-sound', st).onclick = () => { v.muted = false; v.play().catch(() => {}); sound(false); };
+    S.pollT = setInterval(check, 1000);
+    S.flushT = setInterval(async () => {
+      if (!S.out.length || S.ended || S.flushing) return;
+      S.flushing = true; const b = S.out.splice(0);
+      try { await api('live/signal', {id: id, signals: b}); } catch (e) { S.out.unshift(...b); }
+      S.flushing = false;
+    }, 400);
+    const retry = () => { if (S.ended || st.classList.contains('playing')) return; api('live/join', {id: id}).catch(() => {}); S.retryT = setTimeout(retry, 12000); };
+    S.retryT = setTimeout(retry, 12000);
+  }
+  async function p2pSignal(s){
+    let p = {}; try { p = JSON.parse(s.payload || '{}') || {}; } catch (e) {}
+    try {
+      if (s.kind === 'offer'){
+        if (S.pc){ try { S.pc.close(); } catch (e) {} }
+        const pc = new RTCPeerConnection({iceServers: S.ice});
+        S.pc = pc; S.remoteSet = false; S.pending = [];
+        pc.ontrack = e => { if (e.streams[0] && v.srcObject !== e.streams[0]){ v.srcObject = e.streams[0]; v.play().catch(() => {}); } if (e.track.kind === 'video') playing(true); };
+        pc.onicecandidate = e => { if (e.candidate && e.candidate.candidate) S.out.push(sig('ice', iceOf(e.candidate))); };
+        pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed' && pc === S.pc) playing(false); };
+        await pc.setRemoteDescription({type: 'offer', sdp: p.sdp});
+        S.remoteSet = true;
+        for (const x of S.pending.splice(0)){ try { await pc.addIceCandidate(x); } catch (e) {} }
+        const a = await pc.createAnswer();
+        await pc.setLocalDescription(a);
+        S.out.push(sig('answer', {type: a.type, sdp: a.sdp}));
+      } else if (s.kind === 'ice'){
+        const c = {candidate: p.candidate, sdpMid: p.sdpMid, sdpMLineIndex: p.sdpMLineIndex};
+        if (S.pc && S.remoteSet){ try { await S.pc.addIceCandidate(c); } catch (e) {} } else S.pending.push(c);
+      }
+    } catch (e) {}
+  }
+  // the free safety check on the host's video
+  S.guardT = setInterval(async () => {
+    if (S.ended || S.gBusy || !st.classList.contains('playing')) return;
+    S.gBusy = true; S.tick++;
+    try {
+      const f = await Guard.frame(v);
+      if (f && !S.ended){
+        const j = Guard.judge(f);
+        const noFace = Guard.faceRequired() && S.tick > 2 && f.face < 0.3;
+        const b = $('.lv-blur', st); b.hidden = !(j || noFace);
+        $('span', b).textContent = j ? 'Video hidden for safety' : 'Video hidden: the host’s face is not visible';
+        const k = Guard.strike(S.hits, j && j.ban ? j.kind : null);
+        if (k && j){
+          clearInterval(S.guardT);
+          api('live/violation', {id: id, who: 'host', kind: k, score: j.score.toFixed(3)}).catch(() => {});
+          end('This live was stopped: nudity or sexual content was detected. The host has been reported and suspended.');
+        }
+      }
+    } catch (e) {} finally { S.gBusy = false; }
+  }, 1500);
+  // comments + hearts
+  const box = $('#lvBox', st), inp = $('input', box);
+  box.addEventListener('submit', async e => {
+    e.preventDefault();
+    const t = inp.value.trim(); if (!t || S.ended) return;
+    inp.value = '';
+    try { const x = await api('live/comment', {id: id, body: t}); feedAdd(S, x.comment); }
+    catch (er) { if (er.code !== 'slow') inp.value = t; say(er.message); }
+  });
+  $('.lv-heart', box).addEventListener('click', () => {
+    if (S.ended) return;
+    S.hearts++; stats(); floatHeart($('#lvHearts', st));
+    api('live/heart', {id: id}).then(x => { S.hearts = Math.max(S.hearts, x.hearts || 0); stats(); }).catch(() => {});
+  });
+  window.addEventListener('pagehide', () => { if (!S.ended) api('live/leave', {id: id, _keepalive: true}).catch(() => {}); });
+  window.ZLive = S;
+}
+
+/* =====================================================================
+ *  LIVE — going live (Premium)
+ * ===================================================================== */
+const studio = $('#liveStudio');
+if (studio) liveHost(studio);
+async function liveHost(st){
+  const v = $('#lsVideo', st), startBtn = $('#lsStart', st);
+  const S = {seen: new Set(), feed: $('#lvFeed', st), hearts: 0, viewers: 0, peak: 0, after: 0, cafter: 0, out: [], pcs: new Map(), hits: [], tick: 0, ended: false, mic: true, cam: true};
+  try {
+    S.local = await media(true, true);
+    v.srcObject = S.local; await v.play().catch(() => {});
+    st.classList.add('playing'); startBtn.disabled = false;
+  } catch (e) {
+    $('.lv-wait span:last-child', st).textContent = 'Allow the camera and microphone to go live.';
+    return;
+  }
+  Guard.load().catch(() => {});
+  const show = (sel, on) => $$(sel, st).forEach(x => { x.hidden = !on; });
+  function stats(){ setText(st, 'viewers', S.viewers); setText(st, 'hearts', S.hearts); }
+  async function finish(text){
+    if (S.ended) return;
+    S.ended = true;
+    [S.pollT, S.flushT, S.clockT, S.guardT].forEach(clearInterval);
+    S.pcs.forEach(x => { try { x.pc.close(); } catch (e) {} }); S.pcs.clear();
+    if (S.room){ try { await S.room.disconnect(); } catch (e) {} }
+    S.local.getTracks().forEach(t => t.stop());
+    const e = $('.lv-end', st); $('h3', e).textContent = text;
+    const mins = S.since ? Math.max(1, Math.round((Date.now() - S.since) / 60000)) : 0;
+    $('.lv-sum', e).textContent = S.since ? mins + ' min live · ' + S.peak + ' viewers at most · ' + S.hearts + ' hearts' : '';
+    e.hidden = false;
+  }
+  startBtn.addEventListener('click', async () => {
+    startBtn.disabled = true;
+    let r;
+    try { r = await api('live/start', {title: $('#lsTitle', st).value.trim()}); }
+    catch (e) { startBtn.disabled = false; say(e.message); if (e.code === 'premium') setTimeout(() => { location.href = '?page=premium'; }, 2000); return; }
+    S.id = r.live.id; S.ice = r.ice || []; S.since = Date.now();
+    if (r.lk){
+      try {
+        await lib('livekit');
+        const LK = window.LivekitClient;
+        const room = new LK.Room({dynacast: true});
+        await room.connect(r.lk.url, r.lk.token);
+        room.on(LK.RoomEvent.Disconnected, () => { if (!S.ended) finish('Your live has ended.'); }); // after connecting: a failed connect also reports "disconnected"
+        await room.localParticipant.publishTrack(S.local.getVideoTracks()[0], {source: LK.Track.Source.Camera, simulcast: true, videoEncoding: {maxBitrate: 1700000, maxFramerate: 30}});
+        await room.localParticipant.publishTrack(S.local.getAudioTracks()[0], {source: LK.Track.Source.Microphone});
+        S.room = room;
+      } catch (e) {
+        api('live/end', {id: S.id}).catch(() => {});
+        return finish('Could not reach the live server. Please try again.');
+      }
+      S.pollT = setInterval(poll, 2000);
+    } else {
+      S.pollT = setInterval(poll, 1000);
+      S.flushT = setInterval(flush, 400);
+    }
+    st.classList.add('on');
+    show('.lv-badge, .lv-pill, .ls-ctrls', true);
+    S.clockT = setInterval(() => setText(st, 'clock', fmt(Date.now() - S.since)), 1000);
+    S.guardT = setInterval(guard, 1500);
+    poll();
+  });
+  async function flush(){
+    if (!S.out.length || S.ended || S.flushing) return;
+    S.flushing = true; const b = S.out.splice(0);
+    try { await api('live/signal', {id: S.id, signals: b}); } catch (e) { S.out.unshift(...b); }
+    S.flushing = false;
+  }
+  async function viewerPc(viewer){
+    const old = S.pcs.get(viewer); if (old){ try { old.pc.close(); } catch (e) {} }
+    const pc = new RTCPeerConnection({iceServers: S.ice});
+    const x = {pc: pc, remoteSet: false, pending: []};
+    S.pcs.set(viewer, x);
+    S.local.getTracks().forEach(t => pc.addTrack(t, S.local));
+    pc.onicecandidate = e => { if (e.candidate && e.candidate.candidate) S.out.push(sig('ice', iceOf(e.candidate), viewer)); };
+    const o = await pc.createOffer();
+    await pc.setLocalDescription(o);
+    S.out.push(sig('offer', {type: o.type, sdp: o.sdp}, viewer));
+  }
+  async function poll(){
+    if (S.ended || S.polling) return;
+    S.polling = true;
+    try {
+      const r = await api('live/poll', null, {id: S.id, after: S.after, cafter: S.cafter});
+      const l = r.live;
+      (r.comments || []).forEach(c => {
+        S.cafter = Math.max(S.cafter, c.id);
+        if (c.kind === 'heart' && !S.seen.has(c.id)) floatHeart($('#lvHearts', st));
+        feedAdd(S, c);
+      });
+      S.viewers = (r.viewer_ids || []).length || l.viewers; S.peak = Math.max(S.peak, S.viewers, l.peak || 0); S.hearts = Math.max(S.hearts, l.hearts); stats();
+      if (l.status !== 'live'){ S.polling = false; return finish(l.end_reason === 'safety' ? 'Your live was stopped for safety.' : 'Your live has ended.'); }
+      for (const s of r.signals || []){
+        S.after = Math.max(S.after, s.id);
+        let p = {}; try { p = JSON.parse(s.payload || '{}') || {}; } catch (e) {}
+        try {
+          if (s.kind === 'join') await viewerPc(s.from);
+          else if (s.kind === 'answer'){ const x = S.pcs.get(s.from); if (x && !x.remoteSet){ await x.pc.setRemoteDescription({type: 'answer', sdp: p.sdp}); x.remoteSet = true; for (const c of x.pending.splice(0)){ try { await x.pc.addIceCandidate(c); } catch (e) {} } } }
+          else if (s.kind === 'ice'){ const x = S.pcs.get(s.from); const c = {candidate: p.candidate, sdpMid: p.sdpMid, sdpMLineIndex: p.sdpMLineIndex}; if (x){ if (x.remoteSet){ try { await x.pc.addIceCandidate(c); } catch (e) {} } else x.pending.push(c); } }
+          else if (s.kind === 'leave'){ const x = S.pcs.get(s.from); if (x){ try { x.pc.close(); } catch (e) {} S.pcs.delete(s.from); } }
+        } catch (e) {}
+      }
+      if (r.viewer_ids) S.pcs.forEach((x, vid) => { if (r.viewer_ids.indexOf(vid) < 0){ try { x.pc.close(); } catch (e) {} S.pcs.delete(vid); } });
+    } catch (e) { if (e.code === 'live_over') { S.polling = false; return finish('Your live has ended.'); } }
+    S.polling = false;
+  }
+  async function guard(){
+    if (S.ended || S.gBusy || !S.cam) return;
+    S.gBusy = true; S.tick++;
+    try {
+      const f = await Guard.frame(v);
+      if (f && !S.ended){
+        const j = Guard.judge(f);
+        $('.lv-warn', st).hidden = !(j || (Guard.faceRequired() && S.tick > 2 && f.face < 0.3));
+        const k = Guard.strike(S.hits, j && j.ban ? j.kind : null);
+        if (k && j){
+          clearInterval(S.guardT);
+          let r = {};
+          try { r = await api('live/violation', {id: S.id, who: 'self', kind: k, score: j.score.toFixed(3)}); } catch (e) {}
+          await finish('Your live was stopped: nudity was detected on your camera.');
+          if (r.banned === 'me') setTimeout(() => { alert(r.action === 'suspended' && r.days ? 'Your account has been suspended for ' + r.days + ' days for showing nudity in a live stream. If it happens again, it will be banned.' : 'Your account has been banned for showing nudity in a live stream.'); location.reload(); }, 1500);
+        }
+      }
+    } catch (e) {} finally { S.gBusy = false; }
+  }
+  st.addEventListener('click', async e => {
+    const b = e.target.closest('[data-ls]'); if (!b || S.ended) return;
+    const k = b.dataset.ls;
+    if (k === 'mic'){ S.mic = !S.mic; S.local.getAudioTracks().forEach(t => { t.enabled = S.mic; }); b.classList.toggle('off', !S.mic); }
+    else if (k === 'cam'){ S.cam = !S.cam; S.local.getVideoTracks().forEach(t => { t.enabled = S.cam; }); b.classList.toggle('off', !S.cam); }
+    else if (k === 'end'){
+      if (!confirm('End your live?')) return;
+      try { await api('live/end', {id: S.id}); } catch (er) {}
+      finish('Your live has ended.');
+    }
+  });
+  window.addEventListener('pagehide', () => { if (S.id && !S.ended) api('live/end', {id: S.id, _keepalive: true}).catch(() => {}); });
+  window.ZStudio = S;
+}
+})();
+JS;
 }
 
 /* =====================================================================
