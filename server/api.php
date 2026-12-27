@@ -1190,6 +1190,13 @@ function me_json($u)
 }
 
 /* ---------------- AUTH ---------------- */
+/* The raw Authorization header. cPanel (Apache + PHP-FPM) often leaves it out of $_SERVER, so look in the request headers too. */
+function raw_auth_header()
+{
+    $h = (string)($_SERVER['HTTP_AUTHORIZATION'] ?? ($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? ''));
+    if ($h === '' && function_exists('getallheaders')) { foreach ((array)getallheaders() as $k => $v) if (strtolower($k) === 'authorization') $h = (string)$v; }
+    return $h;
+}
 function bearer()
 {
     $h = $_SERVER['HTTP_AUTHORIZATION'] ?? ($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
@@ -2104,7 +2111,7 @@ case 'live/webhook':
     // LiveKit tells us who joined / left a live room. Signed with the live server key (sha256 of the body).
     if (!lk_on()) fail('Not enabled.', 404);
     $raw = (string)file_get_contents('php://input');
-    $auth = preg_replace('/^Bearer\s+/i', '', (string)($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? ''));
+    $auth = preg_replace('/^Bearer\s+/i', '', raw_auth_header());
     $cl = jwt_hs256_verify($auth, LIVEKIT_API_SECRET);
     if (!$cl || ($cl['iss'] ?? '') !== LIVEKIT_API_KEY || !hash_equals((string)($cl['sha256'] ?? ''), base64_encode(hash('sha256', $raw, true)))) fail('Bad signature.', 401);
     $ev = json_decode($raw, true) ?: [];
