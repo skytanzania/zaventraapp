@@ -981,6 +981,8 @@ function likes_today($uid, $super = false)
 }
 
 /* ---------------- ROUTING STATE ---------------- */
+// admin.php loads this file for its database, helpers and admin actions, then handles the request itself.
+if (defined('ZV_LIB')) return;
 $page = preg_replace('/[^a-z_]/', '', strtolower($_GET['page'] ?? ''));
 
 if (($u0 = me()) && (empty($u0['last_active']) || strtotime($u0['last_active']) < time() - 60)) {
@@ -3296,7 +3298,7 @@ function page_admin()
     };
     ?>
 <main class="container page admin">
-  <div class="page-head"><div><h1><i class="fa-solid fa-gauge-high"></i> Admin panel</h1><p><?= e(site()) ?> control center</p></div></div>
+  <div class="page-head"><div><h1><i class="fa-solid fa-gauge-high"></i> Admin panel</h1><p><?= e(site()) ?> control center</p></div><?php if (is_file(__DIR__ . '/admin.php')): ?><a class="btn btn-primary" href="admin.php"><i class="fa-solid fa-up-right-from-square"></i> Open full admin panel</a><?php endif; ?></div>
   <div class="tabs admin-tabs"><?php foreach ($tabs as $k => $t): ?><a href="?page=admin&tab=<?= $k ?>" class="<?= $tab === $k ? 'active' : '' ?>"><i class="fa-solid <?= $t[0] ?>"></i> <?= $t[1] ?><?= !empty($cnt[$k]) ? ' <span class="badge">' . $cnt[$k] . '</span>' : '' ?></a><?php endforeach; ?></div>
 <?php
     if ($tab === 'dashboard') {
