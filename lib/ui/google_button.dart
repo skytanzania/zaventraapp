@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
@@ -40,6 +41,8 @@ class _GoogleSignInButtonState extends State<GoogleSignInButton> {
         showSnack(context, trf('Welcome back, {0}!', [s.myName]));
         widget.onDone?.call();
       }
+    } on GoogleSetupException catch (e) {
+      if (mounted) await _setupDialog(e);
     } on ApiException catch (e) {
       if (mounted) showSnack(context, e.message, error: true);
     } catch (_) {
@@ -47,6 +50,49 @@ class _GoogleSignInButtonState extends State<GoogleSignInButton> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// Google is not set up for this copy of the app: say so clearly (never fail silently),
+  /// with the fingerprint the ZAVENTRA team must register, which they can copy.
+  Future<void> _setupDialog(GoogleSetupException e) {
+    final a = e.app;
+    final fromPlay = a['installer'] == 'com.android.vending';
+    final tech = 'Package: ${a['package'] ?? '?'}\nSHA-1: ${a['sha1'] ?? '?'}\nSHA-256: ${a['sha256'] ?? '?'}\nInstalled from: ${fromPlay ? 'Google Play' : (a['installer'] ?? 'APK file')}\nGoogle said: ${e.code} ${e.details}'.trim();
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.info_outline_rounded),
+        title: Text(tr('Use email for now')),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(e.message),
+            const SizedBox(height: 10),
+            Theme(
+              data: Theme.of(ctx).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: Text(tr('Technical details'), style: TextStyle(fontSize: 13, color: ZColors.muted, fontWeight: FontWeight.w700)),
+                children: [
+                  SelectableText(tech, style: TextStyle(fontSize: 12, color: ZColors.muted, fontFamily: 'monospace')),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: tech));
+                        showSnack(ctx, tr('Copied'));
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 18),
+                      label: Text(tr('Copy')),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ]),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('OK')))],
+      ),
+    );
   }
 
   @override

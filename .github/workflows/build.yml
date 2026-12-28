@@ -60,6 +60,8 @@ jobs:
 
       - name: Analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings 2>&1 | tee analyze.log
+      - name: Unit tests
+        run: set -o pipefail; flutter test 2>&1 | tee test.log
 
       - name: Release signing
         env:

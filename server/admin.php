@@ -1104,6 +1104,18 @@ if ($tab === 'dashboard') {
     <div class="stat"><i class="fa-solid fa-images"></i><div><span>Uploads</span><b><?= human_bytes($bytes) ?></b><small><?= n($files) ?> files</small></div></div>
     <div class="stat"><i class="fa-solid fa-code-branch"></i><div><span>Versions</span><b>API <?= e(api_version() ?: '?') ?></b><small>website schema <?= e(SCHEMA_REV) ?> · admin <?= ADMIN_VERSION ?></small></div></div>
   </div>
+  <?php
+    // The app reports when Google sign-in is refused because its signing fingerprint is not registered.
+    $gs = [];
+    foreach (rows("SELECT message, MAX(COALESCE(last_seen, first_seen)) at, SUM(count) c FROM app_errors WHERE kind='google_setup' AND COALESCE(last_seen, first_seen) > NOW() - INTERVAL 30 DAY GROUP BY message ORDER BY at DESC LIMIT 20") as $r)
+        if (preg_match('/add SHA-1 ([0-9A-F:]{59}) for ([a-z0-9_.]+) \(installed from ([^)]+)\)/i', $r['message'], $m) && !isset($gs[$m[1]])) $gs[$m[1]] = ['pkg' => $m[2], 'from' => $m[3], 'at' => $r['at'], 'c' => $r['c']];
+    if ($gs): ?>
+  <div class="card warnbox"><h3><i class="fa-brands fa-google"></i> Google sign-in is refused on some phones</h3>
+    <p class="small">Google only allows sign-in from app copies whose signing fingerprint is registered. Add each SHA-1 below in <b>Google Cloud Console → APIs &amp; Services → Credentials → Create credentials → OAuth client ID → Android</b>, with package name <b><?= e(reset($gs)['pkg']) ?></b>, in the same project as GOOGLE_WEB_CLIENT_ID. One Android client per SHA-1. Sign-in works again a few minutes later, no app update needed.</p>
+    <?php foreach ($gs as $sha => $g): ?><div class="line"><code style="font-size:13px;user-select:all"><?= e($sha) ?></code> <span class="muted small">· <?= e($g['from']) ?> · <?= n($g['c']) ?>× · last <?= e(ago($g['at'])) ?></span></div><?php endforeach; ?>
+    <p class="small muted mt">The Google Play copy uses Google's own signing key: its SHA-1 is also in Play Console → your app → Test and release → App integrity → App signing → "App signing key certificate".</p>
+  </div>
+  <?php endif; ?>
   <div class="g2">
     <div class="card"><h3>Setup checks</h3><?php foreach ($checks as $c): ?><div class="chk <?= $c[1] ? 'ok' : 'no' ?>"><i class="fa-solid fa-<?= $c[1] ? 'circle-check' : 'circle-exclamation' ?>"></i><span><b><?= e($c[0]) ?></b><small><?= e($c[2]) ?></small></span></div><?php endforeach; ?></div>
     <div class="card"><h3>Push notifications</h3>
