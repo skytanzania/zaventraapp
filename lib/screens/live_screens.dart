@@ -19,6 +19,8 @@ import '../core/realtime.dart';
 import '../core/video_guard.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/gifts_ui.dart';
+import '../core/gifts.dart';
 import 'profile_screen.dart';
 
 /* =====================================================================
@@ -175,14 +177,21 @@ class _LiveStripState extends State<LiveStrip> {
 class _Comment {
   final int id, userId;
   final String kind, body, name;
-  final String? photo;
+  final String? photo, giftEmoji, giftName, badge;
+  final bool highlight;
   _Comment(Map<String, dynamic> m)
       : id = asInt(m['id']) ?? 0,
         userId = asInt(m['user_id']) ?? 0,
         kind = asStr(m['kind']) ?? 'text',
         body = asStr(m['body']) ?? '',
         name = asStr(m['name']) ?? '',
-        photo = asStr(m['photo']);
+        photo = asStr(m['photo']),
+        giftEmoji = asStr(asMap(m['gift'])['emoji']),
+        giftName = asStr(asMap(m['gift'])['name']),
+        badge = asStr(m['badge']),
+        highlight = asBool(m['highlight']);
+  bool get isGift => kind == 'gift' && giftEmoji != null;
+  String get giftText => trf('{0} sent {1}', [name, '${giftEmoji ?? ''} ${tr(giftName ?? '')}']);
 }
 
 /// Comments floating over the video (newest at the bottom).
@@ -208,15 +217,27 @@ class _CommentFeed extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: Container(
                 padding: const EdgeInsets.fromLTRB(5, 5, 12, 5),
-                decoration: BoxDecoration(color: Colors.black.withValues(alpha: .35), borderRadius: BorderRadius.circular(18)),
+                decoration: c.isGift
+                    ? BoxDecoration(
+                        gradient: const LinearGradient(colors: [Color(0xE6FF4D94), Color(0xE67C3AED)]),
+                        borderRadius: BorderRadius.circular(18),
+                        boxShadow: [BoxShadow(color: const Color(0xFFFF4D94).withValues(alpha: .4), blurRadius: 12)])
+                    : BoxDecoration(
+                        color: c.highlight ? const Color(0x66B7791F) : Colors.black.withValues(alpha: .35),
+                        borderRadius: BorderRadius.circular(18),
+                        border: c.highlight ? Border.all(color: const Color(0xFFFFC94D), width: 1.4) : null),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   ZAvatar(url: c.photo, name: c.name, seed: c.userId, size: 26),
                   const SizedBox(width: 7),
                   Flexible(
                     child: Text.rich(
                       TextSpan(children: [
-                        TextSpan(text: '${c.name}  ', style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFFFFD1EC))),
-                        TextSpan(text: c.kind == 'join' ? tr('joined 👋') : c.body),
+                        TextSpan(
+                            text: '${c.name}${c.badge != null ? ' ${Gifts.badgeLabel(c.badge)}' : ''}  ',
+                            style: TextStyle(fontWeight: FontWeight.w800, color: c.highlight ? const Color(0xFFFFE08A) : const Color(0xFFFFD1EC))),
+                        TextSpan(
+                            text: c.isGift ? trf('sent {0}', ['${c.giftEmoji} ${tr(c.giftName ?? '')}']) : (c.kind == 'join' ? tr('joined 👋') : c.body),
+                            style: c.isGift ? const TextStyle(fontWeight: FontWeight.w800) : null),
                       ]),
                       style: const TextStyle(color: Colors.white, fontSize: 13.5),
                     ),
@@ -368,6 +389,8 @@ class _ViewerPc {
 }
 
 class _LiveHostScreenState extends State<LiveHostScreen> {
+  final _burst = GlobalKey<GiftBurstState>();
+  int _giftCoins = 0;
   final _localR = RTCVideoRenderer();
   MediaStream? _local;
   final _title = TextEditingController();
@@ -606,10 +629,14 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
       final cm = asMapList(r['comments']).map(_Comment.new).toList();
       if (cm.isNotEmpty) _cafter = cm.last.id;
       if (mounted) {
+        for (final c in cm.where((c) => c.isGift)) {
+          _burst.currentState?.show(c.giftEmoji!, c.giftText);
+        }
         setState(() {
           _comments.addAll(cm);
           _viewers = asInt(l['viewers']) ?? _viewers;
           _hearts = asInt(l['hearts']) ?? _hearts;
+          _giftCoins = asInt(l['gift_coins']) ?? _giftCoins;
           _peak = max(_peak, _viewers);
         });
       }
@@ -783,6 +810,7 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
                       _pill(Icons.timer_outlined, _clock(DateTime.now().difference(_since!))),
                       const SizedBox(width: 8),
                       _pill(Icons.favorite_rounded, '$_hearts'),
+                      if (_giftCoins > 0) ...[const SizedBox(width: 8), _pill(Icons.card_giftcard_rounded, '$_giftCoins')],
                     ] else
                       Text(tr('Go live'), style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900)),
                     const Spacer(),
@@ -846,6 +874,7 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
               ),
             ),
             if (live) Positioned(right: 10, bottom: 70, child: _Hearts(count: _hearts)),
+            Positioned.fill(child: GiftBurst(key: _burst)),
           ]),
         ),
       ),
@@ -865,6 +894,7 @@ class LiveWatchScreen extends StatefulWidget {
 }
 
 class _LiveWatchScreenState extends State<LiveWatchScreen> {
+  final _burst = GlobalKey<GiftBurstState>();
   final _remoteR = RTCVideoRenderer();
   RTCPeerConnection? _pc;
   bool _remoteSet = false, _video = false, _ended = false, _blur = false, _joined = false, _following = false;
@@ -893,9 +923,14 @@ class _LiveWatchScreenState extends State<LiveWatchScreen> {
     _join();
   }
 
-  void _addComments(Iterable<_Comment> cm) {
+  void _addComments(Iterable<_Comment> cm, {bool animate = true}) {
     final fresh = cm.where((c) => c.id == 0 || _seen.add(c.id)).toList();
     if (fresh.isEmpty || !mounted) return;
+    if (animate) {
+      for (final c in fresh.where((c) => c.isGift)) {
+        _burst.currentState?.show(c.giftEmoji!, c.giftText);
+      }
+    }
     setState(() {
       _comments.addAll(fresh);
       if (_comments.length > 200) _comments.removeRange(0, _comments.length - 200);
@@ -976,7 +1011,7 @@ class _LiveWatchScreenState extends State<LiveWatchScreen> {
         _hearts = asInt(l['hearts']) ?? 0;
         _following = asBool(asMap(l['host'])['following']);
       });
-      _addComments(cm);
+      _addComments(cm, animate: false); // earlier comments: no animations for old gifts
       await Helper.setSpeakerphoneOn(true).catchError((_) {});
       VideoGuard.warmUp();
       final lkInfo = asMap(r['lk']);
@@ -1153,6 +1188,16 @@ class _LiveWatchScreenState extends State<LiveWatchScreen> {
     }
   }
 
+  /// Send the host a gift (coins bought on Google Play); everyone in the live sees it.
+  Future<void> _gift() async {
+    final h = _host;
+    if (h == null || _ended) return;
+    final r = await showGiftSheet(context, to: h.id, toName: h.name, where: 'live', ref: widget.liveId);
+    if (r == null || !mounted) return;
+    HapticFeedback.mediumImpact();
+    if (r['comment'] != null) _addComments([_Comment(asMap(r['comment']))]);
+  }
+
   Future<void> _heart() async {
     HapticFeedback.selectionClick();
     setState(() => _hearts++);
@@ -1280,6 +1325,8 @@ class _LiveWatchScreenState extends State<LiveWatchScreen> {
                   const SizedBox(height: 8),
                   _CommentBox(ctl: _comment, onSend: _sendComment, trailing: [
                     const SizedBox(width: 8),
+                    _roundBtn(Icons.card_giftcard_rounded, _gift, color: const Color(0xFFF59E0B)),
+                    const SizedBox(width: 8),
                     _roundBtn(Icons.favorite_rounded, _heart, color: const Color(0xFFEC4899)),
                   ]),
                 ],
@@ -1287,6 +1334,7 @@ class _LiveWatchScreenState extends State<LiveWatchScreen> {
             ),
           ),
           if (!_ended) Positioned(right: 8, bottom: 70, child: _Hearts(count: _hearts)),
+          Positioned.fill(child: GiftBurst(key: _burst)),
         ]),
       ),
     );

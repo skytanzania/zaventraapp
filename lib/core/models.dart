@@ -94,6 +94,9 @@ class Member {
   bool get online => asBool(j['online']);
   bool get premium => asBool(j['premium']);
   bool get boosted => asBool(j['boosted']);
+  bool get spotlight => asBool(j['spotlight']);
+  bool get giftFrame => asBool(j['gift_frame']);
+  String? get giftBadge => asStr(j['gift_badge']);
   bool get gated => asBool(j['gated']);
   bool get soulFirst => asBool(j['soul_first']);
   String? get headline => asStr(j['headline']);

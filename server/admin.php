@@ -395,6 +395,36 @@ function adm_broadcast_start($me)
         'total' => $total, 'push' => $push, 'inapp' => $inapp, 'at' => gmdate('c'), 'done' => !$push || !$total], JSON_UNESCAPED_UNICODE)]);
     flash('Sent to ' . n($inapp) . ' members in the app and website' . ($push ? ($total ? '. Push notifications are going out now to ' . n($total) . ' phones — keep this page open.' : '. No phones to push to.') : (empty($_POST['push']) ? '.' : ' (push notifications are not set up).')));
 }
+function adm_gifts_save($me)
+{
+    $set = function ($k, $v) { q("REPLACE INTO settings (k, v) VALUES (?, ?)", [$k, (string)$v]); };
+    $set('gift_share', max(1, min(100, (int)($_POST['gift_share'] ?? 70))));
+    foreach (['bronze', 'silver', 'gold'] as $b) $set('gift_badge_' . $b, max(1, (int)($_POST['badge_' . $b] ?? 1)));
+    $types = [];
+    foreach (gift_types() as $k => $g) $types[$k] = ['name' => mb_substr(trim(strip_tags((string)($_POST['gname'][$k] ?? $g['name']))), 0, 30) ?: $g['name'],
+        'coins' => max(1, (int)($_POST['gcoins'][$k] ?? $g['coins'])), 'active' => !empty($_POST['gactive'][$k])];
+    $set('gift_types', json_encode($types, JSON_UNESCAPED_UNICODE));
+    foreach (coin_packs() as $k => $p) {
+        $pid = preg_replace('/[^a-z0-9_.]/', '', strtolower((string)($_POST['pid'][$k] ?? $p['product_id'])));
+        $set('coin_product_' . $k, $pid !== '' ? $pid : $p['product_id']);
+        $set('coin_amount_' . $k, max(1, (int)($_POST['pcoins'][$k] ?? $p['coins'])));
+        $set('coin_price_' . $k, max(0, (float)($_POST['pprice'][$k] ?? $p['price'])));
+    }
+    foreach (gift_rewards() as $k => $r) {
+        $set('gift_reward_' . $k, max(1, (int)($_POST['rpoints'][$k] ?? $r['points'])));
+        $set('gift_reward_off_' . $k, empty($_POST['ractive'][$k]) ? '1' : '0');
+    }
+    flash('Gift settings saved.');
+}
+function adm_user_wallet($me)
+{
+    $id = (int)$_POST['id']; $c = (int)($_POST['coins'] ?? 0); $pt = (int)($_POST['points'] ?? 0);
+    $note = mb_substr(trim(strip_tags((string)($_POST['note'] ?? ''))), 0, 60);
+    if (!$c && !$pt) { flash('Enter coins or points to add or remove.', 'error'); return; }
+    q("UPDATE users SET coins=GREATEST(0, coins+?), gift_points=GREATEST(0, gift_points+?), gift_points_total=GREATEST(0, gift_points_total+GREATEST(0, ?)) WHERE id=?", [$c, $pt, $pt, $id]);
+    coin_log($id, 'admin', $c, $pt, $note !== '' ? $note : 'admin');
+    flash('Wallet updated.');
+}
 function adm_maintenance($me)
 {
     $done = [
@@ -518,7 +548,7 @@ function a_top($title, $tab)
         'People' => ['users' => ['fa-users', 'Members'], 'reports' => ['fa-flag', 'Reports'], 'photos' => ['fa-images', 'Photo review'], 'verifications' => ['fa-circle-check', 'Verifications']],
         'Activity' => ['lives' => ['fa-tower-broadcast', 'Live streams'], 'calls' => ['fa-phone', 'Calls'], 'insights' => ['fa-chart-line', 'App insights']],
         'Money' => ['payments' => ['fa-money-bill-wave', 'Payments'], 'plans' => ['fa-crown', 'Plans']],
-        'Tools' => ['broadcast' => ['fa-bullhorn', 'Notify members'], 'email' => ['fa-envelope', 'Email members'], 'safety' => ['fa-shield-halved', 'Safety'], 'settings' => ['fa-sliders', 'Settings'], 'system' => ['fa-server', 'System'], 'log' => ['fa-clock-rotate-left', 'Admin log']],
+        'Tools' => ['broadcast' => ['fa-bullhorn', 'Notify members'], 'email' => ['fa-envelope', 'Email members'], 'gifts' => ['fa-gift', 'Gifts & coins'], 'safety' => ['fa-shield-halved', 'Safety'], 'settings' => ['fa-sliders', 'Settings'], 'system' => ['fa-server', 'System'], 'log' => ['fa-clock-rotate-left', 'Admin log']],
     ]; ?><!DOCTYPE html>
 <html lang="en">
 <head>
@@ -591,7 +621,7 @@ if (!$isAdmin) {
 
 /* ---------------- pages ---------------- */
 $titles = ['dashboard' => 'Dashboard', 'users' => 'Members', 'user' => 'Member', 'reports' => 'Reports', 'photos' => 'Photo review', 'verifications' => 'Verifications',
-    'lives' => 'Live streams', 'calls' => 'Calls', 'insights' => 'App insights', 'payments' => 'Payments', 'plans' => 'Plans', 'broadcast' => 'Notify members', 'email' => 'Email members',
+    'lives' => 'Live streams', 'calls' => 'Calls', 'insights' => 'App insights', 'payments' => 'Payments', 'plans' => 'Plans', 'broadcast' => 'Notify members', 'email' => 'Email members', 'gifts' => 'Gifts & coins',
     'safety' => 'Safety', 'settings' => 'Settings', 'system' => 'System', 'log' => 'Admin log'];
 if (!isset($titles[$tab])) $tab = 'dashboard';
 $pg = max(1, (int)($_GET['p'] ?? 1));
@@ -737,6 +767,12 @@ if ($tab === 'dashboard') {
       <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="user_message"><input type="hidden" name="id" value="<?= $uid ?>">
         <textarea name="message" maxlength="250" rows="3" placeholder="It appears in their notifications<?= fcm_configured() ? ' and as a push on their phone' : '' ?>…" required></textarea>
         <button class="b primary"><i class="fa-solid fa-paper-plane"></i> Send</button></form>
+      <h3 class="mt">Gifts &amp; coins</h3>
+      <p class="small">🪙 <b><?= n($u['coins'] ?? 0) ?></b> coins · 🎁 <b><?= n($u['gift_points'] ?? 0) ?></b> gift points (<?= n($u['gift_points_total'] ?? 0) ?> received in total<?= ($gb = gift_badge($u['gift_points_total'] ?? 0)) ? ', ' . e($gb) . ' gift star' : '' ?>) · sent <?= n($u['gifts_sent'] ?? 0) ?> coins of gifts</p>
+      <form method="post" class="acts" data-confirm="Change this member's coins and gift points?"><?= csrf_field() ?><input type="hidden" name="action" value="user_wallet"><input type="hidden" name="id" value="<?= $uid ?>">
+        <input class="mini" type="number" name="coins" value="0" title="Coins (+ or −)"> <span class="muted small">coins</span>
+        <input class="mini" type="number" name="points" value="0" title="Gift points (+ or −)"> <span class="muted small">points</span>
+        <input class="mini" style="width:150px" name="note" maxlength="60" placeholder="Reason"> <button class="b sm">Apply</button></form>
       <h3 class="mt">Send an email</h3>
       <?= (int)$u['email_notify'] ? '' : '<p class="small muted">This member turned email notifications off; a direct email from you still arrives.</p>' ?>
       <form method="post" class="form"><?= csrf_field() ?><input type="hidden" name="action" value="user_email"><input type="hidden" name="id" value="<?= $uid ?>">
@@ -1006,6 +1042,54 @@ if ($tab === 'dashboard') {
   </div>
   <div class="card" id="emPrevCard" hidden><h3>Preview <span class="muted small" id="emPrevSub"></span></h3><iframe id="emFrame" style="width:100%;height:560px;border:1px solid var(--line);border-radius:12px;background:#f6f3fa" sandbox></iframe></div>
 <?php
+} elseif ($tab === 'gifts') {
+    $sold = row("SELECT COALESCE(SUM(coins),0) c, COUNT(*) n FROM coin_log WHERE kind='buy' AND created_at > NOW() - INTERVAL 30 DAY");
+    $sent = row("SELECT COUNT(*) n, COALESCE(SUM(coins),0) c, COALESCE(SUM(points),0) p FROM gifts WHERE created_at > NOW() - INTERVAL 30 DAY");
+    $used = (int)val("SELECT COALESCE(-SUM(points),0) FROM coin_log WHERE kind='redeem' AND created_at > NOW() - INTERVAL 30 DAY");
+    $bal = row("SELECT COALESCE(SUM(coins),0) c, COALESCE(SUM(gift_points),0) p FROM users");
+    $topR = rows("SELECT u.id, u.name, u.photo, SUM(g.points) p, COUNT(*) n FROM gifts g JOIN users u ON u.id=g.to_id WHERE g.created_at > NOW() - INTERVAL 30 DAY GROUP BY g.to_id ORDER BY p DESC LIMIT 8");
+    $topS = rows("SELECT u.id, u.name, u.photo, SUM(g.coins) c, COUNT(*) n FROM gifts g JOIN users u ON u.id=g.from_id WHERE g.created_at > NOW() - INTERVAL 30 DAY GROUP BY g.from_id ORDER BY c DESC LIMIT 8");
+    $recent = rows("SELECT g.*, a.name aname, b.name bname FROM gifts g LEFT JOIN users a ON a.id=g.from_id LEFT JOIN users b ON b.id=g.to_id ORDER BY g.id DESC LIMIT 25");
+    $series = days_series("SELECT DATE(created_at) d, COUNT(*) c FROM gifts WHERE created_at > CURDATE() - INTERVAL 13 DAY GROUP BY DATE(created_at)");
+    $types = gift_types(); $packs = coin_packs(); $rewards = gift_rewards(); ?>
+  <div class="stats">
+    <div class="stat"><i class="fa-solid fa-coins"></i><div><span>Coins bought (30 days)</span><b><?= n($sold['c']) ?></b><small><?= n($sold['n']) ?> Google Play purchases</small></div></div>
+    <div class="stat"><i class="fa-solid fa-gift"></i><div><span>Gifts sent (30 days)</span><b><?= n($sent['n']) ?></b><small><?= n($sent['c']) ?> coins → <?= n($sent['p']) ?> points</small></div></div>
+    <div class="stat"><i class="fa-solid fa-wand-magic-sparkles"></i><div><span>Points used (30 days)</span><b><?= n($used) ?></b></div></div>
+    <div class="stat"><i class="fa-solid fa-wallet"></i><div><span>In members' wallets</span><b><?= n($bal['c']) ?> 🪙</b><small><?= n($bal['p']) ?> gift points not used yet</small></div></div>
+  </div>
+  <div class="g2">
+    <div class="card"><h3>Gifts · last 14 days</h3><?= bars($series) ?></div>
+    <div class="card"><h3>Top receivers (30 days)</h3><?php if (!$topR) echo '<p class="muted">No gifts yet.</p>'; foreach ($topR as $t): ?><a class="row" href="<?= e(A('user', ['id' => $t['id']])) ?>"><img src="<?= e(avatar($t)) ?>" alt=""><span><b><?= e($t['name']) ?></b><small><?= n($t['n']) ?> gifts</small></span><b><?= n($t['p']) ?> 🎁</b></a><?php endforeach; ?></div>
+  </div>
+  <div class="g2">
+    <div class="card"><h3>Top senders (30 days)</h3><?php if (!$topS) echo '<p class="muted">No gifts yet.</p>'; foreach ($topS as $t): ?><a class="row" href="<?= e(A('user', ['id' => $t['id']])) ?>"><img src="<?= e(avatar($t)) ?>" alt=""><span><b><?= e($t['name']) ?></b><small><?= n($t['n']) ?> gifts</small></span><b><?= n($t['c']) ?> 🪙</b></a><?php endforeach; ?></div>
+    <div class="card"><h3>Latest gifts</h3><?php if (!$recent) echo '<p class="muted">No gifts yet.</p>'; foreach ($recent as $g): $t = $types[$g['gift']] ?? null; ?><div class="line"><?= $t ? $t['emoji'] : '🎁' ?> <a href="<?= e(A('user', ['id' => $g['from_id']])) ?>"><?= e($g['aname'] ?: 'Deleted') ?></a> → <a href="<?= e(A('user', ['id' => $g['to_id']])) ?>"><?= e($g['bname'] ?: 'Deleted') ?></a> <span class="muted small">· <?= n($g['coins']) ?> coins · <?= $g['context'] === 'live' ? 'live' : 'call' ?> · <?= e(ago($g['created_at'])) ?></span></div><?php endforeach; ?></div>
+  </div>
+  <form method="post" class="form"><?= csrf_field() ?><input type="hidden" name="action" value="gifts_save">
+  <div class="g2">
+    <div class="card"><h3>Gifts members can send</h3>
+      <div class="tbl"><table><thead><tr><th></th><th>Name</th><th>Coins</th><th>On</th></tr></thead><tbody>
+      <?php foreach ($types as $k => $g): ?><tr><td style="font-size:24px"><?= $g['emoji'] ?></td><td><input name="gname[<?= $k ?>]" value="<?= e($g['name']) ?>" maxlength="30"></td><td><input type="number" min="1" name="gcoins[<?= $k ?>]" value="<?= (int)$g['coins'] ?>" style="width:90px"></td><td><input type="checkbox" name="gactive[<?= $k ?>]" value="1"<?= $g['active'] ? ' checked' : '' ?>></td></tr><?php endforeach; ?>
+      </tbody></table></div>
+      <div class="two mt"><label>Receiver gets (% of coins as points)<input type="number" min="1" max="100" name="gift_share" value="<?= gift_share() ?>"></label><span></span></div>
+      <div class="two"><label>Bronze star at (points received)<input type="number" min="1" name="badge_bronze" value="<?= (int)setting('gift_badge_bronze', '1000') ?>"></label><label>Silver star at<input type="number" min="1" name="badge_silver" value="<?= (int)setting('gift_badge_silver', '10000') ?>"></label></div>
+      <div class="two"><label>Gold star at<input type="number" min="1" name="badge_gold" value="<?= (int)setting('gift_badge_gold', '50000') ?>"></label><span></span></div>
+    </div>
+    <div class="card"><h3>Coin packs (Google Play)</h3>
+      <p class="muted small">Create each product in Play Console → your app → Monetize → Products → <b>In-app products</b> (one-time, consumable) with exactly this product ID and set its price there. The price here is only used for your records.</p>
+      <div class="tbl"><table><thead><tr><th>Product ID</th><th>Coins</th><th>Price (records)</th></tr></thead><tbody>
+      <?php foreach ($packs as $k => $p): ?><tr><td><input name="pid[<?= $k ?>]" value="<?= e($p['product_id']) ?>"></td><td><input type="number" min="1" name="pcoins[<?= $k ?>]" value="<?= (int)$p['coins'] ?>" style="width:90px"></td><td><input type="number" step="0.01" min="0" name="pprice[<?= $k ?>]" value="<?= e($p['price']) ?>" style="width:100px"></td></tr><?php endforeach; ?>
+      </tbody></table></div>
+      <h3 class="mt">What gift points buy</h3>
+      <div class="tbl"><table><thead><tr><th></th><th>Reward</th><th>Points</th><th>On</th></tr></thead><tbody>
+      <?php foreach ($rewards as $k => $r): ?><tr><td style="font-size:20px"><?= $r['emoji'] ?></td><td><?= e($r['name']) ?></td><td><input type="number" min="1" name="rpoints[<?= $k ?>]" value="<?= (int)$r['points'] ?>" style="width:90px"></td><td><input type="checkbox" name="ractive[<?= $k ?>]" value="1"<?= $r['active'] ? ' checked' : '' ?>></td></tr><?php endforeach; ?>
+      </tbody></table></div>
+    </div>
+  </div>
+  <p><button class="b primary big"><i class="fa-solid fa-floppy-disk"></i> Save gift settings</button></p>
+  </form>
+<?php
 } elseif ($tab === 'safety') {
     $S = safety_settings();
     $ex = rows("SELECT s.*, u.name admin FROM safety_hashes s LEFT JOIN users u ON u.id=s.added_by ORDER BY s.id DESC LIMIT 60");
@@ -1156,7 +1240,7 @@ if ($tab === 'dashboard') {
     $names = ['admin_user' => 'Member', 'user_suspend' => 'Suspended member', 'user_restore' => 'Restored member', 'user_logout' => 'Signed member out', 'user_message' => 'Messaged member',
         'user_password' => 'Changed password', 'user_edit' => 'Edited member', 'user_strikes' => 'Reset strikes', 'admin_report' => 'Report', 'admin_payment' => 'Payment', 'admin_verification' => 'Verification',
         'admin_photo_review' => 'Photo review', 'admin_photo_delete' => 'Deleted photo', 'admin_plan_save' => 'Saved plan', 'admin_plan_delete' => 'Deleted plan', 'admin_errors' => 'App errors',
-        'admin_safety' => 'Safety rules', 'admin_safety_add' => 'Added fingerprints', 'admin_safety_delete' => 'Removed fingerprints', 'admin_settings' => 'Settings', 'live_end' => 'Ended live', 'push_test' => 'Test push', 'user_email' => 'Emailed member', 'email_test' => 'Test email', 'email_testme' => 'Email test to self', 'email_start' => 'Started email to members', 'email_cancel' => 'Cancelled email', 'email_resume' => 'Resumed email',
+        'admin_safety' => 'Safety rules', 'admin_safety_add' => 'Added fingerprints', 'admin_safety_delete' => 'Removed fingerprints', 'admin_settings' => 'Settings', 'live_end' => 'Ended live', 'push_test' => 'Test push', 'gifts_save' => 'Saved gift settings', 'user_wallet' => 'Changed member wallet', 'user_email' => 'Emailed member', 'email_test' => 'Test email', 'email_testme' => 'Email test to self', 'email_start' => 'Started email to members', 'email_cancel' => 'Cancelled email', 'email_resume' => 'Resumed email',
         'call_end' => 'Ended call', 'broadcast_start' => 'Sent notification', 'maintenance' => 'Clean up', 'login' => 'Signed in', 'logout' => 'Signed out', 'export_members' => 'Exported members']; ?>
   <div class="card flush"><div class="tbl"><table><thead><tr><th>When</th><th>Admin</th><th>Action</th><th>Details</th><th>IP</th></tr></thead><tbody>
     <?php if (!$list) echo '<tr><td colspan="5" class="muted center">Nothing yet.</td></tr>'; foreach ($list as $l): ?>

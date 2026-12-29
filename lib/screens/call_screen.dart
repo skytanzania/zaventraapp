@@ -16,6 +16,7 @@ import '../core/app_state.dart';
 import 'package:provider/provider.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/gifts_ui.dart';
 
 enum _Phase { incoming, ringing, connecting, active, ended }
 
@@ -33,6 +34,7 @@ class CallScreen extends StatefulWidget {
 }
 
 class _CallScreenState extends State<CallScreen> {
+  final _burst = GlobalKey<GiftBurstState>();
   late _Phase _phase = widget.outgoing ? _Phase.ringing : _Phase.incoming;
   RTCPeerConnection? _pc;
   MediaStream? _local;
@@ -448,6 +450,13 @@ class _CallScreenState extends State<CallScreen> {
         if (mounted) setState(() => _peerCamOff = p['on'] == false);
       case 'mute':
         if (mounted) setState(() => _peerMuted = p['on'] == true);
+      case 'gift':
+        // the other person sent me a gift
+        if (mounted) {
+          _burst.currentState?.show(asStr(p['emoji']) ?? '🎁', trf('{0} sent you {1}', [asStr(p['from_name']) ?? widget.peer.name, tr(asStr(p['name']) ?? '')]));
+          final pts = asInt(p['points']) ?? 0;
+          if (pts > 0) showSnack(context, trf('+{0} gift points 🎁', [pts]));
+        }
       case 'bye':
         _finish(p['reason'] == 'nudity'
             ? tr('Call ended for safety: nudity or sexual content was detected.')
@@ -672,10 +681,19 @@ class _CallScreenState extends State<CallScreen> {
                   ),
                 ),
               ),
+            Positioned.fill(child: GiftBurst(key: _burst)),
           ]),
         ),
       ),
     );
+  }
+
+  /// Send a gift (paid with coins bought on Google Play).
+  Future<void> _gift() async {
+    final r = await showGiftSheet(context, to: widget.peer.id, toName: widget.peer.name, where: 'call', ref: widget.callId);
+    if (r == null || !mounted) return;
+    final g = asMap(r['gift']);
+    _burst.currentState?.show(asStr(g['emoji']) ?? '🎁', trf('You sent {0}', [tr(asStr(g['name']) ?? '')]));
   }
 
   Widget _blurredPhoto(Member p) {
@@ -764,6 +782,7 @@ class _CallScreenState extends State<CallScreen> {
       if (!widget.video) _GlassRound(icon: _speaker ? Icons.volume_up_rounded : Icons.volume_down_rounded, label: tr('Speaker'), on: _speaker, onTap: _toggleSpeaker),
       _BigRound(color: ZColors.red, icon: Icons.call_end_rounded, label: tr('End'), onTap: _hangUp, size: 58),
       _GlassRound(icon: _mic ? Icons.mic_rounded : Icons.mic_off_rounded, label: _mic ? tr('Mute') : tr('Unmute'), on: !_mic, onTap: _toggleMic),
+      if (_phase == _Phase.active) _GlassRound(icon: Icons.card_giftcard_rounded, label: tr('Gift'), onTap: _gift),
       if (widget.video) _GlassRound(icon: _speaker ? Icons.volume_up_rounded : Icons.hearing_rounded, label: tr('Speaker'), on: _speaker, onTap: _toggleSpeaker),
     ];
     // Compact bar that always fits: centred when there is room, scrolls sideways on narrow phones.

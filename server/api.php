@@ -12,7 +12,7 @@
 define('API_VERSION', '2.2.0');
 const AUTO_NUDITY_REASON = 'Nudity in a video call (auto-detected)';
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
-define('SCHEMA_REV', '3.9.0');
+define('SCHEMA_REV', '3.10.0');
 define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 10);
@@ -115,7 +115,8 @@ function schema()
             'auto_match' => "TINYINT(1) NOT NULL DEFAULT 0", 'auto_km' => "SMALLINT UNSIGNED NOT NULL DEFAULT 25",
             'msg_privacy' => "VARCHAR(10) NOT NULL DEFAULT 'everyone'", 'public_profile' => "TINYINT(1) NOT NULL DEFAULT 1",
             'google_sub' => "VARCHAR(64) NULL", 'push_enabled' => "TINYINT(1) NOT NULL DEFAULT 1",
-            'credit_boosts' => "INT NOT NULL DEFAULT 0", 'credit_supers' => "INT NOT NULL DEFAULT 0", 'credit_messages' => "INT NOT NULL DEFAULT 0", 'verify_paid' => "TINYINT(1) NOT NULL DEFAULT 0", 'lang' => "VARCHAR(12) NULL",
+            'credit_boosts' => "INT NOT NULL DEFAULT 0", 'credit_supers' => "INT NOT NULL DEFAULT 0", 'credit_messages' => "INT NOT NULL DEFAULT 0", 'coins' => "INT NOT NULL DEFAULT 0", 'gift_points' => "INT NOT NULL DEFAULT 0", 'gift_points_total' => "INT NOT NULL DEFAULT 0", 'gifts_sent' => "INT NOT NULL DEFAULT 0",
+            'frame_until' => "DATETIME NULL", 'spotlight_until' => "DATETIME NULL", 'highlight_until' => "DATETIME NULL", 'verify_paid' => "TINYINT(1) NOT NULL DEFAULT 0", 'lang' => "VARCHAR(12) NULL",
         ], 'idx' => ['UNIQUE KEY uq_email (email)', 'KEY k_status_active (status, last_active)', 'KEY k_gender (gender, looking_for)', 'KEY k_country (country)', 'KEY k_reset (reset_token)', 'KEY k_geo (lat, lng)', 'KEY k_created (created_at)', 'UNIQUE KEY uq_google (google_sub)']],
         'photos' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NOT NULL", 'created_at' => $ts,
             'status' => "VARCHAR(12) NOT NULL DEFAULT 'approved'", 'mod_score' => "DECIMAL(5,3) NULL", 'mod_note' => "VARCHAR(160) NULL"],
@@ -132,7 +133,7 @@ function schema()
         'visits' => ['cols' => ['id' => $id, 'visitor_id' => $uid, 'visited_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_visit (visitor_id, visited_id)', 'KEY k_visited (visited_id, created_at)']],
         'favorites' => ['cols' => ['id' => $id, 'user_id' => $uid, 'fav_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_fav (user_id, fav_id)']],
         'follows' => ['cols' => ['id' => $id, 'follower_id' => $uid, 'followed_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_follow (follower_id, followed_id)', 'KEY k_followed (followed_id)']],
-        'lives' => ['cols' => ['id' => $id, 'host_id' => $uid, 'title' => "VARCHAR(80) NOT NULL DEFAULT ''", 'status' => "VARCHAR(10) NOT NULL DEFAULT 'live'", 'started_at' => $ts,
+        'lives' => ['cols' => ['id' => $id, 'host_id' => $uid, 'title' => "VARCHAR(80) NOT NULL DEFAULT ''", 'gift_coins' => "INT NOT NULL DEFAULT 0", 'status' => "VARCHAR(10) NOT NULL DEFAULT 'live'", 'started_at' => $ts,
             'beat_at' => "DATETIME NULL", 'ended_at' => "DATETIME NULL", 'end_reason' => "VARCHAR(20) NULL", 'peak' => "INT UNSIGNED NOT NULL DEFAULT 0", 'hearts' => "INT UNSIGNED NOT NULL DEFAULT 0",
             'mode' => "VARCHAR(8) NOT NULL DEFAULT 'p2p'", 'viewers' => "INT UNSIGNED NOT NULL DEFAULT 0"],
             'idx' => ['KEY k_status (status, beat_at)', 'KEY k_host (host_id)']],
@@ -140,7 +141,7 @@ function schema()
             'idx' => ['UNIQUE KEY uq_lv (live_id, user_id)']],
         'live_signals' => ['cols' => ['id' => $id, 'live_id' => "INT UNSIGNED NOT NULL", 'from_id' => $uid, 'to_id' => $uid, 'kind' => "VARCHAR(10) NOT NULL", 'payload' => "MEDIUMTEXT NOT NULL", 'created_at' => $ts],
             'idx' => ['KEY k_to (live_id, to_id, id)']],
-        'live_comments' => ['cols' => ['id' => $id, 'live_id' => "INT UNSIGNED NOT NULL", 'user_id' => $uid, 'kind' => "VARCHAR(10) NOT NULL DEFAULT 'text'", 'body' => "VARCHAR(200) NOT NULL DEFAULT ''", 'created_at' => $ts],
+        'live_comments' => ['cols' => ['id' => $id, 'live_id' => "INT UNSIGNED NOT NULL", 'user_id' => $uid, 'kind' => "VARCHAR(10) NOT NULL DEFAULT 'text'", 'body' => "VARCHAR(200) NOT NULL DEFAULT ''", 'gift' => "VARCHAR(16) NULL", 'created_at' => $ts],
             'idx' => ['KEY k_live (live_id, id)']],
         'safety_hashes' => ['cols' => ['id' => $id, 'hash' => "CHAR(16) NOT NULL", 'category' => "VARCHAR(40) NOT NULL", 'note' => "VARCHAR(160) NULL", 'added_by' => "INT UNSIGNED NULL", 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_hash (hash)']],
         'sync_events' => ['cols' => ['id' => $id, 'user_id' => $uid, 'kind' => "VARCHAR(20) NOT NULL", 'created_at' => $ts], 'idx' => ['KEY k_user (user_id, id)', 'KEY k_time (created_at)']],
@@ -174,6 +175,11 @@ function schema()
         'app_errors' => ['cols' => ['id' => $id, 'hash' => "CHAR(40) NOT NULL", 'kind' => "VARCHAR(20) NOT NULL", 'message' => "VARCHAR(500) NOT NULL", 'stack' => "TEXT NULL",
             'app_version' => "VARCHAR(20) NULL", 'os' => "VARCHAR(40) NULL", 'device' => "VARCHAR(80) NULL", 'user_id' => "INT UNSIGNED NULL", 'count' => "INT NOT NULL DEFAULT 1",
             'first_seen' => $ts, 'last_seen' => "DATETIME NULL"], 'idx' => ['UNIQUE KEY uq_err (hash)', 'KEY k_err_last (last_seen)']],
+        'gifts' => ['cols' => ['id' => $id, 'from_id' => $uid, 'to_id' => "INT UNSIGNED NOT NULL", 'gift' => "VARCHAR(16) NOT NULL", 'coins' => "INT NOT NULL",
+            'points' => "INT NOT NULL", 'context' => "VARCHAR(8) NOT NULL", 'ref_id' => "INT UNSIGNED NOT NULL DEFAULT 0", 'created_at' => $ts],
+            'idx' => ['KEY k_gift_to (to_id, id)', 'KEY k_gift_from (from_id, id)', 'KEY k_gift_ctx (context, ref_id)', 'KEY k_gift_created (created_at)']],
+        'coin_log' => ['cols' => ['id' => $id, 'user_id' => $uid, 'kind' => "VARCHAR(12) NOT NULL", 'coins' => "INT NOT NULL DEFAULT 0", 'points' => "INT NOT NULL DEFAULT 0",
+            'ref' => "VARCHAR(80) NOT NULL DEFAULT ''", 'created_at' => $ts], 'idx' => ['KEY k_cl_user (user_id, id)', 'KEY k_cl_kind (kind, created_at)']],
         'duels' => ['cols' => ['id' => $id, 'a_id' => $uid, 'b_id' => $uid, 'qs' => "VARCHAR(60) NOT NULL", 'a_ans' => "VARCHAR(10) NULL", 'b_ans' => "VARCHAR(10) NULL",
             'created_at' => $ts, 'done_at' => "DATETIME NULL"], 'idx' => ['KEY k_duel_a (a_id, b_id)', 'KEY k_duel_b (b_id)']],
     ];
@@ -478,14 +484,14 @@ function live_join_line($lid, $uid)
 {
     if ((int)val("SELECT COUNT(*) FROM live_comments WHERE live_id=? AND kind='join' AND created_at > NOW() - INTERVAL 10 SECOND", [(int)$lid]) >= 12) return null;
     q("INSERT INTO live_comments (live_id, user_id, kind, body) VALUES (?,?,?,?)", [(int)$lid, (int)$uid, 'join', '']);
-    return live_comment_json(row("SELECT c.*, u.name, u.photo FROM live_comments c JOIN users u ON u.id=c.user_id WHERE c.id=?", [db()->lastInsertId()]));
+    return live_comment_json(row("SELECT c.*, u.name, u.photo, u.highlight_until, u.gift_points_total FROM live_comments c JOIN users u ON u.id=c.user_id WHERE c.id=?", [db()->lastInsertId()]));
 }
 function live_json($l, $me)
 {
     $h = row("SELECT * FROM users WHERE id=?", [(int)$l['host_id']]);
     return ['id' => (int)$l['id'], 'title' => $l['title'], 'status' => $l['status'], 'host' => $h ? card($h, $me) : null, 'host_id' => (int)$l['host_id'],
         'viewers' => live_viewer_count($l['id']), 'hearts' => (int)$l['hearts'], 'peak' => (int)$l['peak'], 'started_at' => iso($l['started_at']),
-        'is_host' => $me && (int)$me['id'] === (int)$l['host_id'], 'end_reason' => $l['end_reason'], 'mode' => $l['mode'] ?? 'p2p'];
+        'is_host' => $me && (int)$me['id'] === (int)$l['host_id'], 'end_reason' => $l['end_reason'], 'mode' => $l['mode'] ?? 'p2p', 'gift_coins' => (int)($l['gift_coins'] ?? 0)];
 }
 function live_for($id, $me, $mustBeLive = true)
 {
@@ -496,7 +502,10 @@ function live_for($id, $me, $mustBeLive = true)
 }
 function live_comment_json($c)
 {
-    return ['id' => (int)$c['id'], 'kind' => $c['kind'], 'body' => $c['body'], 'user_id' => (int)$c['user_id'], 'name' => $c['name'] ?? '', 'photo' => img_url($c['photo'] ?? null), 'ts' => iso($c['created_at'])];
+    $g = !empty($c['gift']) ? (gift_types()[$c['gift']] ?? null) : null;
+    return ['id' => (int)$c['id'], 'kind' => $c['kind'], 'body' => $c['body'], 'user_id' => (int)$c['user_id'], 'name' => $c['name'] ?? '', 'photo' => img_url($c['photo'] ?? null), 'ts' => iso($c['created_at']),
+        'gift' => $g ? ['key' => $g['key'], 'emoji' => $g['emoji'], 'name' => $g['name'], 'coins' => $g['coins']] : null,
+        'highlight' => gift_until($c['highlight_until'] ?? null), 'badge' => gift_badge($c['gift_points_total'] ?? 0)];
 }
 
 /* ---------------- REAL-TIME SYNC ----------------
@@ -577,7 +586,7 @@ function defer_job($fn)
 }
 function notify($uid, $type, $from = null, $data = '') {
     $sk = ['like' => 'likes', 'superlike' => 'likes', 'match' => 'matches', 'automatch' => 'matches', 'follow' => 'follow', 'visit' => 'likes',
-        'premium' => 'me', 'verified' => 'me', 'photo_approved' => 'me', 'photo_rejected' => 'me', 'purchase' => 'me', 'missed_call' => 'message', 'capsule' => 'message'];
+        'premium' => 'me', 'verified' => 'me', 'photo_approved' => 'me', 'photo_rejected' => 'me', 'purchase' => 'me', 'gift' => 'me', 'missed_call' => 'message', 'capsule' => 'message'];
     sync_bump($uid, 'notify'); if (isset($sk[$type])) sync_bump($uid, $sk[$type]);
  q("INSERT INTO notifications (user_id, type, from_id, data) VALUES (?,?,?,?)", [$uid, $type, $from, mb_substr((string)$data, 0, 255)]); push_for_notify($uid, $type, $from, (string)$data); }
 function likes_today($uid, $super = false) { return (int)val("SELECT COUNT(*) FROM likes WHERE from_id=? AND created_at>=CURDATE() AND " . ($super ? "type='super'" : "type<>'pass'"), [$uid]); }
@@ -801,12 +810,124 @@ function shop_items()
 function shop_item_by_product($pid) { foreach (shop_items() as $it) if ($it['product_id'] === $pid) return $it; return null; }
 function shop_grant($uid, $key)
 {
+    if (strpos((string)$key, 'coins_') === 0) return coins_grant($uid, $key);
     $add = ['boost' => ['credit_boosts', 1], 'boost5' => ['credit_boosts', 5], 'supers' => ['credit_supers', 5], 'messages' => ['credit_messages', 20]];
     if ($key === 'verified') q("UPDATE users SET verify_paid=1 WHERE id=?", [$uid]);
     elseif (isset($add[$key])) q("UPDATE users SET {$add[$key][0]}={$add[$key][0]}+{$add[$key][1]} WHERE id=?", [$uid]);
     else return false;
     $items = shop_items();
     notify($uid, 'purchase', null, $items[$key]['name']);
+    return true;
+}
+/* ---------------- GIFTS ----------------
+ * Members buy coins in the app (Google Play) and send gifts during video calls and live streams.
+ * The receiver collects gift points (gift_share % of the coins, set in admin.php) and spends them on
+ * boosts, super likes, messages, Premium days and gift-only perks. Same code in api.php and index.php. */
+function gift_types()
+{
+    $def = ['rose' => ['🌹', 'Rose', 10], 'heart' => ['💖', 'Heart', 20], 'kiss' => ['💋', 'Kiss', 50], 'teddy' => ['🧸', 'Teddy bear', 100],
+        'ring' => ['💍', 'Ring', 300], 'crown' => ['👑', 'Crown', 500], 'diamond' => ['💎', 'Diamond', 1000], 'rocket' => ['🚀', 'Rocket', 2000]];
+    $cfg = json_decode((string)setting('gift_types', ''), true);
+    $out = [];
+    foreach ($def as $k => $v) {
+        $c = is_array($cfg) && isset($cfg[$k]) && is_array($cfg[$k]) ? $cfg[$k] : [];
+        $out[$k] = ['key' => $k, 'emoji' => $v[0], 'name' => (string)($c['name'] ?? $v[1]), 'coins' => max(1, (int)($c['coins'] ?? $v[2])), 'active' => !isset($c['active']) || (bool)$c['active']];
+    }
+    return $out;
+}
+/* Coin packs = consumable Google Play products (create them in Play Console with these product IDs). */
+function coin_packs()
+{
+    $def = ['coins_100' => ['zaventra_coins_100', 100, 0.99], 'coins_550' => ['zaventra_coins_550', 550, 4.99], 'coins_1200' => ['zaventra_coins_1200', 1200, 9.99], 'coins_3000' => ['zaventra_coins_3000', 3000, 19.99]];
+    $out = [];
+    foreach ($def as $k => $v) {
+        $coins = max(1, (int)setting('coin_amount_' . $k, (string)$v[1]));
+        $out[$k] = ['key' => $k, 'product_id' => (string)setting('coin_product_' . $k, $v[0]), 'coins' => $coins, 'name' => number_format($coins) . ' coins',
+            'price' => (float)setting('coin_price_' . $k, (string)$v[2]), 'currency' => setting('shop_currency', 'USD'), 'consumable' => true, 'icon' => 'coin', 'desc' => 'Coins to send gifts in video calls and live streams.'];
+    }
+    return $out;
+}
+function coin_pack_by_product($pid) { foreach (coin_packs() as $p) if ($p['product_id'] === $pid) return $p; return null; }
+function gift_rewards()
+{
+    $def = [
+        'boost' => ['⚡', '1 Profile Boost', 150, 'Be shown first for 30 minutes.'],
+        'supers' => ['⭐', '5 Super Likes', 200, 'Stand out with a star.'],
+        'messages' => ['💬', '20 extra messages', 150, 'Keep chatting without a subscription.'],
+        'premium7' => ['👑', '7 days of Premium', 1000, 'Everything in Premium for a week.'],
+        'premium30' => ['👑', '30 days of Premium', 3000, 'Everything in Premium for a month.'],
+        'frame' => ['🖼️', 'Gift frame · 30 days', 500, 'A glowing golden frame around your photos.'],
+        'spotlight' => ['🔦', 'Top gifted spotlight · 24 hours', 400, 'Shown first in People, Discover and Live, marked “Top gifted”.'],
+        'highlight' => ['✨', 'Highlighted live comments · 7 days', 200, 'Your comments shine gold in every live stream.'],
+    ];
+    $out = [];
+    foreach ($def as $k => $v) $out[$k] = ['key' => $k, 'emoji' => $v[0], 'name' => $v[1], 'points' => max(1, (int)setting('gift_reward_' . $k, (string)$v[2])), 'desc' => $v[3],
+        'active' => setting('gift_reward_off_' . $k, '0') !== '1'];
+    return $out;
+}
+function gift_share() { return max(1, min(100, (int)setting('gift_share', '70'))); }
+/* Earned automatically from all gift points ever received. */
+function gift_badge($total)
+{
+    $t = (int)$total;
+    if ($t >= (int)setting('gift_badge_gold', '50000')) return 'gold';
+    if ($t >= (int)setting('gift_badge_silver', '10000')) return 'silver';
+    if ($t >= (int)setting('gift_badge_bronze', '1000')) return 'bronze';
+    return null;
+}
+function gift_until($v) { return !empty($v) && strtotime($v) > time(); }
+function gift_iso($v) { return $v ? (function_exists('iso') ? iso($v) : date('c', strtotime($v))) : null; }
+function wallet_json($u)
+{
+    return ['coins' => (int)($u['coins'] ?? 0), 'points' => (int)($u['gift_points'] ?? 0), 'points_total' => (int)($u['gift_points_total'] ?? 0),
+        'badge' => gift_badge($u['gift_points_total'] ?? 0), 'frame_until' => gift_until($u['frame_until'] ?? null) ? gift_iso($u['frame_until']) : null,
+        'spotlight_until' => gift_until($u['spotlight_until'] ?? null) ? gift_iso($u['spotlight_until']) : null, 'highlight_until' => gift_until($u['highlight_until'] ?? null) ? gift_iso($u['highlight_until']) : null];
+}
+function coin_log($uid, $kind, $coins, $points, $ref = '')
+{
+    q("INSERT INTO coin_log (user_id, kind, coins, points, ref) VALUES (?,?,?,?,?)", [(int)$uid, $kind, (int)$coins, (int)$points, mb_substr((string)$ref, 0, 80)]);
+}
+/* Spend gift points on a reward. Returns [ok, message]. */
+function gift_redeem($uid, $key)
+{
+    $all = gift_rewards();
+    $r = $all[$key] ?? null;
+    if (!$r || !$r['active']) return [false, 'This reward is not available.'];
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        if (!q("UPDATE users SET gift_points=gift_points-? WHERE id=? AND gift_points>=?", [$r['points'], $uid, $r['points']])->rowCount()) {
+            $pdo->rollBack();
+            return [false, 'You need ' . number_format($r['points']) . ' gift points for this.'];
+        }
+        $ext = function ($col, $interval) use ($uid) { q("UPDATE users SET $col=DATE_ADD(GREATEST(COALESCE($col, NOW()), NOW()), INTERVAL $interval) WHERE id=?", [$uid]); };
+        switch ($key) {
+            case 'boost': q("UPDATE users SET credit_boosts=credit_boosts+1 WHERE id=?", [$uid]); break;
+            case 'supers': q("UPDATE users SET credit_supers=credit_supers+5 WHERE id=?", [$uid]); break;
+            case 'messages': q("UPDATE users SET credit_messages=credit_messages+20 WHERE id=?", [$uid]); break;
+            case 'premium7': $ext('premium_until', '7 DAY'); break;
+            case 'premium30': $ext('premium_until', '30 DAY'); break;
+            case 'frame': $ext('frame_until', '30 DAY'); break;
+            case 'spotlight': $ext('spotlight_until', '24 HOUR'); break;
+            case 'highlight': $ext('highlight_until', '7 DAY'); break;
+        }
+        coin_log($uid, 'redeem', 0, -$r['points'], $key);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+    notify($uid, 'purchase', null, $r['name']);
+    return [true, $r['emoji'] . ' ' . $r['name'] . ' is yours!'];
+}
+/* Coins bought on Google Play (or approved by an admin). */
+function coins_grant($uid, $packKey, $ref = '')
+{
+    $p = coin_packs()[$packKey] ?? null;
+    if (!$p) return false;
+    q("UPDATE users SET coins=coins+? WHERE id=?", [$p['coins'], $uid]);
+    coin_log($uid, 'buy', $p['coins'], 0, $ref ?: $p['product_id']);
+    notify($uid, 'purchase', null, $p['name']);
     return true;
 }
 // Verification needs the Verified badge purchase (or Premium) unless the admin turns that off.
@@ -1373,6 +1494,7 @@ function card($u, $me, $forceBlur = false)
         'vibe' => active_vibe($u), 'match' => $me ? dna_match($me, $u) : null, 'interests' => array_slice(split_tags($u['interests']), 0, 6),
         'tz_offset' => $u['tz_offset'] === null ? null : (int)$u['tz_offset'], 'soul_first' => (bool)$u['soul_first'],
         'boosted' => !empty($u['boost_until']) && strtotime($u['boost_until']) > time(), 'last_seen' => last_seen($u),
+        'spotlight' => gift_until($u['spotlight_until'] ?? null), 'gift_frame' => gift_until($u['frame_until'] ?? null), 'gift_badge' => gift_badge($u['gift_points_total'] ?? 0),
     ];
 }
 function gated_card($u) { return ['id' => 0, 'name' => 'Someone', 'photo' => img_url(blurred_file($u['photo'])), 'blurred' => true, 'age' => null, 'city' => null, 'country' => $u['country'], 'verified' => false, 'online' => false, 'gated' => true]; }
@@ -1400,6 +1522,7 @@ function me_json($u)
         'likes_left' => $prem ? -1 : max(0, (int)setting('free_daily_likes', 25) - likes_today($u['id'])),
         'supers_left' => max(0, (int)setting($prem ? 'premium_daily_supers' : 'free_daily_supers', $prem ? 5 : 1) - likes_today($u['id'], true)),
         'credits' => ['boosts' => (int)$u['credit_boosts'], 'supers' => (int)$u['credit_supers'], 'messages' => (int)$u['credit_messages']],
+        'wallet' => wallet_json($u),
         'verify_paid' => (bool)$u['verify_paid'], 'verify_allowed' => verify_allowed($u),
     ];
 }
@@ -1917,7 +2040,7 @@ case 'discover':
         $g = pick('looking_for', inp('gender', 'everyone')) ?: 'everyone';
         if ($g !== 'everyone') $w .= " AND u.gender=" . db()->quote($g);
         if (isset(vibes()[$vibe])) $w .= " AND u.vibe=" . db()->quote($vibe) . " AND u.vibe_until>NOW()";
-        $order = "(u.boost_until > NOW()) DESC, (u.photo IS NOT NULL) DESC";
+        $order = "(u.boost_until > NOW() OR u.spotlight_until > NOW()) DESC, (u.photo IS NOT NULL) DESC";
         if ($viewer['lat'] !== null) {
             $d = dist_sql($viewer['lat'], $viewer['lng']);
             if (inp('mode') === 'nearby') $w .= " AND u.lat IS NOT NULL AND $d <= " . max(1, min(500, inp_int('radius', 50)));
@@ -1939,7 +2062,7 @@ case 'discover':
         . ($me['pref_country'] && !$nearby ? " AND u.country=" . db()->quote($me['pref_country']) : '')
         . (isset(vibes()[$vibe]) ? " AND u.vibe=" . db()->quote($vibe) . " AND u.vibe_until>NOW()" : '')
         . ($nearby ? " AND u.lat IS NOT NULL AND $d <= " . max(1, min(500, inp_int('radius', max(25, (int)$me['auto_km'])))) : '')
-        . " ORDER BY (u.boost_until > NOW()) DESC, (u.id IN (SELECT from_id FROM likes WHERE to_id=$id AND type='super')) DESC, (u.photo IS NOT NULL) DESC"
+        . " ORDER BY (u.boost_until > NOW() OR u.spotlight_until > NOW()) DESC, (u.id IN (SELECT from_id FROM likes WHERE to_id=$id AND type='super')) DESC, (u.photo IS NOT NULL) DESC"
         . ($d ? ", (u.last_active < NOW() - INTERVAL 30 DAY), (u.lat IS NULL), $d ASC" : '')
         . ", u.last_active DESC LIMIT 40";
     $round = max(0, inp_int('round'));
@@ -1998,14 +2121,14 @@ case 'people':
         $pool = rows("SELECT u.* FROM users u WHERE $w ORDER BY u.last_active DESC LIMIT 600", $p);
         foreach ($pool as $k => $r) {
             $km = dist_km($me, $r);
-            $pool[$k]['_rank'] = compat($me, $r, $km) + (!empty($r['boost_until']) && strtotime($r['boost_until']) > time() ? 25 : 0) + ($r['photo'] ? 0 : -15);
+            $pool[$k]['_rank'] = compat($me, $r, $km) + (gift_until($r['boost_until'] ?? null) || gift_until($r['spotlight_until'] ?? null) ? 25 : 0) + ($r['photo'] ? 0 : -15);
         }
         usort($pool, function ($a, $b) { return $b['_rank'] <=> $a['_rank'] ?: strcmp((string)$b['last_active'], (string)$a['last_active']); });
         $total = count($pool);
         $list = array_slice($pool, $off, $per);
     } else {
         $total = (int)val("SELECT COUNT(*) FROM users u WHERE $w", $p);
-        $order = $tab === 'nearby' ? "$d ASC" : ($tab === 'new' ? "u.created_at DESC" : "(u.boost_until > NOW()) DESC, (u.photo IS NOT NULL) DESC, u.last_active DESC");
+        $order = $tab === 'nearby' ? "$d ASC" : ($tab === 'new' ? "u.created_at DESC" : "(u.boost_until > NOW() OR u.spotlight_until > NOW()) DESC, (u.photo IS NOT NULL) DESC, u.last_active DESC");
         $list = rows("SELECT u.* FROM users u WHERE $w ORDER BY $order LIMIT $per OFFSET $off", $p);
     }
     $liked = [];
@@ -2185,7 +2308,7 @@ case 'live/list':
     $mid = $me ? (int)$me['id'] : 0;
     $list = rows("SELECT l.* FROM lives l JOIN users u ON u.id=l.host_id AND u.status='active' WHERE l.status='live'"
         . ($mid ? " AND l.host_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=$mid) AND l.host_id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id=$mid)" : '')
-        . " ORDER BY (l.host_id IN (SELECT followed_id FROM follows WHERE follower_id=$mid)) DESC, l.peak DESC, l.id DESC LIMIT 30");
+        . " ORDER BY (l.host_id IN (SELECT followed_id FROM follows WHERE follower_id=$mid)) DESC, (u.spotlight_until > NOW()) DESC, l.peak DESC, l.id DESC LIMIT 30");
     $mine = $mid ? row("SELECT * FROM lives WHERE host_id=? AND status='live'", [$mid]) : null;
     ok(['lives' => array_map(function ($l) use ($me) { return live_json($l, $me); }, $list), 'can_go_live' => premium($me), 'my_live' => $mine ? (int)$mine['id'] : null,
         'max_viewers' => lk_on() ? (int)LIVE_MAX_VIEWERS_SFU : (int)LIVE_MAX_VIEWERS, 'mode' => lk_on() ? 'sfu' : 'p2p']);
@@ -2226,7 +2349,7 @@ case 'live/join':
     if (!$already || $already['left_at']) { $jl = live_join_line($l['id'], $me['id']); if ($jl && $sfu) lk_send($l['id'], ['t' => 'c', 'c' => $jl]); }
     // phone-to-phone: ask the host's phone to send this viewer an offer
     if (!$sfu) q("INSERT INTO live_signals (live_id, from_id, to_id, kind, payload) VALUES (?,?,?,?,?)", [$l['id'], $me['id'], $l['host_id'], 'join', '{}']);
-    $cm = rows("SELECT c.*, u.name, u.photo FROM live_comments c JOIN users u ON u.id=c.user_id WHERE c.live_id=? ORDER BY c.id DESC LIMIT 30", [$l['id']]);
+    $cm = rows("SELECT c.*, u.name, u.photo, u.highlight_until, u.gift_points_total FROM live_comments c JOIN users u ON u.id=c.user_id WHERE c.live_id=? ORDER BY c.id DESC LIMIT 30", [$l['id']]);
     $lv = row("SELECT * FROM lives WHERE id=?", [$l['id']]);
     ok(['live' => live_json($lv, $me), 'ice' => ice_servers($me['id']), 'comments' => array_map('live_comment_json', array_reverse($cm)),
         'after' => (int)val("SELECT COALESCE(MAX(id),0) FROM live_signals WHERE live_id=?", [$l['id']]) - 1, 'lk' => $sfu ? lk_join($lv, $me, false) : null]);
@@ -2261,7 +2384,7 @@ case 'live/poll':
         if ($host && $l['mode'] === 'sfu') { $vc = live_viewer_count($l['id']); q("UPDATE lives SET viewers=?, peak=GREATEST(peak, ?) WHERE id=?", [$vc, $vc, $l['id']]); lk_send($l['id'], ['t' => 's', 'viewers' => $vc, 'hearts' => (int)$l['hearts']]); }
     }
     $sig = rows("SELECT id, from_id, kind, payload FROM live_signals WHERE live_id=? AND to_id=? AND id>? ORDER BY id ASC LIMIT 120", [$l['id'], $me['id'], inp_int('after')]);
-    $cm = rows("SELECT c.*, u.name, u.photo FROM live_comments c JOIN users u ON u.id=c.user_id WHERE c.live_id=? AND c.id>? ORDER BY c.id ASC LIMIT 60", [$l['id'], inp_int('cafter')]);
+    $cm = rows("SELECT c.*, u.name, u.photo, u.highlight_until, u.gift_points_total FROM live_comments c JOIN users u ON u.id=c.user_id WHERE c.live_id=? AND c.id>? ORDER BY c.id ASC LIMIT 60", [$l['id'], inp_int('cafter')]);
     $out = ['live' => live_json(row("SELECT * FROM lives WHERE id=?", [$l['id']]), $me),
         'signals' => array_map(function ($s) { return ['id' => (int)$s['id'], 'from' => (int)$s['from_id'], 'kind' => $s['kind'], 'payload' => $s['payload']]; }, $sig),
         'comments' => array_map('live_comment_json', $cm)];
@@ -2276,7 +2399,7 @@ case 'live/comment':
     if (!$host && !val("SELECT 1 FROM live_viewers WHERE live_id=? AND user_id=? AND left_at IS NULL", [$l['id'], $me['id']])) fail('Join the live first.', 409);
     if (val("SELECT 1 FROM live_comments WHERE live_id=? AND user_id=? AND kind='text' AND created_at > NOW() - INTERVAL 2 SECOND", [$l['id'], $me['id']])) fail('Slow down a little 🙂', 429, ['code' => 'slow']);
     q("INSERT INTO live_comments (live_id, user_id, kind, body) VALUES (?,?,?,?)", [$l['id'], $me['id'], 'text', $body]);
-    $cj = live_comment_json(row("SELECT c.*, u.name, u.photo FROM live_comments c JOIN users u ON u.id=c.user_id WHERE c.id=?", [db()->lastInsertId()]));
+    $cj = live_comment_json(row("SELECT c.*, u.name, u.photo, u.highlight_until, u.gift_points_total FROM live_comments c JOIN users u ON u.id=c.user_id WHERE c.id=?", [db()->lastInsertId()]));
     if ($l['mode'] === 'sfu') lk_send($l['id'], ['t' => 'c', 'c' => $cj]);
     ok(['comment' => $cj]);
 
@@ -2432,7 +2555,7 @@ case 'search':
     if (inp_bool('photo')) $w .= " AND u.photo IS NOT NULL";
     if (inp_bool('verified')) $w .= " AND u.is_verified=1";
     if (($v = (string)inp('vibe', '')) && isset(vibes()[$v])) { $w .= " AND u.vibe=? AND u.vibe_until>NOW()"; $p[] = $v; }
-    $order = "(u.boost_until > NOW()) DESC, u.last_active DESC";
+    $order = "(u.boost_until > NOW() OR u.spotlight_until > NOW()) DESC, u.last_active DESC";
     if (inp('sort') === 'new') $order = "u.created_at DESC";
     if (inp('sort') === 'distance' && $me['lat'] !== null) $order = "(u.lat IS NULL), POW(u.lat-" . (float)$me['lat'] . ",2)+POW((u.lng-" . (float)$me['lng'] . ")*COS(RADIANS(" . (float)$me['lat'] . ")),2) ASC";
     $total = (int)val("SELECT COUNT(*) FROM users u WHERE $w", $p);
@@ -2689,7 +2812,7 @@ case 'notifications':
             'verification_rejected' => 'Your verification selfie was not approved. Please try again.', 'photo_approved' => 'Your photo was approved and is now visible.',
             'photo_rejected' => 'A photo you uploaded was removed because it broke our photo rules.', 'system' => (string)$n['data'], 'admin_payment' => "New payment from $who: " . $n['data'],
             'capsule' => "⏳ A time capsule from $who just opened. Read it now!", 'duel' => "⚔️ $who challenged you to This or That. Play now!",
-            'duel_done' => "⚔️ Your This or That results with $who are ready!", 'follow' => "$who started following you 👋", 'purchase' => '✅ Your purchase is ready: ' . $n['data'] . '.'];
+            'duel_done' => "⚔️ Your This or That results with $who are ready!", 'follow' => "$who started following you 👋", 'purchase' => '✅ Your purchase is ready: ' . $n['data'] . '.', 'gift' => "🎁 $who sent you " . $n['data'] . '!'];
         $out[] = ['id' => (int)$n['id'], 'type' => $n['type'], 'text' => $texts[$n['type']] ?? (string)$n['data'], 'read' => (bool)$n['is_read'], 'ts' => iso($n['created_at']),
             'gated' => $hidden, 'user_id' => (!$hidden && $n['uid'] && $n['ustatus'] === 'active') ? (int)$n['uid'] : null,
             'photo' => (!$hidden && $n['photo'] && !$n['soul_first']) ? img_url($n['photo']) : null, 'name' => $hidden ? null : $n['name']];
@@ -2798,11 +2921,99 @@ case 'shop':
         'verified' => $me ? (bool)$me['is_verified'] : false, 'verify_paid' => $me ? (bool)$me['verify_paid'] : false, 'verify_allowed' => $me ? verify_allowed($me) : false,
         'premium' => $me ? premium($me) : false, 'boost_until' => $me ? iso($me['boost_until']) : null]);
 
+case 'gifts':
+    // Gifts you can send, coin packs (Google Play products), rewards for gift points, and your wallet.
+    $me = auth_user(false);
+    $act = function ($x) { return !empty($x['active']); };
+    ok(['gifts' => array_values(array_filter(gift_types(), $act)), 'packs' => array_values(coin_packs()), 'rewards' => array_values(array_filter(gift_rewards(), $act)),
+        'share' => gift_share(), 'badges' => ['bronze' => (int)setting('gift_badge_bronze', '1000'), 'silver' => (int)setting('gift_badge_silver', '10000'), 'gold' => (int)setting('gift_badge_gold', '50000')],
+        'wallet' => $me ? wallet_json($me) : null]);
+
+case 'gifts/send':
+    // A gift during a connected video/voice call (to the other person) or a live stream (viewer → host). Paid with coins.
+    $me = auth_user();
+    $to = inp_int('to'); $key = clean(inp('gift', ''), 16); $ctx = inp('context', '') === 'live' ? 'live' : 'call'; $ref = inp_int('ref');
+    $g = gift_types()[$key] ?? null;
+    if (!$g || !$g['active']) fail('This gift is not available.', 422, ['code' => 'invalid_gift']);
+    if ($to === (int)$me['id']) fail('You cannot send a gift to yourself.', 422);
+    $l = null;
+    if ($ctx === 'call') {
+        $c = row("SELECT * FROM calls WHERE id=?", [$ref]);
+        $both = $c ? [(int)$c['caller_id'], (int)$c['callee_id']] : [];
+        if (!$c || $c['status'] !== 'accepted' || !in_array((int)$me['id'], $both, true) || !in_array($to, $both, true)) fail('Gifts can be sent while the call is connected.', 409, ['code' => 'not_in_call']);
+    } else {
+        $l = row("SELECT * FROM lives WHERE id=?", [$ref]);
+        if (!$l || $l['status'] !== 'live' || (int)$l['host_id'] !== $to) fail('This live has ended.', 409, ['code' => 'live_over']);
+        if (!val("SELECT 1 FROM live_viewers WHERE live_id=? AND user_id=? AND left_at IS NULL", [$l['id'], $me['id']])) fail('Join the live first.', 409);
+    }
+    $t = row("SELECT id, name, status FROM users WHERE id=?", [$to]);
+    if (!$t || $t['status'] !== 'active' || blocked($me['id'], $to)) fail('This member cannot receive gifts.', 409);
+    if ((int)val("SELECT COUNT(*) FROM gifts WHERE from_id=? AND created_at > NOW() - INTERVAL 10 SECOND", [$me['id']]) >= 8) fail('Slow down a little 🙂', 429, ['code' => 'slow']);
+    $points = max(1, (int)floor($g['coins'] * gift_share() / 100));
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        // coins leave the sender only if there are enough (no going below zero, even with two taps at once)
+        if (!q("UPDATE users SET coins=coins-?, gifts_sent=gifts_sent+? WHERE id=? AND coins>=?", [$g['coins'], $g['coins'], $me['id'], $g['coins']])->rowCount()) {
+            $pdo->rollBack();
+            fail('You need more coins for this gift.', 402, ['code' => 'no_coins', 'coins' => (int)val("SELECT coins FROM users WHERE id=?", [$me['id']])]);
+        }
+        q("UPDATE users SET gift_points=gift_points+?, gift_points_total=gift_points_total+? WHERE id=?", [$points, $points, $to]);
+        q("INSERT INTO gifts (from_id, to_id, gift, coins, points, context, ref_id) VALUES (?,?,?,?,?,?,?)", [$me['id'], $to, $key, $g['coins'], $points, $ctx, $ref]);
+        coin_log($me['id'], 'gift_sent', -$g['coins'], 0, $key . ':' . $to);
+        coin_log($to, 'gift_recv', 0, $points, $key . ':' . $me['id']);
+        if ($ctx === 'live') q("UPDATE lives SET gift_coins=gift_coins+? WHERE id=?", [$g['coins'], $ref]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+    $info = ['gift' => $key, 'emoji' => $g['emoji'], 'name' => $g['name'], 'coins' => $g['coins'], 'points' => $points, 'from' => (int)$me['id'], 'from_name' => $me['name'], 'to' => $to];
+    $cj = null;
+    if ($ctx === 'call') {
+        q("INSERT INTO call_signals (call_id, from_id, kind, payload) VALUES (?,?,?,?)", [$ref, $me['id'], 'gift', json_encode($info, JSON_UNESCAPED_UNICODE)]);
+    } else {
+        q("INSERT INTO live_comments (live_id, user_id, kind, body, gift) VALUES (?,?,?,?,?)", [$ref, $me['id'], 'gift', 'sent ' . $g['emoji'] . ' ' . $g['name'], $key]);
+        $cj = live_comment_json(row("SELECT c.*, u.name, u.photo, u.highlight_until, u.gift_points_total FROM live_comments c JOIN users u ON u.id=c.user_id WHERE c.id=?", [db()->lastInsertId()]));
+        if (($l['mode'] ?? '') === 'sfu') lk_send($ref, ['t' => 'c', 'c' => $cj]);
+    }
+    notify($to, 'gift', $me['id'], $g['emoji'] . ' ' . $g['name']);
+    ok(['gift' => $info, 'comment' => $cj, 'wallet' => wallet_json(row("SELECT * FROM users WHERE id=?", [$me['id']]))]);
+
+case 'gifts/redeem':
+    // Spend gift points on a reward (boost, super likes, messages, Premium days, frame, spotlight, highlight).
+    $me = auth_user();
+    list($okR, $msg) = gift_redeem((int)$me['id'], clean(inp('reward', ''), 20));
+    if (!$okR) fail($msg, 402, ['code' => 'no_points']);
+    $u = row("SELECT * FROM users WHERE id=?", [$me['id']]);
+    ok(['message' => $msg, 'wallet' => wallet_json($u), 'user' => me_json($u)]);
+
+case 'gifts/history':
+    // Coins bought and spent, gifts sent and received, rewards — newest first, 30 at a time (?before=<id>).
+    $me = auth_user();
+    $before = inp_int('before');
+    $list = rows("SELECT * FROM coin_log WHERE user_id=?" . ($before > 0 ? " AND id<" . $before : '') . " ORDER BY id DESC LIMIT 31", [$me['id']]);
+    $more = count($list) > 30; if ($more) array_pop($list);
+    $types = gift_types(); $rw = gift_rewards(); $ids = [];
+    foreach ($list as $r) if (preg_match('/^[a-z]+:(\d+)$/', $r['ref'], $m)) $ids[] = (int)$m[1];
+    $names = [];
+    if ($ids) foreach (rows("SELECT id, name, photo FROM users WHERE id IN (" . implode(',', array_unique($ids)) . ")") as $u) $names[(int)$u['id']] = $u;
+    ok(['items' => array_map(function ($r) use ($types, $rw, $names) {
+        $o = ['id' => (int)$r['id'], 'kind' => $r['kind'], 'coins' => (int)$r['coins'], 'points' => (int)$r['points'], 'ts' => iso($r['created_at'])];
+        if (preg_match('/^([a-z]+):(\d+)$/', $r['ref'], $m) && isset($types[$m[1]])) {
+            $o['gift'] = ['emoji' => $types[$m[1]]['emoji'], 'name' => $types[$m[1]]['name']];
+            $u = $names[(int)$m[2]] ?? null; $o['user'] = $u ? ['id' => (int)$u['id'], 'name' => $u['name'], 'photo' => img_url($u['photo'])] : null;
+        } elseif ($r['kind'] === 'redeem' && isset($rw[$r['ref']])) $o['reward'] = ['emoji' => $rw[$r['ref']]['emoji'], 'name' => $rw[$r['ref']]['name']];
+        elseif ($r['kind'] === 'buy') $o['note'] = number_format((int)$r['coins']) . ' coins';
+        else $o['note'] = $r['ref'];
+        return $o;
+    }, $list), 'has_more' => $more]);
+
 case 'shop/google':
     // A one-time Google Play purchase: verify with Google, add the extra once, then consume it so it can be bought again.
     $me = auth_user();
     $pid = clean(inp('product_id', ''), 100); $tok = trim((string)inp('purchase_token', '')); $order = clean(inp('order_id', ''), 120);
-    $it = shop_item_by_product($pid);
+    $it = shop_item_by_product($pid) ?: coin_pack_by_product($pid);
     if (!$it || strlen($tok) < 10 || strlen($tok) > 4000) fail('Unknown purchase.', 422, ['code' => 'invalid_purchase']);
     $th = hash('sha256', $tok);
     $gp = row("SELECT * FROM google_purchases WHERE token_hash=?", [$th]);

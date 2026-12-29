@@ -10,6 +10,7 @@ import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/gifts_ui.dart';
 import '../ui/notif_bell.dart';
 import 'chat_screen.dart';
 import 'dna_screen.dart';
@@ -389,6 +390,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     child: Pill(tr('🔒 Soul First: photos unlock after you both send 3 messages'), color: Colors.white, bg: Colors.black.withValues(alpha: .5)),
                   ),
                 ),
+              Positioned.fill(child: GiftFrame(on: m.giftFrame)),
             ]),
           ),
         ),
@@ -401,6 +403,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 if (m.verified) Padding(padding: EdgeInsets.only(left: 6), child: Icon(Icons.verified, color: ZColors.blue, size: 24)),
                 if (m.premium) Padding(padding: EdgeInsets.only(left: 8), child: PremiumBadge()),
               ]),
+              if (m.giftBadge != null || m.spotlight)
+                Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: Wrap(spacing: 6, runSpacing: 6, children: [
+                    if (m.giftBadge != null) GiftBadge(m.giftBadge, size: 12),
+                    if (m.spotlight) Pill(tr('🎁 Top gifted'), fontSize: 12, color: Colors.white, bg: ZColors.brand),
+                  ]),
+                ),
               SizedBox(height: 4),
               Row(children: [
                 Text(m.flag, style: TextStyle(fontSize: 18)),

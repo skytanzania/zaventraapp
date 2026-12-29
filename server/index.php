@@ -27,7 +27,7 @@ define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('UPLOAD_URL', 'uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 8);
-define('SCHEMA_REV', '2.9.0');
+define('SCHEMA_REV', '2.10.0');
 const AUTO_NUDITY_REASON = 'Nudity in a video call (auto-detected)';
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
 
@@ -97,7 +97,8 @@ function schema()
             'auto_match' => "TINYINT(1) NOT NULL DEFAULT 0", 'auto_km' => "SMALLINT UNSIGNED NOT NULL DEFAULT 25",
             'msg_privacy' => "VARCHAR(10) NOT NULL DEFAULT 'everyone'", 'public_profile' => "TINYINT(1) NOT NULL DEFAULT 1",
             'google_sub' => "VARCHAR(64) NULL", 'push_enabled' => "TINYINT(1) NOT NULL DEFAULT 1",
-            'credit_boosts' => "INT NOT NULL DEFAULT 0", 'credit_supers' => "INT NOT NULL DEFAULT 0", 'credit_messages' => "INT NOT NULL DEFAULT 0", 'verify_paid' => "TINYINT(1) NOT NULL DEFAULT 0", 'lang' => "VARCHAR(12) NULL",
+            'credit_boosts' => "INT NOT NULL DEFAULT 0", 'credit_supers' => "INT NOT NULL DEFAULT 0", 'credit_messages' => "INT NOT NULL DEFAULT 0", 'coins' => "INT NOT NULL DEFAULT 0", 'gift_points' => "INT NOT NULL DEFAULT 0", 'gift_points_total' => "INT NOT NULL DEFAULT 0", 'gifts_sent' => "INT NOT NULL DEFAULT 0",
+            'frame_until' => "DATETIME NULL", 'spotlight_until' => "DATETIME NULL", 'highlight_until' => "DATETIME NULL", 'verify_paid' => "TINYINT(1) NOT NULL DEFAULT 0", 'lang' => "VARCHAR(12) NULL",
         ], 'idx' => ['UNIQUE KEY uq_email (email)', 'KEY k_status_active (status, last_active)', 'KEY k_gender (gender, looking_for)', 'KEY k_country (country)', 'KEY k_reset (reset_token)', 'KEY k_geo (lat, lng)', 'KEY k_created (created_at)', 'UNIQUE KEY uq_google (google_sub)']],
         'photos' => ['cols' => ['id' => $id, 'user_id' => $uid, 'filename' => "VARCHAR(120) NOT NULL", 'created_at' => $ts,
             'status' => "VARCHAR(12) NOT NULL DEFAULT 'approved'", 'mod_score' => "DECIMAL(5,3) NULL", 'mod_note' => "VARCHAR(160) NULL"],
@@ -114,7 +115,7 @@ function schema()
         'visits' => ['cols' => ['id' => $id, 'visitor_id' => $uid, 'visited_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_visit (visitor_id, visited_id)', 'KEY k_visited (visited_id, created_at)']],
         'favorites' => ['cols' => ['id' => $id, 'user_id' => $uid, 'fav_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_fav (user_id, fav_id)']],
         'follows' => ['cols' => ['id' => $id, 'follower_id' => $uid, 'followed_id' => $uid, 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_follow (follower_id, followed_id)', 'KEY k_followed (followed_id)']],
-        'lives' => ['cols' => ['id' => $id, 'host_id' => $uid, 'title' => "VARCHAR(80) NOT NULL DEFAULT ''", 'status' => "VARCHAR(10) NOT NULL DEFAULT 'live'", 'started_at' => $ts,
+        'lives' => ['cols' => ['id' => $id, 'host_id' => $uid, 'title' => "VARCHAR(80) NOT NULL DEFAULT ''", 'gift_coins' => "INT NOT NULL DEFAULT 0", 'status' => "VARCHAR(10) NOT NULL DEFAULT 'live'", 'started_at' => $ts,
             'beat_at' => "DATETIME NULL", 'ended_at' => "DATETIME NULL", 'end_reason' => "VARCHAR(20) NULL", 'peak' => "INT UNSIGNED NOT NULL DEFAULT 0", 'hearts' => "INT UNSIGNED NOT NULL DEFAULT 0",
             'mode' => "VARCHAR(8) NOT NULL DEFAULT 'p2p'", 'viewers' => "INT UNSIGNED NOT NULL DEFAULT 0"],
             'idx' => ['KEY k_status (status, beat_at)', 'KEY k_host (host_id)']],
@@ -122,7 +123,7 @@ function schema()
             'idx' => ['UNIQUE KEY uq_lv (live_id, user_id)']],
         'live_signals' => ['cols' => ['id' => $id, 'live_id' => "INT UNSIGNED NOT NULL", 'from_id' => $uid, 'to_id' => $uid, 'kind' => "VARCHAR(10) NOT NULL", 'payload' => "MEDIUMTEXT NOT NULL", 'created_at' => $ts],
             'idx' => ['KEY k_to (live_id, to_id, id)']],
-        'live_comments' => ['cols' => ['id' => $id, 'live_id' => "INT UNSIGNED NOT NULL", 'user_id' => $uid, 'kind' => "VARCHAR(10) NOT NULL DEFAULT 'text'", 'body' => "VARCHAR(200) NOT NULL DEFAULT ''", 'created_at' => $ts],
+        'live_comments' => ['cols' => ['id' => $id, 'live_id' => "INT UNSIGNED NOT NULL", 'user_id' => $uid, 'kind' => "VARCHAR(10) NOT NULL DEFAULT 'text'", 'body' => "VARCHAR(200) NOT NULL DEFAULT ''", 'gift' => "VARCHAR(16) NULL", 'created_at' => $ts],
             'idx' => ['KEY k_live (live_id, id)']],
         'safety_hashes' => ['cols' => ['id' => $id, 'hash' => "CHAR(16) NOT NULL", 'category' => "VARCHAR(40) NOT NULL", 'note' => "VARCHAR(160) NULL", 'added_by' => "INT UNSIGNED NULL", 'created_at' => $ts], 'idx' => ['UNIQUE KEY uq_hash (hash)']],
         'sync_events' => ['cols' => ['id' => $id, 'user_id' => $uid, 'kind' => "VARCHAR(20) NOT NULL", 'created_at' => $ts], 'idx' => ['KEY k_user (user_id, id)', 'KEY k_time (created_at)']],
@@ -156,6 +157,11 @@ function schema()
         'app_errors' => ['cols' => ['id' => $id, 'hash' => "CHAR(40) NOT NULL", 'kind' => "VARCHAR(20) NOT NULL", 'message' => "VARCHAR(500) NOT NULL", 'stack' => "TEXT NULL",
             'app_version' => "VARCHAR(20) NULL", 'os' => "VARCHAR(40) NULL", 'device' => "VARCHAR(80) NULL", 'user_id' => "INT UNSIGNED NULL", 'count' => "INT NOT NULL DEFAULT 1",
             'first_seen' => $ts, 'last_seen' => "DATETIME NULL"], 'idx' => ['UNIQUE KEY uq_err (hash)', 'KEY k_err_last (last_seen)']],
+        'gifts' => ['cols' => ['id' => $id, 'from_id' => $uid, 'to_id' => "INT UNSIGNED NOT NULL", 'gift' => "VARCHAR(16) NOT NULL", 'coins' => "INT NOT NULL",
+            'points' => "INT NOT NULL", 'context' => "VARCHAR(8) NOT NULL", 'ref_id' => "INT UNSIGNED NOT NULL DEFAULT 0", 'created_at' => $ts],
+            'idx' => ['KEY k_gift_to (to_id, id)', 'KEY k_gift_from (from_id, id)', 'KEY k_gift_ctx (context, ref_id)', 'KEY k_gift_created (created_at)']],
+        'coin_log' => ['cols' => ['id' => $id, 'user_id' => $uid, 'kind' => "VARCHAR(12) NOT NULL", 'coins' => "INT NOT NULL DEFAULT 0", 'points' => "INT NOT NULL DEFAULT 0",
+            'ref' => "VARCHAR(80) NOT NULL DEFAULT ''", 'created_at' => $ts], 'idx' => ['KEY k_cl_user (user_id, id)', 'KEY k_cl_kind (kind, created_at)']],
         'duels' => ['cols' => ['id' => $id, 'a_id' => $uid, 'b_id' => $uid, 'qs' => "VARCHAR(60) NOT NULL", 'a_ans' => "VARCHAR(10) NULL", 'b_ans' => "VARCHAR(10) NULL",
             'created_at' => $ts, 'done_at' => "DATETIME NULL"], 'idx' => ['KEY k_duel_a (a_id, b_id)', 'KEY k_duel_b (b_id)']],
     ];
@@ -309,7 +315,7 @@ function lives_now($me, $limit = 30)
         FROM lives l JOIN users u ON u.id=l.host_id AND u.status='active'
         WHERE l.status='live' AND l.beat_at > NOW() - INTERVAL 30 SECOND
           AND l.host_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=$mid) AND l.host_id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id=$mid)
-        ORDER BY followed DESC, watching DESC, l.id DESC LIMIT " . (int)$limit);
+        ORDER BY followed DESC, (u.spotlight_until > NOW()) DESC, watching DESC, l.id DESC LIMIT " . (int)$limit);
 }
 
 function redirect($u) { header('Location: ' . $u); exit; }
@@ -700,7 +706,7 @@ function rt_queue($uid, $kind)
 function notify($uid, $type, $from = null, $data = '')
 {
     $sk = ['like' => 'likes', 'superlike' => 'likes', 'match' => 'matches', 'automatch' => 'matches', 'follow' => 'follow', 'visit' => 'likes',
-        'premium' => 'me', 'verified' => 'me', 'photo_approved' => 'me', 'photo_rejected' => 'me', 'purchase' => 'me', 'missed_call' => 'message', 'capsule' => 'message'];
+        'premium' => 'me', 'verified' => 'me', 'photo_approved' => 'me', 'photo_rejected' => 'me', 'purchase' => 'me', 'gift' => 'me', 'missed_call' => 'message', 'capsule' => 'message'];
     sync_bump($uid, 'notify'); if (isset($sk[$type])) sync_bump($uid, $sk[$type]);
 
     q("INSERT INTO notifications (user_id, type, from_id, data) VALUES (?,?,?,?)", [$uid, $type, $from, mb_substr((string)$data, 0, 255)]);
@@ -876,12 +882,124 @@ function shop_items()
 function shop_item_by_product($pid) { foreach (shop_items() as $it) if ($it['product_id'] === $pid) return $it; return null; }
 function shop_grant($uid, $key)
 {
+    if (strpos((string)$key, 'coins_') === 0) return coins_grant($uid, $key);
     $add = ['boost' => ['credit_boosts', 1], 'boost5' => ['credit_boosts', 5], 'supers' => ['credit_supers', 5], 'messages' => ['credit_messages', 20]];
     if ($key === 'verified') q("UPDATE users SET verify_paid=1 WHERE id=?", [$uid]);
     elseif (isset($add[$key])) q("UPDATE users SET {$add[$key][0]}={$add[$key][0]}+{$add[$key][1]} WHERE id=?", [$uid]);
     else return false;
     $items = shop_items();
     notify($uid, 'purchase', null, $items[$key]['name']);
+    return true;
+}
+/* ---------------- GIFTS ----------------
+ * Members buy coins in the app (Google Play) and send gifts during video calls and live streams.
+ * The receiver collects gift points (gift_share % of the coins, set in admin.php) and spends them on
+ * boosts, super likes, messages, Premium days and gift-only perks. Same code in api.php and index.php. */
+function gift_types()
+{
+    $def = ['rose' => ['🌹', 'Rose', 10], 'heart' => ['💖', 'Heart', 20], 'kiss' => ['💋', 'Kiss', 50], 'teddy' => ['🧸', 'Teddy bear', 100],
+        'ring' => ['💍', 'Ring', 300], 'crown' => ['👑', 'Crown', 500], 'diamond' => ['💎', 'Diamond', 1000], 'rocket' => ['🚀', 'Rocket', 2000]];
+    $cfg = json_decode((string)setting('gift_types', ''), true);
+    $out = [];
+    foreach ($def as $k => $v) {
+        $c = is_array($cfg) && isset($cfg[$k]) && is_array($cfg[$k]) ? $cfg[$k] : [];
+        $out[$k] = ['key' => $k, 'emoji' => $v[0], 'name' => (string)($c['name'] ?? $v[1]), 'coins' => max(1, (int)($c['coins'] ?? $v[2])), 'active' => !isset($c['active']) || (bool)$c['active']];
+    }
+    return $out;
+}
+/* Coin packs = consumable Google Play products (create them in Play Console with these product IDs). */
+function coin_packs()
+{
+    $def = ['coins_100' => ['zaventra_coins_100', 100, 0.99], 'coins_550' => ['zaventra_coins_550', 550, 4.99], 'coins_1200' => ['zaventra_coins_1200', 1200, 9.99], 'coins_3000' => ['zaventra_coins_3000', 3000, 19.99]];
+    $out = [];
+    foreach ($def as $k => $v) {
+        $coins = max(1, (int)setting('coin_amount_' . $k, (string)$v[1]));
+        $out[$k] = ['key' => $k, 'product_id' => (string)setting('coin_product_' . $k, $v[0]), 'coins' => $coins, 'name' => number_format($coins) . ' coins',
+            'price' => (float)setting('coin_price_' . $k, (string)$v[2]), 'currency' => setting('shop_currency', 'USD'), 'consumable' => true, 'icon' => 'coin', 'desc' => 'Coins to send gifts in video calls and live streams.'];
+    }
+    return $out;
+}
+function coin_pack_by_product($pid) { foreach (coin_packs() as $p) if ($p['product_id'] === $pid) return $p; return null; }
+function gift_rewards()
+{
+    $def = [
+        'boost' => ['⚡', '1 Profile Boost', 150, 'Be shown first for 30 minutes.'],
+        'supers' => ['⭐', '5 Super Likes', 200, 'Stand out with a star.'],
+        'messages' => ['💬', '20 extra messages', 150, 'Keep chatting without a subscription.'],
+        'premium7' => ['👑', '7 days of Premium', 1000, 'Everything in Premium for a week.'],
+        'premium30' => ['👑', '30 days of Premium', 3000, 'Everything in Premium for a month.'],
+        'frame' => ['🖼️', 'Gift frame · 30 days', 500, 'A glowing golden frame around your photos.'],
+        'spotlight' => ['🔦', 'Top gifted spotlight · 24 hours', 400, 'Shown first in People, Discover and Live, marked “Top gifted”.'],
+        'highlight' => ['✨', 'Highlighted live comments · 7 days', 200, 'Your comments shine gold in every live stream.'],
+    ];
+    $out = [];
+    foreach ($def as $k => $v) $out[$k] = ['key' => $k, 'emoji' => $v[0], 'name' => $v[1], 'points' => max(1, (int)setting('gift_reward_' . $k, (string)$v[2])), 'desc' => $v[3],
+        'active' => setting('gift_reward_off_' . $k, '0') !== '1'];
+    return $out;
+}
+function gift_share() { return max(1, min(100, (int)setting('gift_share', '70'))); }
+/* Earned automatically from all gift points ever received. */
+function gift_badge($total)
+{
+    $t = (int)$total;
+    if ($t >= (int)setting('gift_badge_gold', '50000')) return 'gold';
+    if ($t >= (int)setting('gift_badge_silver', '10000')) return 'silver';
+    if ($t >= (int)setting('gift_badge_bronze', '1000')) return 'bronze';
+    return null;
+}
+function gift_until($v) { return !empty($v) && strtotime($v) > time(); }
+function gift_iso($v) { return $v ? (function_exists('iso') ? iso($v) : date('c', strtotime($v))) : null; }
+function wallet_json($u)
+{
+    return ['coins' => (int)($u['coins'] ?? 0), 'points' => (int)($u['gift_points'] ?? 0), 'points_total' => (int)($u['gift_points_total'] ?? 0),
+        'badge' => gift_badge($u['gift_points_total'] ?? 0), 'frame_until' => gift_until($u['frame_until'] ?? null) ? gift_iso($u['frame_until']) : null,
+        'spotlight_until' => gift_until($u['spotlight_until'] ?? null) ? gift_iso($u['spotlight_until']) : null, 'highlight_until' => gift_until($u['highlight_until'] ?? null) ? gift_iso($u['highlight_until']) : null];
+}
+function coin_log($uid, $kind, $coins, $points, $ref = '')
+{
+    q("INSERT INTO coin_log (user_id, kind, coins, points, ref) VALUES (?,?,?,?,?)", [(int)$uid, $kind, (int)$coins, (int)$points, mb_substr((string)$ref, 0, 80)]);
+}
+/* Spend gift points on a reward. Returns [ok, message]. */
+function gift_redeem($uid, $key)
+{
+    $all = gift_rewards();
+    $r = $all[$key] ?? null;
+    if (!$r || !$r['active']) return [false, 'This reward is not available.'];
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        if (!q("UPDATE users SET gift_points=gift_points-? WHERE id=? AND gift_points>=?", [$r['points'], $uid, $r['points']])->rowCount()) {
+            $pdo->rollBack();
+            return [false, 'You need ' . number_format($r['points']) . ' gift points for this.'];
+        }
+        $ext = function ($col, $interval) use ($uid) { q("UPDATE users SET $col=DATE_ADD(GREATEST(COALESCE($col, NOW()), NOW()), INTERVAL $interval) WHERE id=?", [$uid]); };
+        switch ($key) {
+            case 'boost': q("UPDATE users SET credit_boosts=credit_boosts+1 WHERE id=?", [$uid]); break;
+            case 'supers': q("UPDATE users SET credit_supers=credit_supers+5 WHERE id=?", [$uid]); break;
+            case 'messages': q("UPDATE users SET credit_messages=credit_messages+20 WHERE id=?", [$uid]); break;
+            case 'premium7': $ext('premium_until', '7 DAY'); break;
+            case 'premium30': $ext('premium_until', '30 DAY'); break;
+            case 'frame': $ext('frame_until', '30 DAY'); break;
+            case 'spotlight': $ext('spotlight_until', '24 HOUR'); break;
+            case 'highlight': $ext('highlight_until', '7 DAY'); break;
+        }
+        coin_log($uid, 'redeem', 0, -$r['points'], $key);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+    notify($uid, 'purchase', null, $r['name']);
+    return [true, $r['emoji'] . ' ' . $r['name'] . ' is yours!'];
+}
+/* Coins bought on Google Play (or approved by an admin). */
+function coins_grant($uid, $packKey, $ref = '')
+{
+    $p = coin_packs()[$packKey] ?? null;
+    if (!$p) return false;
+    q("UPDATE users SET coins=coins+? WHERE id=?", [$p['coins'], $uid]);
+    coin_log($uid, 'buy', $p['coins'], 0, $ref ?: $p['product_id']);
+    notify($uid, 'purchase', null, $p['name']);
     return true;
 }
 // Verification needs the Verified badge purchase (or Premium) unless the admin turns that off.
@@ -1815,6 +1933,12 @@ function act_buy_plan($u)
     redirect('?page=premium');
 }
 
+function act_gift_redeem($u)
+{
+    list($ok, $msg) = gift_redeem((int)$u['id'], preg_replace('/[^a-z0-9]/', '', (string)($_POST['reward'] ?? '')));
+    flash($msg, $ok ? 'success' : 'error');
+    redirect('?page=gifts');
+}
 function act_buy_item($u)
 {
     $items = shop_items(); $it = $items[(string)($_POST['item'] ?? '')] ?? null;
@@ -2022,7 +2146,7 @@ if ($page === 'logout') {
     redirect('?page=home');
 }
 $PUBLIC = ['home', 'login', 'register', 'forgot', 'reset', 'terms', 'privacy', 'safety', 'child_safety', 'google_finish'];
-$PRIVATE = ['people', 'discover', 'search', 'profile', 'follows', 'edit', 'matches', 'messages', 'chat', 'likes', 'notifications', 'premium', 'settings', 'admin', 'duel', 'live', 'golive'];
+$PRIVATE = ['people', 'discover', 'search', 'profile', 'follows', 'edit', 'matches', 'messages', 'chat', 'likes', 'notifications', 'premium', 'settings', 'admin', 'duel', 'live', 'golive', 'gifts'];
 if ($page === '') $page = me() ? 'people' : 'home';
 if (me() && in_array($page, ['home', 'login', 'register', 'forgot', 'google_finish'], true)) redirect('?page=people');
 if (in_array($page, $PRIVATE, true)) { require_login(); if ($page === 'admin' && !is_admin()) redirect('?page=people'); }
@@ -2083,6 +2207,7 @@ function layout_top($title, $active = '')
             <a href="?page=likes&tab=visitors"><i class="fa-regular fa-eye"></i> Profile visitors</a>
             <a href="?page=likes&tab=favorites"><i class="fa-regular fa-bookmark"></i> Favorites</a>
             <a href="?page=premium"><i class="fa-solid fa-crown"></i> Premium</a>
+            <a href="?page=gifts"><i class="fa-solid fa-gift"></i> Gifts<?php $gp = (int)($u['gift_points'] ?? 0); echo $gp ? ' <small class="muted">🎁 ' . number_format($gp) . '</small>' : ''; ?></a>
             <a href="?page=settings"><i class="fa-solid fa-gear"></i> Settings & privacy</a>
             <a href="?page=safety"><i class="fa-solid fa-shield-heart"></i> Safety tips</a>
             <?php if ($u['role'] === 'admin'): ?><hr><a href="?page=admin"><i class="fa-solid fa-gauge-high"></i> Admin panel</a><?php endif; ?>
@@ -2253,7 +2378,7 @@ function user_card($c, $me, $extra = '', $blur = false, $actions = false)
     <div class="ucard<?= $blur ? ' blur' : '' ?><?= $actions ? ' has-actions' : '' ?>">
       <a href="<?= $href ?>" class="ucard-img" style="background-image:url('<?= e($img) ?>')">
         <?php if (!$blur && online($c)): ?><span class="dot-on" title="Online now"></span><?php endif; ?>
-        <?php if (!$blur && !empty($c['boost_until']) && strtotime($c['boost_until']) > time()): ?><span class="ucard-tag"><i class="fa-solid fa-bolt"></i></span><?php endif; ?>
+        <?php if (!$blur && gift_until($c['spotlight_until'] ?? null)): ?><span class="ucard-tag gift" title="Top gifted">🎁</span><?php elseif (!$blur && !empty($c['boost_until']) && strtotime($c['boost_until']) > time()): ?><span class="ucard-tag"><i class="fa-solid fa-bolt"></i></span><?php endif; ?>
         <div class="ucard-meta">
           <?php if ($blur): ?><b>Someone special</b><small><i class="fa-solid fa-lock"></i> Premium to reveal</small>
           <?php else: ?>
@@ -2484,12 +2609,12 @@ function page_people()
     if ($tab !== 'nearby' || $hasLoc) {
         if ($tab === 'foryou') {
             $pool = rows("SELECT u.* FROM users u WHERE $w ORDER BY u.last_active DESC LIMIT 600", $p);
-            foreach ($pool as $k => $r) $pool[$k]['_rank'] = compat($me, $r, dist_km($me, $r)) + (!empty($r['boost_until']) && strtotime($r['boost_until']) > time() ? 25 : 0) + ($r['photo'] ? 0 : -15);
+            foreach ($pool as $k => $r) $pool[$k]['_rank'] = compat($me, $r, dist_km($me, $r)) + (gift_until($r['boost_until'] ?? null) || gift_until($r['spotlight_until'] ?? null) ? 25 : 0) + ($r['photo'] ? 0 : -15);
             usort($pool, function ($a, $b) { return $b['_rank'] <=> $a['_rank'] ?: strcmp((string)$b['last_active'], (string)$a['last_active']); });
             $total = count($pool); $list = array_slice($pool, $off, $per);
         } else {
             $total = (int)val("SELECT COUNT(*) FROM users u WHERE $w", $p);
-            $order = $tab === 'nearby' ? "$dsql ASC" : ($tab === 'new' ? "u.created_at DESC" : "(u.boost_until > NOW()) DESC, (u.photo IS NOT NULL) DESC, u.last_active DESC");
+            $order = $tab === 'nearby' ? "$dsql ASC" : ($tab === 'new' ? "u.created_at DESC" : "(u.boost_until > NOW() OR u.spotlight_until > NOW()) DESC, (u.photo IS NOT NULL) DESC, u.last_active DESC");
             $list = rows("SELECT u.* FROM users u WHERE $w ORDER BY $order LIMIT $per OFFSET $off", $p);
         }
     }
@@ -2694,7 +2819,7 @@ function page_discover()
         . " AND TIMESTAMPDIFF(YEAR, u.dob, CURDATE()) BETWEEN " . (int)$me['pref_age_min'] . " AND " . (int)$me['pref_age_max']
         . " AND u.id NOT IN (SELECT to_id FROM likes WHERE from_id=$id)"
         . ($me['pref_country'] ? " AND u.country=" . db()->quote($me['pref_country']) : '')
-        . " ORDER BY (u.boost_until > NOW()) DESC, (u.id IN (SELECT from_id FROM likes WHERE to_id=$id AND type='super')) DESC, (u.photo IS NOT NULL) DESC, u.last_active DESC LIMIT 30";
+        . " ORDER BY (u.boost_until > NOW() OR u.spotlight_until > NOW()) DESC, (u.id IN (SELECT from_id FROM likes WHERE to_id=$id AND type='super')) DESC, (u.photo IS NOT NULL) DESC, u.last_active DESC LIMIT 30";
     $cands = rows($sql);
     $prem = premium($me);
     $left = $prem ? -1 : max(0, (int)setting('free_daily_likes', 25) - likes_today($id));
@@ -2797,7 +2922,7 @@ function page_search()
     if ($f['online']) $w .= " AND u.last_active > NOW() - INTERVAL 5 MINUTE";
     if ($f['photo']) $w .= " AND u.photo IS NOT NULL";
     if ($f['verified']) $w .= " AND u.is_verified=1";
-    $order = "(u.boost_until > NOW()) DESC, u.last_active DESC";
+    $order = "(u.boost_until > NOW() OR u.spotlight_until > NOW()) DESC, u.last_active DESC";
     if ($f['sort'] === 'new') $order = "u.created_at DESC";
     if ($f['sort'] === 'distance' && $me['lat'] !== null) $order = "(u.lat IS NULL), POW(u.lat-" . (float)$me['lat'] . ",2)+POW((u.lng-" . (float)$me['lng'] . ")*COS(RADIANS(" . (float)$me['lat'] . ")),2) ASC";
     $total = (int)val("SELECT COUNT(*) FROM users u WHERE $w", $p);
@@ -2835,6 +2960,71 @@ function page_search()
     layout_bottom('search');
 }
 
+/* Gift star badge and "Top gifted" tag for a member (profile pages). */
+function gift_tags_html($u)
+{
+    $b = gift_badge($u['gift_points_total'] ?? 0);
+    $out = '';
+    if ($b) $out .= '<span class="gift-badge ' . $b . '">' . ['gold' => '🥇 Gold', 'silver' => '🥈 Silver', 'bronze' => '🥉 Bronze'][$b] . ' gift star</span>';
+    if (gift_until($u['spotlight_until'] ?? null)) $out .= '<span class="gift-badge spot">🎁 Top gifted</span>';
+    return $out === '' ? '' : '<p class="gift-tags">' . $out . '</p>';
+}
+function page_gifts()
+{
+    $u = me();
+    $w = wallet_json($u);
+    $rewards = array_filter(gift_rewards(), function ($r) { return $r['active']; });
+    $hist = rows("SELECT * FROM coin_log WHERE user_id=? ORDER BY id DESC LIMIT 40", [$u['id']]);
+    $types = gift_types(); $ids = [];
+    foreach ($hist as $h) if (preg_match('/^[a-z]+:(\d+)$/', $h['ref'], $m)) $ids[] = (int)$m[1];
+    $names = $ids ? array_column(rows("SELECT id, name FROM users WHERE id IN (" . implode(',', array_unique($ids)) . ")"), 'name', 'id') : [];
+    $recv = rows("SELECT g.gift, COUNT(*) n FROM gifts g WHERE g.to_id=? GROUP BY g.gift ORDER BY n DESC", [$u['id']]);
+    $bz = ['bronze' => (int)setting('gift_badge_bronze', '1000'), 'silver' => (int)setting('gift_badge_silver', '10000'), 'gold' => (int)setting('gift_badge_gold', '50000')];
+    $next = null; foreach ($bz as $k => $v) if ($w['points_total'] < $v) { $next = [$k, $v]; break; }
+    $until = function ($v) { return $v ? date('j M, H:i', strtotime($v)) : ''; };
+    layout_top('Gifts'); ?>
+<main class="container page gifts-page">
+  <div class="page-head"><div><h1><i class="fa-solid fa-gift"></i> Gifts</h1><p class="muted">Gifts you receive in video calls and live streams give you points. Use them for boosts, Premium days and more.</p></div></div>
+  <div class="gift-wallet">
+    <div><b>🎁 <?= number_format($w['points']) ?></b><span>Gift points to use</span></div>
+    <div><b>🪙 <?= number_format($w['coins']) ?></b><span>Coins to send gifts</span></div>
+    <div class="gw-badge"><?php if ($w['badge']): ?><span class="gift-badge <?= e($w['badge']) ?>"><?= ['gold' => '🥇 Gold', 'silver' => '🥈 Silver', 'bronze' => '🥉 Bronze'][$w['badge']] ?> gift star</span><?php endif; ?>
+      <?php if ($next): ?><small><?= number_format($next[1] - $w['points_total']) ?> more points for the <?= ucfirst($next[0]) ?> gift star</small><i class="gw-bar"><em style="width:<?= min(100, round(100 * $w['points_total'] / max(1, $next[1]))) ?>%"></em></i><?php endif; ?></div>
+  </div>
+  <?php if ($w['frame_until'] || $w['spotlight_until'] || $w['highlight_until']): ?><p class="gift-tags">
+    <?= $w['frame_until'] ? '<span class="gift-badge">🖼️ Gift frame · until ' . e($until($w['frame_until'])) . '</span>' : '' ?>
+    <?= $w['spotlight_until'] ? '<span class="gift-badge spot">🔦 Top gifted · until ' . e($until($w['spotlight_until'])) . '</span>' : '' ?>
+    <?= $w['highlight_until'] ? '<span class="gift-badge">✨ Highlighted comments · until ' . e($until($w['highlight_until'])) . '</span>' : '' ?></p><?php endif; ?>
+  <h2 class="gift-h">Use your gift points</h2>
+  <div class="gift-rewards">
+    <?php foreach ($rewards as $r): $can = $w['points'] >= $r['points']; ?>
+      <form method="post" class="gift-reward card" onsubmit="return confirm('Use <?= (int)$r['points'] ?> gift points for <?= e(addslashes($r['name'])) ?>?')"><?= csrf_field() ?><input type="hidden" name="action" value="gift_redeem"><input type="hidden" name="reward" value="<?= e($r['key']) ?>">
+        <span class="gr-e"><?= $r['emoji'] ?></span><div><b><?= e($r['name']) ?></b><small class="muted"><?= e($r['desc']) ?></small></div>
+        <button class="btn <?= $can ? 'btn-primary' : 'btn-ghost' ?>"<?= $can ? '' : ' disabled title="Not enough gift points yet"' ?>>🎁 <?= number_format($r['points']) ?></button></form>
+    <?php endforeach; ?>
+  </div>
+  <div class="card gift-app"><i class="fa-brands fa-google-play"></i><div><b>Sending gifts happens in the ZAVENTRA app</b><p class="muted">Buy coins with Google Play in the app, then tap the gift button during a video call or a live stream. Your coins and points are the same on the app and the website.</p></div></div>
+  <div class="g2x">
+    <div class="card"><h3>Gifts you received</h3>
+      <?php if (!$recv) echo '<p class="muted">None yet. Go live or call your matches!</p>'; ?>
+      <div class="gift-recv"><?php foreach ($recv as $r): $t = $types[$r['gift']] ?? null; if (!$t) continue; ?><span title="<?= e($t['name']) ?>"><?= $t['emoji'] ?><b>×<?= (int)$r['n'] ?></b></span><?php endforeach; ?></div>
+    </div>
+    <div class="card"><h3>History</h3>
+      <?php if (!$hist) echo '<p class="muted">Nothing yet. Gifts you send and receive appear here.</p>';
+      foreach ($hist as $h):
+        $who = ''; $gt = null;
+        if (preg_match('/^([a-z]+):(\d+)$/', $h['ref'], $m)) { $gt = $types[$m[1]] ?? null; $who = $names[(int)$m[2]] ?? 'a member'; }
+        $txt = $h['kind'] === 'buy' ? 'Bought ' . number_format($h['coins']) . ' coins' : ($h['kind'] === 'gift_sent' ? 'Sent ' . ($gt ? $gt['emoji'] . ' ' . $gt['name'] : 'a gift') . ' to ' . $who
+            : ($h['kind'] === 'gift_recv' ? $who . ' sent you ' . ($gt ? $gt['emoji'] . ' ' . $gt['name'] : 'a gift') : ($h['kind'] === 'redeem' ? (($rw = gift_rewards()[$h['ref']] ?? null) ? $rw['emoji'] . ' ' . $rw['name'] : 'Reward') : 'Adjusted by ' . site())));
+        $amt = trim(($h['coins'] ? ($h['coins'] > 0 ? '+' : '') . number_format($h['coins']) . ' 🪙 ' : '') . ($h['points'] ? ($h['points'] > 0 ? '+' : '') . number_format($h['points']) . ' 🎁' : '')); ?>
+        <div class="gift-line"><span><?= e($txt) ?><small class="muted"><?= e(ago($h['created_at'])) ?></small></span><b class="<?= $h['coins'] + $h['points'] >= 0 ? 'pos' : '' ?>"><?= e($amt) ?></b></div>
+      <?php endforeach; ?>
+    </div>
+  </div>
+  <p class="muted small center">Coins and gift points have no cash value and cannot be exchanged for money.</p>
+</main>
+<?php layout_bottom();
+}
 function page_profile()
 {
     $me = me(); $uid = (int)($_GET['id'] ?? $me['id']);
@@ -2882,7 +3072,7 @@ function page_profile()
 <main class="container page">
   <div class="profile-grid">
     <section class="gallery card nopad">
-      <div class="g-main" id="gMain" style="background-image:url('<?= e(avatar($u)) ?>')">
+      <div class="g-main<?= gift_until($u['frame_until'] ?? null) ? ' gift-frame' : '' ?>" id="gMain" style="background-image:url('<?= e(avatar($u)) ?>')">
         <?php if (online($u)): ?><span class="g-online"><i class="fa-solid fa-circle"></i> Online now</span><?php endif; ?>
       </div>
       <?php if (count($photos) > 1): ?><div class="g-thumbs"><?php foreach ($photos as $i => $ph): ?><button class="g-thumb<?= $i === 0 ? ' active' : '' ?>" data-src="<?= e(photo_src($u, $ph['filename'])) ?>" style="background-image:url('<?= e(photo_src($u, $ph['filename'])) ?>')"></button><?php endforeach; ?></div><?php endif; ?>
@@ -2892,6 +3082,7 @@ function page_profile()
         <div class="p-head">
           <div>
             <h1><?= e($u['name']) ?><?= ($a && (!$u['hide_age'] || $self)) ? ', ' . $a : '' ?> <?= $u['is_verified'] ? '<i class="fa-solid fa-circle-check verified" title="Verified"></i>' : '' ?> <?= premium($u) ? '<span class="premium-badge">PREMIUM</span>' : '' ?></h1>
+            <?= gift_tags_html($u) ?>
             <p class="muted"><i class="fa-solid fa-location-dot"></i> <?= e(trim(($u['city'] ? $u['city'] . ', ' : '') . $u['country'])) ?><?= $d !== null && !$self ? ' · ' . $d . ' km away' : '' ?> · <?= e(last_seen($u)) ?></p>
             <?php if ($u['headline']): ?><p class="p-headline">“<?= e($u['headline']) ?>”</p><?php endif; ?>
             <div class="p-stats">
@@ -3241,7 +3432,7 @@ function page_live()
     <button type="button" class="lv-sound" hidden><i class="fa-solid fa-volume-high"></i> Tap for sound</button>
     <div class="lv-feed" id="lvFeed"></div>
     <div class="lv-hearts" id="lvHearts"></div>
-    <form class="lv-box" id="lvBox" autocomplete="off"><input maxlength="200" placeholder="Say something…"><button class="lv-send" title="Send"><i class="fa-solid fa-paper-plane"></i></button><button type="button" class="lv-heart" title="Send a heart"><i class="fa-solid fa-heart"></i></button></form>
+    <form class="lv-box" id="lvBox" autocomplete="off"><input maxlength="200" placeholder="Say something…"><button class="lv-send" title="Send"><i class="fa-solid fa-paper-plane"></i></button><button type="button" class="lv-gift" title="Send a gift"><i class="fa-solid fa-gift"></i></button><button type="button" class="lv-heart" title="Send a heart"><i class="fa-solid fa-heart"></i></button></form>
     <div class="lv-end"<?= $on ? ' hidden' : '' ?>><i class="fa-solid fa-tower-broadcast"></i><h3><?= $on ? '' : 'This live has ended.' ?></h3>
       <a class="btn btn-primary" href="?page=profile&id=<?= (int)$h['id'] ?>">See <?= e($h['name']) ?>’s profile</a><a class="btn btn-ghost" href="?page=live">More lives</a></div>
   </div>
@@ -3422,6 +3613,7 @@ function page_notifications()
             'duel' => ['fa-bolt', 'pink', "⚔️ $who challenged you to This or That. Play it in the ZAVENTRA app!", '?page=chat&id=' . (int)$n['from_id']],
             'duel_done' => ['fa-bolt', 'pink', "⚔️ Your This or That results with $who are ready in the ZAVENTRA app.", '?page=chat&id=' . (int)$n['from_id']],
             'purchase' => ['fa-bag-shopping', 'gold', '✅ Your purchase is ready: ' . e($n['data']) . '.', '?page=premium#extras'],
+            'gift' => ['fa-gift', 'pink', '🎁 ' . $who . ' sent you ' . e($n['data']) . '!', '?page=gifts'],
             'follow' => ['fa-user-plus', 'pink', "$who started following you 👋", '?page=profile&id=' . (int)$n['from_id']],
         ];
         $m = $map[$n['type']] ?? ['fa-bell', 'violet', e($n['data'] ?: 'Notification'), '#'];
@@ -4537,6 +4729,26 @@ html[data-theme=dark] .tag,html[data-glow] .tag{background:rgba(255,77,148,.14);
 .lv-box input::placeholder{color:rgba(255,255,255,.7)}
 .lv-box button{width:44px;height:44px;flex:none;border:0;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;font-size:17px;cursor:pointer}
 .lv-box .lv-heart{background:linear-gradient(135deg,#ff4d94,#e11d74)}
+.lv-box .lv-gift{background:linear-gradient(135deg,#fbbf24,#f59e0b)}
+.lv-c.gift{background:linear-gradient(90deg,rgba(255,77,148,.9),rgba(124,58,237,.9))!important;box-shadow:0 0 14px rgba(255,77,148,.45);font-weight:700}
+.lv-c.hl{background:rgba(183,121,31,.45)!important;border:1px solid #ffc94d}.lv-c.hl b{color:#ffe08a!important}
+.zgift{position:fixed;inset:0;z-index:9999;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px}
+.zgift .zg-e{font-size:110px;filter:drop-shadow(0 0 40px rgba(255,77,148,.7));animation:zgPop 2.6s cubic-bezier(.2,1.4,.4,1) forwards}
+.zgift .zg-t{background:linear-gradient(90deg,#ff4d94,#e11d74,#7c3aed);color:#fff;font-weight:800;padding:10px 18px;border-radius:30px;box-shadow:0 8px 24px rgba(0,0,0,.25);animation:zgIn 2.6s ease forwards;max-width:90vw;text-align:center}
+@keyframes zgPop{0%{transform:scale(.2);opacity:0}15%{transform:scale(1.25);opacity:1}30%{transform:scale(1)}70%{transform:translateY(0);opacity:1}100%{transform:translateY(-38vh) scale(.8);opacity:0}}
+@keyframes zgIn{0%{transform:translateX(-60vw);opacity:0}12%{transform:none;opacity:1}80%{opacity:1}100%{opacity:0}}
+.g-main.gift-frame{box-shadow:inset 0 0 0 5px #ffc94d,0 0 26px rgba(255,176,32,.55)}
+.gift-tags{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.gift-badge{display:inline-block;font-size:12.5px;font-weight:800;padding:4px 10px;border-radius:20px;background:#fdf2d0;color:#7a4f00}
+.gift-badge.gold{background:#fde68a;color:#78350f}.gift-badge.silver{background:#e5e7eb;color:#374151}.gift-badge.bronze{background:#fed7aa;color:#7c2d12}.gift-badge.spot{background:linear-gradient(90deg,#ff4d94,#7c3aed);color:#fff}
+.ucard-tag.gift{background:linear-gradient(135deg,#ff4d94,#7c3aed);font-size:13px}
+.gift-wallet{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:14px;padding:20px;border-radius:22px;background:linear-gradient(135deg,#ff4d94,#e11d74 45%,#7c3aed);color:#fff;margin-bottom:14px}
+.gift-wallet b{display:block;font-size:28px;font-weight:900}.gift-wallet span{opacity:.85;font-size:13px;font-weight:600}.gw-badge small{display:block;opacity:.9;margin:6px 0 5px}.gw-bar{display:block;height:7px;border-radius:7px;background:rgba(255,255,255,.3);overflow:hidden}.gw-bar em{display:block;height:100%;background:#fff}
+.gift-h{font-size:19px;margin:20px 0 10px}.gift-rewards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.gift-reward{display:flex;align-items:center;gap:12px;margin:0!important}.gift-reward .gr-e{font-size:32px}.gift-reward>div{flex:1;min-width:0}.gift-reward small{display:block}.gift-reward .btn{white-space:nowrap}
+.gift-app{display:flex;gap:14px;align-items:flex-start;margin:16px 0}.gift-app>i{font-size:28px;color:#16a34a}.g2x{display:grid;grid-template-columns:1fr 1.4fr;gap:14px}
+.gift-recv{display:flex;flex-wrap:wrap;gap:10px}.gift-recv span{font-size:30px}.gift-recv b{font-size:13px;margin-left:2px}
+.gift-line{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px dashed var(--line)}.gift-line small{display:block}.gift-line b{white-space:nowrap}.gift-line b.pos{color:#16a34a}
+@media(max-width:760px){.gift-wallet{grid-template-columns:1fr 1fr}.gw-badge{grid-column:1/-1}.g2x{grid-template-columns:1fr}}
 .lv-hearts{position:absolute;right:14px;bottom:70px;width:44px;height:55%;pointer-events:none;z-index:3}
 .lv-hearts i{position:absolute;bottom:0;left:10px;color:#ff4d94;font-size:22px;animation:zheart 2.2s ease-out forwards}
 @keyframes zheart{0%{transform:translate(0,0) scale(.6);opacity:1}100%{transform:translate(var(--dx,-10px),-260px) scale(1.25);opacity:0}}
@@ -4926,6 +5138,7 @@ async function onSignal(c, kind, payload){
       if (c.remoteSet && pc){ try { await pc.addIceCandidate(cand); } catch (e) {} } else c.pending.push(cand);
     } else if (kind === 'cam'){ c.peerCamOff = p.on === false; cRender(); }
     else if (kind === 'mute'){ c.peerMuted = p.on === true; cRender(); }
+    else if (kind === 'gift'){ giftBurst(p.emoji, (p.from_name || 'They') + ' sent you ' + (p.emoji || '') + ' ' + (p.name || 'a gift')); if (p.points) say('+' + p.points + ' gift points 🎁 — use them in Gifts'); }
     else if (kind === 'bye'){ finish(p.reason === 'nudity' ? 'Call ended for safety: nudity or sexual content was detected.' : (c.phase === 'active' ? 'Call ended' : 'Call cancelled')); }
   } catch (e) {}
 }
@@ -5015,16 +5228,34 @@ window.ZCall = {start: startCall, state: () => C};
 /* =====================================================================
  *  LIVE — shared bits
  * ===================================================================== */
-function feedAdd(S, c){
+function feedAdd(S, c, anim){
   if (!c || (c.id && S.seen.has(c.id))) return;
   if (c.id) S.seen.add(c.id);
   if (c.kind === 'heart') return;
+  const gift = c.kind === 'gift' && c.gift;
+  if (gift && anim !== false) giftBurst(c.gift.emoji, c.name + ' sent ' + c.gift.emoji + ' ' + c.gift.name);
   const d = document.createElement('div');
-  d.className = 'lv-c' + (c.kind === 'join' ? ' join' : '');
-  d.innerHTML = (c.photo ? '<img src="' + esc(c.photo) + '" alt="">' : '') + '<span><b>' + esc(c.name) + '</b>' + (c.kind === 'join' ? 'joined 👋' : esc(c.body)) + '</span>';
+  d.className = 'lv-c' + (c.kind === 'join' ? ' join' : '') + (gift ? ' gift' : '') + (c.highlight ? ' hl' : '');
+  const text = gift ? 'sent ' + c.gift.emoji + ' ' + c.gift.name : (c.kind === 'join' ? 'joined 👋' : c.body);
+  d.innerHTML = (c.photo ? '<img src="' + esc(c.photo) + '" alt="">' : '') + '<span><b>' + esc(c.name) + (BADGE[c.badge] ? ' ' + BADGE[c.badge] : '') + '</b>' + esc(text) + '</span>';
   S.feed.appendChild(d);
   while (S.feed.children.length > 40) S.feed.removeChild(S.feed.firstChild);
 }
+/* A big gift that pops up and floats away, with "Amina sent 🌹 Rose" (one after another). */
+const giftQ = []; let giftBusy = false;
+function giftBurst(emoji, text){
+  giftQ.push([emoji || '🎁', text || '']); if (giftQ.length > 6) giftQ.shift();
+  if (!giftBusy) giftNext();
+}
+function giftNext(){
+  const g = giftQ.shift(); if (!g){ giftBusy = false; return; }
+  giftBusy = true;
+  const d = document.createElement('div'); d.className = 'zgift';
+  d.innerHTML = '<div class="zg-e">' + esc(g[0]) + '</div><div class="zg-t">' + esc(g[1]) + '</div>';
+  document.body.appendChild(d);
+  setTimeout(() => { d.remove(); giftNext(); }, 2600);
+}
+const BADGE = {gold: '🥇', silver: '🥈', bronze: '🥉'};
 function floatHeart(box){ if (!box) return; const i = document.createElement('i'); i.className = 'fa-solid fa-heart'; i.style.setProperty('--dx', (Math.random() * 40 - 30) + 'px'); box.appendChild(i); setTimeout(() => i.remove(), 2300); }
 function setText(root, key, v){ const el = $('[data-lv=' + key + ']', root); if (el) el.textContent = v; }
 
@@ -5062,7 +5293,7 @@ async function liveWatch(st){
   let r;
   try { r = await api('live/join', {id: id}); }
   catch (e) { return end(e.code === 'live_full' ? e.message : (e.code === 'network' ? e.message : 'This live has ended.')); }
-  (r.comments || []).forEach(c => { S.cafter = Math.max(S.cafter, c.id); feedAdd(S, c); });
+  (r.comments || []).forEach(c => { S.cafter = Math.max(S.cafter, c.id); feedAdd(S, c, false); });
   S.viewers = r.live.viewers; S.hearts = r.live.hearts; stats();
   if (r.lk){
     // live video server: picture, comments and counts all come through the room
@@ -5153,6 +5384,7 @@ async function liveWatch(st){
     try { const x = await api('live/comment', {id: id, body: t}); feedAdd(S, x.comment); }
     catch (er) { if (er.code !== 'slow') inp.value = t; say(er.message); }
   });
+  const gb = $('.lv-gift', box); if (gb) gb.addEventListener('click', () => say('Send gifts from the ZAVENTRA app — open this live there. Gifts you receive can be used here under Gifts.'));
   $('.lv-heart', box).addEventListener('click', () => {
     if (S.ended) return;
     S.hearts++; stats(); floatHeart($('#lvHearts', st));

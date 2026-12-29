@@ -28,6 +28,7 @@ import 'call_history_screen.dart';
 import 'language_screen.dart';
 import '../core/i18n.dart';
 import 'shop_screen.dart';
+import 'wallet_screen.dart';
 
 class MeScreen extends StatelessWidget {
   const MeScreen({super.key});
@@ -118,6 +119,7 @@ class MeScreen extends StatelessWidget {
             ),
           _tile(context, Icons.science_rounded, tr('Values DNA'), dnaDone == 0 ? tr('Take the 1-minute quiz to unlock match %') : trf('{0} of {1} answered', [dnaDone, s.dnaQuestions.isEmpty ? 12 : s.dnaQuestions.length]),
               () => push(context, DnaScreen())),
+          _tile(context, Icons.card_giftcard_rounded, tr('Gifts & coins'), _walletLine(s), () => push(context, const WalletScreen()), color: ZColors.brand),
           _tile(context, Icons.shopping_bag_rounded, tr('Extras'), tr('Verified badge, Boosts, Super Likes and message packs'), () => push(context, ShopScreen()), color: ZColors.violet),
           _tile(context, Icons.bolt_rounded, tr('Daily Spark'), tr('Answer today’s question and see everyone else’s'), () => push(context, SparkScreen()), color: ZColors.gold),
           _tile(context, Icons.workspace_premium_rounded, tr('Premium'),
@@ -155,6 +157,12 @@ class MeScreen extends StatelessWidget {
     } on ApiException catch (e) {
       if (context.mounted) showSnack(context, e.message, error: true);
     }
+  }
+
+  String _walletLine(AppState s) {
+    final w = asMap(s.user?['wallet']);
+    final coins = asInt(w['coins']) ?? 0, pts = asInt(w['points']) ?? 0;
+    return coins == 0 && pts == 0 ? tr('Send gifts in calls and lives, use the gifts you receive') : trf('🪙 {0} coins · 🎁 {1} gift points', [coins, pts]);
   }
 
   Widget _tile(BuildContext context, IconData icon, String title, String sub, VoidCallback? onTap, {Color color = ZColors.brand}) {

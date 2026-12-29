@@ -77,6 +77,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         return Icons.person_add_alt_1_rounded;
       case 'missed_call':
         return Icons.phone_missed_rounded;
+      case 'gift':
+        return Icons.card_giftcard_rounded;
       default:
         return Icons.notifications_rounded;
     }

@@ -8,6 +8,7 @@ import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/gifts_ui.dart';
 import '../ui/notif_bell.dart';
 import 'chat_screen.dart';
 import 'edit_profile_screen.dart';
@@ -510,7 +511,8 @@ class _SwipeCard extends StatelessWidget {
             top: 16,
             left: 16,
             child: Row(children: [
-              if (m.boosted) Padding(padding: EdgeInsets.only(right: 6), child: Pill(tr('⚡ Boosted'), color: Colors.white, bg: ZColors.gold.withValues(alpha: .9))),
+              if (m.spotlight) Padding(padding: EdgeInsets.only(right: 6), child: Pill(tr('🎁 Top gifted'), color: Colors.white, bg: ZColors.brand.withValues(alpha: .92)))
+              else if (m.boosted) Padding(padding: EdgeInsets.only(right: 6), child: Pill(tr('⚡ Boosted'), color: Colors.white, bg: ZColors.gold.withValues(alpha: .9))),
               if (m.online) Pill(tr('Online'), icon: Icons.circle, color: Colors.white, bg: Color(0xFF16A34A).withValues(alpha: .9), fontSize: 11.5),
             ]),
           ),
@@ -552,6 +554,7 @@ class _SwipeCard extends StatelessWidget {
               ],
             ]),
           ),
+          Positioned.fill(child: GiftFrame(on: m.giftFrame, radius: 30)),
         ]),
       ),
     );
