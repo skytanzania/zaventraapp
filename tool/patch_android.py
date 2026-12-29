@@ -81,6 +81,7 @@ def patch_activity():
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.Ringtone
@@ -96,6 +97,7 @@ import android.os.VibratorManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.security.MessageDigest
 
 class MainActivity : FlutterActivity() {
     private var ringtone: Ringtone? = null
@@ -198,7 +200,46 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        // zaventra/app: signingInfo = package + the certificate this copy is signed with (Google sign-in setup help).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "zaventra/app").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "signingInfo" -> result.success(signingInfo())
+                else -> result.notImplemented()
+            }
+        }
     }
+
+    // Google sign-in only works when this SHA-1 is in an Android OAuth client (package + SHA-1) in Google Cloud.
+    // Google Play re-signs apps with its own key, so the Play copy has a different SHA-1 than an APK.
+    private fun signingInfo(): Map<String, Any?> {
+        val out = HashMap<String, Any?>()
+        out["package"] = packageName
+        try {
+            val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val si = packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
+                if (si == null) null else if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES).signatures
+            }
+            val cert = sigs?.lastOrNull()?.toByteArray()
+            if (cert != null) {
+                out["sha1"] = fingerprint("SHA-1", cert)
+                out["sha256"] = fingerprint("SHA-256", cert)
+            }
+        } catch (e: Exception) {
+            out["error"] = e.toString()
+        }
+        try {
+            out["installer"] = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) packageManager.getInstallSourceInfo(packageName).installingPackageName
+            else @Suppress("DEPRECATION") packageManager.getInstallerPackageName(packageName)
+        } catch (e: Exception) {
+        }
+        return out
+    }
+
+    private fun fingerprint(alg: String, data: ByteArray): String =
+        MessageDigest.getInstance(alg).digest(data).joinToString(":") { "%02X".format(it) }
 
     override fun onDestroy() {
         stopRinging()
