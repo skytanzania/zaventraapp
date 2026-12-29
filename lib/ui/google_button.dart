@@ -57,7 +57,7 @@ class _GoogleSignInButtonState extends State<GoogleSignInButton> {
   Future<void> _setupDialog(GoogleSetupException e) {
     final a = e.app;
     final fromPlay = a['installer'] == 'com.android.vending';
-    final tech = 'Package: ${a['package'] ?? '?'}\nSHA-1: ${a['sha1'] ?? '?'}\nSHA-256: ${a['sha256'] ?? '?'}\nInstalled from: ${fromPlay ? 'Google Play' : (a['installer'] ?? 'APK file')}\nGoogle said: ${e.code} ${e.details}'.trim();
+    final tech = '${a.isEmpty ? 'Could not read the app certificate: ${GoogleAuth.lastError}\n' : ''}Package: ${a['package'] ?? '?'}\nSHA-1: ${a['sha1'] ?? '?'}\nSHA-256: ${a['sha256'] ?? '?'}\nInstalled from: ${fromPlay ? 'Google Play' : (a['installer'] ?? 'APK file')}\nGoogle said: ${e.code} ${e.details}'.trim();
     return showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
+import 'core/google_auth.dart';
 
 import 'core/app_state.dart';
 import 'core/i18n.dart';
@@ -22,6 +23,8 @@ Future<void> main() async {
   unawaited(Monitor.init());
   final state = AppState();
   runApp(ChangeNotifierProvider<AppState>.value(value: state, child: ZaventraApp()));
+  // One line in the phone's log: which certificate this copy is signed with (for Google sign-in setup).
+  GoogleAuth.appInfo().then((m) => print('ZAVENTRA signing ${m.isEmpty ? 'unavailable: ${GoogleAuth.lastError}' : m}'));
   state.init();
   // Test builds only (--dart-define=SMOKE=true): a heartbeat proves the app is still responsive.
   if (const bool.fromEnvironment('SMOKE')) {

@@ -25,11 +25,17 @@ class GoogleAuth {
   static const _ch = MethodChannel('zaventra/app');
 
   /// Package name, signing SHA-1/SHA-256 and who installed this copy (Play Store or a file).
+  static String lastError = '';
   static Future<Map<String, String>> appInfo() async {
     try {
-      final m = await _ch.invokeMapMethod<String, dynamic>('signingInfo');
-      return {for (final e in (m ?? {}).entries) if (e.value != null) e.key: '${e.value}'};
-    } catch (_) {
+      final m = await _ch.invokeMethod<Object?>('signingInfo');
+      if (m is! Map) {
+        lastError = 'signingInfo returned ${m.runtimeType}';
+        return {};
+      }
+      return {for (final e in m.entries) if (e.key != null && e.value != null) '${e.key}': '${e.value}'};
+    } catch (e) {
+      lastError = e.toString();
       return {};
     }
   }
@@ -39,7 +45,7 @@ class GoogleAuth {
     final from = app['installer'] == 'com.android.vending' ? 'Google Play' : (app['installer'] ?? 'an APK file');
     // Shows up in admin.php → System (Google sign-in) and App insights → errors, with the SHA-1 to add.
     Monitor.report('google_setup',
-        'Google sign-in setup: add SHA-1 ${app['sha1'] ?? '?'} for ${app['package'] ?? '?'} (installed from $from) to an Android OAuth client. Google said: $code ${details.trim()}',
+        'Google sign-in setup: add SHA-1 ${app['sha1'] ?? '? ($lastError)'} for ${app['package'] ?? '?'} (installed from $from) to an Android OAuth client. Google said: $code ${details.trim()}',
         null);
     await Monitor.flush();
     return GoogleSetupException(code, details, app);
