@@ -26,7 +26,7 @@ define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('UPLOAD_URL', 'uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 8);
-define('SCHEMA_REV', '2.10.0');
+define('SCHEMA_REV', '2.11.0');
 const AUTO_NUDITY_REASON = 'Nudity in a video call (auto-detected)';
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
 
@@ -146,6 +146,9 @@ function schema()
             'idx' => ['UNIQUE KEY uq_gp_token (token_hash)', 'KEY k_gp_user (user_id)']],
         'push_tokens' => ['cols' => ['id' => $id, 'user_id' => $uid, 'token' => "VARCHAR(255) NOT NULL", 'platform' => "VARCHAR(20) NULL", 'created_at' => $ts, 'updated_at' => "DATETIME NULL"],
             'idx' => ['UNIQUE KEY uq_push_token (token)', 'KEY k_push_user (user_id)']],
+        'evidence' => ['cols' => ['id' => $id, 'report_id' => "INT UNSIGNED NULL", 'user_id' => $uid, 'reporter_id' => $uid, 'source' => "VARCHAR(10) NOT NULL DEFAULT 'call'", 'ref_id' => "INT UNSIGNED NULL",
+            'kind' => "VARCHAR(40) NULL", 'score' => "DECIMAL(4,3) NULL", 'file' => "VARCHAR(40) NOT NULL", 'w' => "SMALLINT UNSIGNED NULL", 'h' => "SMALLINT UNSIGNED NULL", 'bytes' => "INT UNSIGNED NULL", 'created_at' => $ts],
+            'idx' => ['KEY k_ev_report (report_id)', 'KEY k_ev_user (user_id)']],
         'calls' => ['cols' => ['id' => $id, 'caller_id' => $uid, 'callee_id' => $uid, 'type' => "VARCHAR(5) NOT NULL DEFAULT 'voice'", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'ringing'",
             'created_at' => $ts, 'answered_at' => "DATETIME NULL", 'ended_at' => "DATETIME NULL", 'duration' => "INT NOT NULL DEFAULT 0", 'ended_by' => "INT UNSIGNED NULL"],
             'idx' => ['KEY k_call_callee (callee_id, status)', 'KEY k_call_caller (caller_id, status)', 'KEY k_call_created (created_at)']],
@@ -594,6 +597,114 @@ function mail_flush()
     if ($keep) mail_close();
 }
 
+/* ---------------- NUDITY SNAPSHOTS (evidence for admin review) ----------------
+ * When the on-device guard ends a video call or a live for nudity, the phone or browser that saw it sends up to
+ * 3 of the frames it flagged. Each one is re-saved as a small JPEG (anything else is dropped), encrypted with
+ * AES-256-GCM (the key is kept in the database) and stored OUTSIDE the website folder, so no web link can reach it.
+ * Only admins can open them, in admin.php (blurred until clicked; every view is logged). They are kept until an
+ * admin deletes them, or the member's account is deleted. Nothing is stored for calls or lives without a violation. */
+const EVIDENCE_MAX_SHOTS = 3;
+function evidence_dir($create = true)
+{
+    static $d = null;
+    if ($d !== null) return $d;
+    $c = [];
+    if (defined('EVIDENCE_DIR') && EVIDENCE_DIR !== '') $c[] = rtrim(EVIDENCE_DIR, '/') . '/';
+    $c[] = dirname(__DIR__) . '/zaventra_private/evidence/'; // e.g. /home/<user>/zaventra_private/evidence (not on the web)
+    $c[] = __DIR__ . '/zv_private/evidence/';                // fallback inside the site, blocked from the web
+    foreach ($c as $x) {
+        if (!@is_dir($x) && $create) @mkdir($x, 0700, true);
+        if (@is_dir($x) && @is_writable($x)) {
+            $deny = "# zv-private\n<IfModule mod_authz_core.c>\n  Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n  Order allow,deny\n  Deny from all\n</IfModule>\nOptions -Indexes\n";
+            foreach ([rtrim($x, '/'), dirname(rtrim($x, '/'))] as $p) if (!@is_file($p . '/.htaccess')) @file_put_contents($p . '/.htaccess', $deny);
+            if (!@is_file($x . 'index.html')) @file_put_contents($x . 'index.html', '');
+            return $d = $x;
+        }
+    }
+    return $d = '';
+}
+/* True when the snapshot folder is outside the website folder (the safest place). */
+function evidence_outside_web() { $d = evidence_dir(false); return $d !== '' && strpos(realpath($d) ?: $d, realpath(__DIR__) ?: __DIR__) !== 0; }
+function evidence_key()
+{
+    static $k = null;
+    if ($k !== null) return $k;
+    $v = (string)val("SELECT v FROM settings WHERE k='evidence_key'");
+    if ($v === '') {
+        q("INSERT IGNORE INTO settings (k, v) VALUES ('evidence_key', ?)", [base64_encode(random_bytes(32))]);
+        $v = (string)val("SELECT v FROM settings WHERE k='evidence_key'");
+    }
+    return $k = base64_decode($v);
+}
+/* A picture someone sent → a clean JPEG of at most 640 px, or null when it is not a real picture. */
+function evidence_clean($raw)
+{
+    $info = @getimagesizefromstring($raw);
+    if (!$info || !in_array($info[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_WEBP], true) || $info[0] < 16 || $info[1] < 16 || $info[0] * $info[1] > 40000000) return null;
+    if (!function_exists('imagecreatefromstring')) return $info[2] === IMAGETYPE_JPEG ? $raw : null;
+    $im = @imagecreatefromstring($raw);
+    if (!$im) return null;
+    $w = imagesx($im); $h = imagesy($im); $s = min(1, 640 / max($w, $h));
+    if ($s < 1) { $nw = max(1, (int)round($w * $s)); $nh = max(1, (int)round($h * $s)); $t = imagecreatetruecolor($nw, $nh); imagecopyresampled($t, $im, 0, 0, 0, 0, $nw, $nh, $w, $h); imagedestroy($im); $im = $t; }
+    ob_start(); imagejpeg($im, null, 78); $out = ob_get_clean(); imagedestroy($im);
+    return $out !== '' ? $out : null;
+}
+/* Save the snapshots sent with a violation. $shots: list of base64 JPEG/PNG (data: URLs are fine). Returns how many were kept. */
+function evidence_save($shots, $reportId, $userId, $reporterId, $source, $refId, $kind, $score)
+{
+    if (!is_array($shots) || !$shots || !$reportId) return 0;
+    $have = (int)val("SELECT COUNT(*) FROM evidence WHERE report_id=?", [$reportId]);
+    $room = max(0, EVIDENCE_MAX_SHOTS * 2 - $have); // a live seen by many viewers: up to 6 per report
+    $dir = evidence_dir();
+    if ($dir === '' || $room === 0) return 0;
+    $n = 0;
+    foreach (array_slice(array_values($shots), 0, min(EVIDENCE_MAX_SHOTS, $room)) as $b64) {
+        if (!is_string($b64) || strlen($b64) > 1500000) continue;
+        $raw = base64_decode(preg_replace('#^data:image/[a-z]+;base64,#i', '', trim($b64)), true);
+        if ($raw === false || strlen($raw) < 100) continue;
+        $jpg = evidence_clean($raw);
+        if ($jpg === null) continue;
+        $sz = @getimagesizefromstring($jpg);
+        $iv = random_bytes(12); $tag = '';
+        $ct = function_exists('openssl_encrypt') ? openssl_encrypt($jpg, 'aes-256-gcm', evidence_key(), OPENSSL_RAW_DATA, $iv, $tag) : false;
+        $blob = $ct !== false ? 'ZV1' . $iv . $tag . $ct : 'ZV0' . $jpg;
+        $file = bin2hex(random_bytes(16)) . '.bin';
+        if (@file_put_contents($dir . $file, $blob) === false) continue;
+        @chmod($dir . $file, 0600);
+        q("INSERT INTO evidence (report_id, user_id, reporter_id, source, ref_id, kind, score, file, w, h, bytes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            [$reportId, $userId, $reporterId, $source, $refId, mb_substr((string)$kind, 0, 40), round((float)$score, 3), $file, (int)($sz[0] ?? 0), (int)($sz[1] ?? 0), strlen($jpg)]);
+        $n++;
+    }
+    return $n;
+}
+/* The JPEG of one snapshot, or null. */
+function evidence_read($e)
+{
+    $dir = evidence_dir(false);
+    $b = $dir !== '' && preg_match('/^[a-f0-9]{32}\.bin$/', (string)$e['file']) ? @file_get_contents($dir . $e['file']) : false;
+    if ($b === false || strlen($b) < 4) return null;
+    if (substr($b, 0, 3) === 'ZV0') return substr($b, 3);
+    if (substr($b, 0, 3) !== 'ZV1' || strlen($b) < 32) return null;
+    $p = openssl_decrypt(substr($b, 31), 'aes-256-gcm', evidence_key(), OPENSSL_RAW_DATA, substr($b, 3, 12), substr($b, 15, 16));
+    return $p === false ? null : $p;
+}
+/* Delete snapshots (rows + files). $where like 'report_id=?' */
+function evidence_delete($where, $params)
+{
+    $dir = evidence_dir(false); $n = 0;
+    foreach (rows("SELECT id, file FROM evidence WHERE $where", $params) as $e) {
+        if ($dir !== '' && preg_match('/^[a-f0-9]{32}\.bin$/', (string)$e['file'])) @unlink($dir . $e['file']);
+        q("DELETE FROM evidence WHERE id=?", [$e['id']]); $n++;
+    }
+    return $n;
+}
+/* A member's account is deleted: their own snapshots go; reports they made about others stay (shown as "deleted member"). */
+function evidence_forget_user($id)
+{
+    evidence_delete('user_id=?', [(int)$id]);
+    q("UPDATE evidence SET reporter_id=0 WHERE reporter_id=?", [(int)$id]);
+}
+
 /* ---------------- SAFETY (free, on-device + image fingerprints) ----------------
  * Video calls: the app checks frames on the phone with two free open-source models
  * (open_nsfw + NudeNet body-part detector). Admins tune them in Admin → Safety.
@@ -751,6 +862,7 @@ function push_web_link($data)
     if ($t === 'live' && !empty($data['live'])) return $base . '?page=live&id=' . (int)$data['live'];
     if ($f && in_array($t, ['message', 'match', 'automatch', 'capsule', 'duel', 'duel_done', 'missed_call', 'call', 'spark'], true)) return $base . '?page=chat&id=' . $f;
     if ($f && in_array($t, ['follow', 'visit', 'super'], true)) return $base . '?page=profile&id=' . $f;
+    if (in_array($t, ['like', 'superlike'], true)) return $base . '?page=likes'; // who liked you (blurred without Premium)
     return $base . '?page=notifications';
 }
 function push_web_part($data, $title, $body, $isCall)
@@ -1334,7 +1446,9 @@ function delete_user($id)
     q("DELETE FROM visits WHERE visitor_id=? OR visited_id=?", [$id, $id]);
     q("DELETE FROM favorites WHERE user_id=? OR fav_id=?", [$id, $id]);
     q("DELETE FROM blocks WHERE blocker_id=? OR blocked_id=?", [$id, $id]);
-    q("DELETE FROM reports WHERE reporter_id=? OR reported_id=?", [$id, $id]);
+    evidence_forget_user($id);
+    q("UPDATE reports SET reporter_id=0 WHERE reporter_id=? AND reported_id<>?", [$id, $id]); // reports about other members stay
+    q("DELETE FROM reports WHERE reported_id=?", [$id]);
     q("DELETE FROM api_tokens WHERE user_id=?", [$id]);
     q("DELETE FROM spark_answers WHERE user_id=?", [$id]);
     q("DELETE FROM safe_dates WHERE user_id=?", [$id]);
@@ -2795,7 +2909,7 @@ function page_privacy()
 <h3>What we collect</h3><p>Account details (name, email, date of birth, gender), profile information and photos you choose to share, messages you send, approximate location if you allow it, and basic technical data such as IP address and activity times.</p>
 <h3>How we use it</h3><p>To show your profile to other members, suggest matches, deliver messages, keep the service safe, process Premium payments and send account emails.</p>
 <h3>What others see</h3><p>Other members see your public profile: name, age (unless hidden), city, country, photos and profile details. Your email, exact location and date of birth are never shown. Distance is shown only if you allow it.</p>
-<h3>Photos</h3><p>Uploaded photos are re-processed, which removes hidden metadata such as GPS location.</p>
+<h3>Photos</h3><p>Uploaded photos are re-processed, which removes hidden metadata such as GPS location.</p><h3>Video calls and live streams</h3><p>To keep members safe, your device checks video calls and live streams for nudity while they happen. The video is not recorded and does not leave your device. If nudity is detected, the call or live ends, and up to 3 still images of that moment are sent to us so a moderator can check whether the account was suspended correctly. These images are encrypted, only our moderators can see them, and they are deleted once the review no longer needs them.</p>
 <h3>Your choices</h3><p>You can edit your profile, hide your age, hide distance, turn off email notifications, block members, and permanently delete your account and data at any time from Settings.</p>
 <h3>Contact</h3><p>' . (setting('contact_email') ? 'Questions? Email <a href="mailto:' . e(setting('contact_email')) . '">' . e(setting('contact_email')) . '</a>.' : 'Questions? Contact the site administrator.') . '</p>');
 }
@@ -3989,7 +4103,7 @@ function page_admin()
   <div class="grid g2 mt">
     <form method="post" class="card"><?= csrf_field() ?><input type="hidden" name="action" value="admin_safety">
       <h3><i class="fa-solid fa-video"></i> Video call rules</h3>
-      <p class="muted small mb">Checked on each phone by two free, open-source AI models (open_nsfw and NudeNet). Video never leaves the phone and nothing is stored.</p>
+      <p class="muted small mb">Checked on each phone by two free, open-source AI models (open_nsfw and NudeNet). Video stays on the phone. Only when nudity ends a call or live, up to 3 flagged frames are sent for review — see them in admin.php → Reports.</p>
       <div class="field"><label>How strict</label><select name="safety_sensitivity">
         <option value="relaxed"<?= $sel('sensitivity', 'relaxed') ?>>Relaxed — fewer false alarms</option>
         <option value="normal"<?= $sel('sensitivity', 'normal') ?>>Normal (recommended)</option>
@@ -4878,7 +4992,8 @@ function js_rtc()
 /* ZAVENTRA website: voice / video calls and live streams. Same api.php routes and the same WebRTC signalling as
  * the Android app, so website and app members call and watch each other. Live video goes through the live server
  * (LiveKit) when the server is set up, phone-to-phone otherwise. A free on-device check (nsfwjs, run in this
- * browser; frames never leave it) hides nudity and ends calls / lives that show it. */
+ * browser) hides nudity and ends calls / lives that show it. Frames stay in the browser, except up to 3 flagged
+ * frames that are sent with the report when nudity ends a call or live, so an admin can check it. */
 const Z = window.Z || {};
 if (!Z.logged || !Z.api) return;
 const $ = (s, r) => (r || document).querySelector(s);
@@ -4955,6 +5070,17 @@ const Guard = {
     if (f.nsfw >= nm) return {kind: 'nsfw', score: f.nsfw, ban: true};
     if (f.sexy >= Math.max(parseFloat(r.parts) || 0.6, 0.85)) return {kind: 'SEXY', score: f.sexy, ban: false}; // underwear / swimwear: hidden, never banned
     return null;
+  },
+  /* Keep a small JPEG of a flagged frame (memory only, last 3) for the admin's review. */
+  keep(list, video){
+    try {
+      if (!video || !video.videoWidth) return;
+      const k = document.createElement('canvas'), sc = Math.min(1, 480 / Math.max(video.videoWidth, video.videoHeight));
+      k.width = Math.max(1, Math.round(video.videoWidth * sc)); k.height = Math.max(1, Math.round(video.videoHeight * sc));
+      k.getContext('2d').drawImage(video, 0, 0, k.width, k.height);
+      const d = k.toDataURL('image/jpeg', 0.72);
+      if (d.indexOf('data:image/jpeg') === 0){ list.push(d.split(',')[1]); if (list.length > 3) list.shift(); }
+    } catch (e) {} // a cross-origin or blank video: nothing to keep
   },
   /* 2 of the last 3 checks with a banned problem */
   strike(hits, kind){ hits.push(kind || null); if (hits.length > 3) hits.shift(); const real = hits.filter(Boolean); return real.length >= 2 ? real[real.length - 1] : null; }
@@ -5170,6 +5296,7 @@ async function callSafety(c){
         c.peerBlur = !!j;
         c.blurWhy = j ? 'Video hidden for safety' : '';
         cRender();
+        if (j && j.ban) Guard.keep(c.shotsPeer || (c.shotsPeer = []), zq('#zcRemote'));
         const v = Guard.strike(c.hitsPeer, j && j.ban ? j.kind : null);
         if (v && j) return await callViolation(c, 'peer', j.score, v);
       }
@@ -5180,6 +5307,7 @@ async function callSafety(c){
         const j = Guard.judge(f);
         c.selfWarn = !!j;
         cRender();
+        if (j && j.ban) Guard.keep(c.shotsSelf || (c.shotsSelf = []), zq('#zcLocal'));
         const v = Guard.strike(c.hitsSelf, j && j.ban ? j.kind : null);
         if (v && j) return await callViolation(c, 'self', j.score, v);
       }
@@ -5189,7 +5317,9 @@ async function callSafety(c){
 async function callViolation(c, who, score, kind){
   clearInterval(c.safetyT);
   let r = {};
-  try { r = await api('call/violation', {id: c.id, who: who, score: score.toFixed(3), kind: kind}); } catch (e) {}
+  const shots = (who === 'self' ? c.shotsSelf : c.shotsPeer) || [];
+  try { r = await api('call/violation', Object.assign({id: c.id, who: who, score: score.toFixed(3), kind: kind}, shots.length ? {shots: shots} : {})); } catch (e) {}
+  c.shotsSelf = []; c.shotsPeer = [];
   finish(who === 'self' ? 'Call ended: nudity was detected on your camera. Nudity and sexual content are not allowed.'
     : (r.action === 'suspended' ? 'Call ended: nudity was detected. The account has been suspended.' : 'Call ended: nudity or sexual content was detected. The account has been reported and banned.'));
   if (r.banned === 'me') setTimeout(() => { alert(r.action === 'suspended' ? 'Your account has been suspended for showing nudity in a video call. It stays suspended until an administrator reviews it.' : 'Your account has been banned for showing nudity in a video call.'); location.reload(); }, 1800);
@@ -5365,10 +5495,12 @@ async function liveWatch(st){
       if (f && !S.ended){
         const j = Guard.judge(f);
         $('.lv-blur', st).hidden = !j;
+        if (j && j.ban) Guard.keep(S.shots || (S.shots = []), v);
         const k = Guard.strike(S.hits, j && j.ban ? j.kind : null);
         if (k && j){
           clearInterval(S.guardT);
-          api('live/violation', {id: id, who: 'host', kind: k, score: j.score.toFixed(3)}).catch(() => {});
+          api('live/violation', Object.assign({id: id, who: 'host', kind: k, score: j.score.toFixed(3)}, S.shots && S.shots.length ? {shots: S.shots} : {})).catch(() => {});
+          S.shots = [];
           end('This live was stopped: nudity or sexual content was detected. The host has been reported and suspended.');
         }
       }
@@ -5507,11 +5639,13 @@ async function liveHost(st){
       if (f && !S.ended){
         const j = Guard.judge(f);
         $('.lv-warn', st).hidden = !j;
+        if (j && j.ban) Guard.keep(S.shots || (S.shots = []), v);
         const k = Guard.strike(S.hits, j && j.ban ? j.kind : null);
         if (k && j){
           clearInterval(S.guardT);
           let r = {};
-          try { r = await api('live/violation', {id: S.id, who: 'self', kind: k, score: j.score.toFixed(3)}); } catch (e) {}
+          try { r = await api('live/violation', Object.assign({id: S.id, who: 'self', kind: k, score: j.score.toFixed(3)}, S.shots && S.shots.length ? {shots: S.shots} : {})); } catch (e) {}
+          S.shots = [];
           await finish('Your live was stopped: nudity was detected on your camera.');
           if (r.banned === 'me') setTimeout(() => { alert(r.action === 'suspended' ? 'Your account has been suspended for showing nudity in a live stream. It stays suspended until an administrator reviews it.' : 'Your account has been banned for showing nudity in a live stream.'); location.reload(); }, 1500);
         }

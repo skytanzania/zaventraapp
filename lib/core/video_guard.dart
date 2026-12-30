@@ -13,7 +13,8 @@ class GuardVerdict {
 }
 
 /// The free on-device video guard used by live streams (same rules as video calls):
-/// open_nsfw + NudeNet run on this phone, frames never leave it. Admins tune it in Admin → Safety.
+/// open_nsfw + NudeNet run on this phone. Frames stay on it, except up to 3 flagged frames that are sent
+/// with the report when nudity ends the live, so an admin can check it. Admins tune it in Admin → Safety.
 class VideoGuard {
   static Map<String, dynamic>? _rules;
   static List<String> _known = const [];
@@ -22,6 +23,7 @@ class VideoGuard {
   static const _dressParts = ['BELLY_EXPOSED', 'MALE_BREAST_EXPOSED'];
 
   final List<String?> _hits = [];
+  final snapshots = SafetySnapshots();
 
   static Future<void> warmUp() async {
     Nudity.load();
@@ -69,6 +71,7 @@ class VideoGuard {
     }
     if (f == null) return null;
     final j = _judge(f);
+    if (j != null && j.ban) snapshots.add(f.raw);
     _hits.add(j != null && j.ban ? j.kind : null);
     if (_hits.length > 3) _hits.removeAt(0);
     final real = _hits.whereType<String>().toList();

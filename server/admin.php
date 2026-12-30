@@ -35,6 +35,22 @@ function abtn($action, $id, $op, $label, $cls = '', $confirm = '', $extra = '')
         . '<input type="hidden" name="action" value="' . e($action) . '"><input type="hidden" name="id" value="' . (int)$id . '">'
         . ($op !== '' ? '<input type="hidden" name="op" value="' . e($op) . '">' : '') . $extra . '<button class="b ' . $cls . '">' . $label . '</button></form>';
 }
+/* Safety snapshots of one report (or of one member): placeholders that load the picture only when clicked. */
+function ev_kind($k) { return ['nsfw' => 'sexual content', 'KNOWN_IMAGE' => 'known nudity picture', 'FEMALE_BREAST_EXPOSED' => 'exposed breasts', 'FEMALE_GENITALIA_EXPOSED' => 'exposed genitals', 'MALE_GENITALIA_EXPOSED' => 'exposed genitals',
+    'BUTTOCKS_EXPOSED' => 'exposed buttocks', 'ANUS_EXPOSED' => 'exposed anus', 'BELLY_EXPOSED' => 'exposed stomach', 'MALE_BREAST_EXPOSED' => 'bare chest'][$k] ?? 'nudity'; }
+function evidence_strip($list, $reportId = 0, $userId = 0)
+{
+    if (!$list) return '';
+    $c = count($list);
+    $h = '<div class="ev"><div class="evh"><i class="fa-solid fa-camera"></i> <b>' . $c . ' safety snapshot' . ($c === 1 ? '' : 's') . '</b> <span class="muted small">hidden until you click · from the app that saw it</span></div><div class="evs">';
+    foreach ($list as $e) {
+        $t = ev_kind($e['kind']) . ($e['score'] !== null ? ' · score ' . number_format((float)$e['score'], 2) : '') . ' · ' . ($e['source'] === 'live' ? 'live #' : 'call #') . (int)$e['ref_id'] . ' · ' . date('M j, H:i', strtotime($e['created_at']));
+        $h .= '<button type="button" class="evt" data-src="' . e('admin.php?evidence=' . (int)$e['id'] . '&t=' . csrf()) . '" title="' . e($t) . '"><span><i class="fa-solid fa-eye-slash"></i>Click to view</span><small>' . e($t) . '</small></button>';
+    }
+    $h .= '</div><p class="small evn"><i class="fa-solid fa-triangle-exclamation"></i> If the person may be under 18, do not download or share these pictures. Ban the account, report it to the police, then delete the snapshots.</p>'
+        . abtn('evidence_delete', $reportId ?: $userId, $reportId ? 'report' : 'user', '<i class="fa-solid fa-trash"></i> Delete ' . ($c === 1 ? 'snapshot' : 'snapshots'), 'danger sm', 'Delete ' . ($c === 1 ? 'this snapshot' : 'these ' . $c . ' snapshots') . ' for good? They cannot be recovered.');
+    return $h . '</div>';
+}
 function chip($status)
 {
     $map = ['active' => 'ok', 'suspended' => 'warn', 'banned' => 'bad', 'open' => 'warn', 'resolved' => 'ok', 'dismissed' => 'mute', 'pending' => 'warn', 'approved' => 'ok',
@@ -361,6 +377,12 @@ function adm_user_edit($me)
     q("UPDATE users SET name=?, email=?, headline=? WHERE id=?", [$name, $email, $head !== '' ? $head : null, $id]);
     flash('Profile details saved.');
 }
+function adm_evidence_delete($me)
+{
+    $id = (int)($_POST['id'] ?? 0);
+    $n = ($_POST['op'] ?? '') === 'user' ? evidence_delete('user_id=?', [$id]) : evidence_delete('report_id=?', [$id]);
+    flash($n . ' snapshot' . ($n === 1 ? '' : 's') . ' deleted.');
+}
 function adm_user_strikes($me) { q("UPDATE users SET mod_strikes=0 WHERE id=?", [(int)$_POST['id']]); flash('Photo strikes reset.'); }
 function adm_live_end($me)
 {
@@ -499,6 +521,17 @@ if (isset($_GET['ajax'])) {
 }
 
 /* ---------------- CSV export of members ---------------- */
+if (isset($_GET['evidence'])) {
+    $me = me();
+    if (!$me || $me['role'] !== 'admin' || !hash_equals(csrf(), (string)($_GET['t'] ?? ''))) { http_response_code(403); exit('Not allowed.'); }
+    $ev = row("SELECT * FROM evidence WHERE id=?", [(int)$_GET['evidence']]);
+    $jpg = $ev ? evidence_read($ev) : null;
+    if ($jpg === null) { http_response_code(404); exit('Not found.'); }
+    if (empty($_SESSION['ev_seen'][$ev['id']])) { $_SESSION['ev_seen'][$ev['id']] = 1; alog('evidence_view', $ev['user_id'], 'snapshot #' . $ev['id'] . ' of report #' . (int)$ev['report_id']); }
+    header('Content-Type: image/jpeg'); header('Cache-Control: no-store, private, max-age=0'); header('X-Content-Type-Options: nosniff');
+    header('Content-Disposition: inline; filename="snapshot-' . (int)$ev['id'] . '.jpg"'); header('Content-Length: ' . strlen($jpg));
+    echo $jpg; exit;
+}
 if (isset($_GET['export']) && ($me = me()) && $me['role'] === 'admin' && hash_equals(csrf(), (string)($_GET['t'] ?? ''))) {
     alog('export_members');
     header('Content-Type: text/csv; charset=utf-8');
@@ -718,6 +751,7 @@ if ($tab === 'dashboard') {
     $fc = follow_counts($uid);
     $photos = rows("SELECT * FROM photos WHERE user_id=? ORDER BY id DESC", [$uid]);
     $reps = rows("SELECT r.*, u.name rname FROM reports r LEFT JOIN users u ON u.id=r.reporter_id WHERE r.reported_id=? ORDER BY r.id DESC LIMIT 20", [$uid]);
+    $evAll = rows("SELECT * FROM evidence WHERE user_id=? ORDER BY id DESC LIMIT 30", [$uid]);
     $devices = rows("SELECT device, created_at, last_used FROM api_tokens WHERE user_id=? ORDER BY COALESCE(last_used, created_at) DESC LIMIT 10", [$uid]);
     $pushN = (int)val("SELECT COUNT(*) FROM push_tokens WHERE user_id=?", [$uid]);
     $pays = rows("SELECT p.*, pl.name plan FROM payments p LEFT JOIN plans pl ON pl.id=p.plan_id WHERE p.user_id=? ORDER BY p.id DESC LIMIT 10", [$uid]);
@@ -805,6 +839,7 @@ if ($tab === 'dashboard') {
   <div class="g2">
     <div class="card"><h3>Reports about this member</h3>
       <?php if (!$reps) echo '<p class="muted">None.</p>'; foreach ($reps as $r): ?><div class="line"><?= chip($r['status']) ?> <b><?= e($r['reason']) ?></b> <span class="muted small">by <?= e($r['rname'] ?: 'the system') ?> · <?= e(ago($r['created_at'])) ?></span><?= $r['details'] ? '<small class="muted block">' . e(mb_substr($r['details'], 0, 220)) . '</small>' : '' ?></div><?php endforeach; ?>
+      <?= $evAll ? '<h4 class="mt">Safety snapshots</h4>' . evidence_strip($evAll, 0, $uid) : '' ?>
     </div>
     <div class="card"><h3>Recent calls</h3>
       <?php if (!$calls) echo '<p class="muted">None.</p>'; foreach ($calls as $c): ?><div class="line"><i class="fa-solid fa-<?= $c['type'] === 'video' ? 'video' : 'phone' ?>"></i> <?= (int)$c['caller_id'] === $uid ? 'to' : 'from' ?> <a href="<?= e(A('user', ['id' => $c['other']])) ?>"><?= e($c['oname'] ?: 'deleted') ?></a> <?= chip($c['status']) ?> <span class="muted small"><?= (int)$c['duration'] ? gmdate('i:s', (int)$c['duration']) . ' · ' : '' ?><?= e(ago($c['created_at'])) ?></span></div><?php endforeach; ?>
@@ -819,13 +854,15 @@ if ($tab === 'dashboard') {
     $f = ($_GET['f'] ?? 'open') === 'all' ? 'all' : 'open';
     $w = $f === 'open' ? "r.status='open'" : '1';
     $total = (int)val("SELECT COUNT(*) FROM reports r WHERE $w");
-    $list = rows("SELECT r.*, d.name dname, d.status dstatus, d.photo dphoto, d.id did, s.name rname FROM reports r LEFT JOIN users d ON d.id=r.reported_id LEFT JOIN users s ON s.id=r.reporter_id WHERE $w ORDER BY r.status='open' DESC, r.id DESC LIMIT 30 OFFSET " . (($pg - 1) * 30)); ?>
+    $list = rows("SELECT r.*, d.name dname, d.status dstatus, d.photo dphoto, d.id did, s.name rname FROM reports r LEFT JOIN users d ON d.id=r.reported_id LEFT JOIN users s ON s.id=r.reporter_id WHERE $w ORDER BY r.status='open' DESC, r.id DESC LIMIT 30 OFFSET " . (($pg - 1) * 30));
+    $evs = [];
+    if ($list) foreach (rows("SELECT * FROM evidence WHERE report_id IN (" . implode(',', array_map(fn($r) => (int)$r['id'], $list)) . ") ORDER BY id") as $ev) $evs[(int)$ev['report_id']][] = $ev; ?>
   <div class="pills mb"><a class="<?= $f === 'open' ? 'on' : '' ?>" href="<?= e(A('reports')) ?>">Open</a><a class="<?= $f === 'all' ? 'on' : '' ?>" href="<?= e(A('reports', ['f' => 'all'])) ?>">All</a></div>
   <div class="card flush"><div class="tbl"><table><thead><tr><th>Member</th><th>Reason</th><th>From</th><th>When</th><th>Status</th><th></th></tr></thead><tbody>
     <?php if (!$list) echo '<tr><td colspan="6" class="muted center">No reports. 🎉</td></tr>'; foreach ($list as $r): ?>
       <tr><td><?php if ($r['did']): ?><a class="who" href="<?= e(A('user', ['id' => $r['did']])) ?>"><img src="<?= e(avatar(['id' => $r['did'], 'name' => $r['dname'], 'photo' => $r['dphoto']])) ?>" alt=""><span><b><?= e($r['dname']) ?></b><small><?= e($r['dstatus']) ?></small></span></a><?php else: ?><span class="muted">Deleted</span><?php endif; ?></td>
-        <td><?= in_array($r['reason'], [CHILD_SAFETY_REASON, 'Appears to be under 18'], true) ? '<span class="chip c-bad">URGENT</span> ' : '' ?><b><?= e($r['reason']) ?></b><?= $r['details'] ? '<small class="muted block">' . nl2br(e(mb_substr($r['details'], 0, 400))) . '</small>' : '' ?></td>
-        <td><?= e($r['rname'] ?: 'System') ?></td><td><small><?= e(date('M j, H:i', strtotime($r['created_at']))) ?></small></td><td><?= chip($r['status']) ?></td>
+        <td><?= in_array($r['reason'], [CHILD_SAFETY_REASON, 'Appears to be under 18'], true) ? '<span class="chip c-bad">URGENT</span> ' : '' ?><b><?= e($r['reason']) ?></b><?= $r['details'] ? '<small class="muted block">' . nl2br(e(mb_substr($r['details'], 0, 400))) . '</small>' : '' ?><?= evidence_strip($evs[(int)$r['id']] ?? [], (int)$r['id']) ?></td>
+        <td><?= e($r['rname'] ?: ((int)$r['reporter_id'] ? 'System' : 'Deleted member')) ?></td><td><small><?= e(date('M j, H:i', strtotime($r['created_at']))) ?></small></td><td><?= chip($r['status']) ?></td>
         <td class="r acts"><?php if ($r['status'] === 'open'): ?>
           <?php if ($r['reason'] === AUTO_NUDITY_REASON && in_array($r['dstatus'], ['banned', 'suspended'], true)): ?><?= abtn('admin_report', $r['id'], 'unban', 'Restore (false alarm)', 'ok sm', 'Restore this member\'s account?') ?><?php endif; ?>
           <?= abtn('admin_report', $r['id'], 'ban', 'Ban', 'danger sm', 'Ban this member?') ?><?= abtn('admin_report', $r['id'], 'resolve', 'Resolve', 'sm') ?><?= abtn('admin_report', $r['id'], 'dismiss', 'Dismiss', 'sm') ?>
@@ -1103,7 +1140,10 @@ if ($tab === 'dashboard') {
   </div>
   <div class="g2">
     <div class="card"><h3>Video call & live stream rules</h3>
-      <p class="muted small">Checked on each phone and browser by free, open-source models. Video never leaves the device and nothing is stored.</p>
+      <p class="muted small">Checked on each phone and browser by free, open-source models. Video stays on the device. Only when nudity ends a call or live, the device sends up to 3 of the frames it flagged, so you can check the suspension in <a href="<?= e(A('reports')) ?>">Reports</a>.</p>
+      <?php $evN = (int)val("SELECT COUNT(*) FROM evidence"); $evB = (int)val("SELECT COALESCE(SUM(bytes),0) FROM evidence"); $evD = evidence_dir(); ?>
+      <p class="small"><i class="fa-solid fa-camera"></i> <b><?= n($evN) ?> snapshot<?= $evN === 1 ? '' : 's' ?></b> stored (<?= number_format($evB / 1048576, 1) ?> MB), encrypted,
+        <?= $evD === '' ? '<span class="chip c-bad">no folder can be written</span>' : (evidence_outside_web() ? 'outside the website folder <span class="chip c-ok">safe</span>' : 'in a blocked folder inside the website <span class="chip c-warn">ok</span>') ?>. Kept until you delete them.</p>
       <form method="post" class="form"><?= csrf_field() ?><input type="hidden" name="action" value="admin_safety">
         <label>How strict<select name="safety_sensitivity"><option value="relaxed"<?= $sel('sensitivity', 'relaxed') ?>>Relaxed — fewer false alarms</option><option value="normal"<?= $sel('sensitivity', 'normal') ?>>Normal (recommended)</option><option value="strict"<?= $sel('sensitivity', 'strict') ?>>Strict — catches more, more false alarms</option></select></label>
         <label>Bare stomach or bare chest on camera<select name="safety_belly"><option value="suspend"<?= $sel('belly', 'suspend') ?>>End the call and suspend the account</option><option value="blur"<?= $sel('belly', 'blur') ?>>Blur that video until covered (no suspension)</option></select></label>
@@ -1256,6 +1296,7 @@ a_bottom();
  * ===================================================================== */
 function a_css()
 { ?>
+.ev{margin-top:8px;padding:8px;border:1px dashed var(--line);border-radius:10px;background:#fbf9fd}.evh{margin-bottom:6px}.evs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:6px}.evt{width:150px;min-height:112px;border:1px solid var(--line);border-radius:8px;background:#2a2238;color:#fff;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:6px;font:inherit;overflow:hidden}.evt span{display:flex;flex-direction:column;align-items:center;gap:4px;font-weight:700;font-size:13px}.evt small{font-size:11px;opacity:.75;text-align:center;line-height:1.25}.evt img{display:block;width:100%;height:auto;border-radius:6px}.evt.on{background:#000;padding:0}.evt.on span,.evt.on small{display:none}.evn{color:var(--bad);margin:4px 0 6px}
 :root{--brand:#e11d74;--brand2:#7c3aed;--ink:#1c1330;--muted:#6e6585;--line:#ece5f3;--bg:#f6f3fa;--card:#fff;--ok:#16a34a;--warn:#d97706;--bad:#dc2626;--gold:#b7791f}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:'Plus Jakarta Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--ink);font-size:14.5px;line-height:1.5;-webkit-font-smoothing:antialiased}
@@ -1381,6 +1422,12 @@ code{font-size:12px;background:#f4f1f8;padding:2px 6px;border-radius:6px}
 
 function a_js()
 { ?>
+document.addEventListener('click', function (e) {
+  var b = e.target.closest ? e.target.closest('.evt') : null; if (!b) return;
+  var im = b.querySelector('img');
+  if (im) { im.remove(); b.classList.remove('on'); return; }
+  im = new Image(); im.alt = 'Safety snapshot'; im.src = b.getAttribute('data-src'); b.appendChild(im); b.classList.add('on');
+});
 document.addEventListener('submit', function (e) {
   var f = e.target, m = f.getAttribute('data-confirm');
   if (e.submitter && e.submitter.hasAttribute('data-noconfirm')) m = null;

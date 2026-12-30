@@ -223,7 +223,8 @@ class _CallScreenState extends State<CallScreen> {
   // ---------------- free on-device video-call guard ----------------
   // Every 1.5 s one frame of the other person's video and one of my own camera are checked on
   // this phone by two free open-source models: open_nsfw (sexual content) and NudeNet (exposed
-  // breasts, genitals, buttocks, stomach…). Frames never leave the phone.
+  // breasts, genitals, buttocks, stomach…). Frames stay on the phone; only when the call is ended
+  // for nudity, up to 3 of the flagged frames are sent with the report so an admin can check it.
   //  * Nudity in 2 of the last 3 checks ends the call; the server suspends or bans the person.
   //  * Their video is blurred on my screen at once on any hit.
   //  * Admins tune the rules in Admin → Safety (strictness, stomach rule).
@@ -231,6 +232,7 @@ class _CallScreenState extends State<CallScreen> {
   bool _safetyBusy = false, _peerBlur = false, _selfWarn = false;
   String _blurWhy = '';
   final List<String?> _hitsPeer = [], _hitsSelf = [];
+  final _shotsPeer = SafetySnapshots(), _shotsSelf = SafetySnapshots();
   static Map<String, dynamic>? _rules;
   static List<String> _known = const [];
   static DateTime? _rulesAt;
@@ -308,6 +310,7 @@ class _CallScreenState extends State<CallScreen> {
             _peerBlur = blur;
             _blurWhy = why;
           });
+          if (j != null && j.ban) _shotsPeer.add(f.raw);
           final v = _strike(_hitsPeer, j != null && j.ban ? j.kind : null);
           if (v != null && j != null) return await _violation('peer', j.score, v);
         }
@@ -320,6 +323,7 @@ class _CallScreenState extends State<CallScreen> {
           final j = _judge(f);
           final warn = j != null;
           if (mounted && warn != _selfWarn) setState(() => _selfWarn = warn);
+          if (j != null && j.ban) _shotsSelf.add(f.raw);
           final v = _strike(_hitsSelf, j != null && j.ban ? j.kind : null);
           if (v != null && j != null) return await _violation('self', j.score, v);
         }
@@ -335,7 +339,10 @@ class _CallScreenState extends State<CallScreen> {
     Monitor.event('call_nudity', {'who': who, 'kind': kind});
     Map<String, dynamic> r = const {};
     try {
-      r = await Api.post('call/violation', {'id': widget.callId, 'who': who, 'score': score.toStringAsFixed(3), 'kind': kind});
+      final shots = await (who == 'self' ? _shotsSelf : _shotsPeer).encode();
+      r = await Api.post('call/violation', {'id': widget.callId, 'who': who, 'score': score.toStringAsFixed(3), 'kind': kind, if (shots.isNotEmpty) 'shots': shots});
+      _shotsPeer.clear();
+      _shotsSelf.clear();
     } catch (_) {}
     final action = asStr(r['action']);
     _finish(who == 'self'

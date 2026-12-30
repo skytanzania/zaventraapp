@@ -94,3 +94,7 @@ define('MAIL_FROM', '');               // empty = send from MAIL_USER
 define('MAIL_FROM_NAME', 'ZAVENTRA');
 define('MAIL_REPLY_TO', '');           // where replies go; empty = Contact email in Admin → Settings
 define('MAIL_ALLOW_SELF_SIGNED', false); // true only if the test email reports a certificate problem with MAIL_HOST 'localhost'
+
+// Nudity snapshots for admin review (optional). Leave empty: they are kept, encrypted, in a folder next to your
+// website folder (e.g. /home/<user>/zaventra_private/evidence), where no web link can reach them.
+define('EVIDENCE_DIR', '');

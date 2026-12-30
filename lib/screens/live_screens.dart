@@ -658,7 +658,9 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
         final app = context.read<AppState>();
         Map<String, dynamic> r = const {};
         try {
-          r = await Api.post('live/violation', {'id': _liveId, 'who': 'self', 'kind': v.violation, 'score': v.score.toStringAsFixed(3)});
+          final shots = await _guard.snapshots.encode();
+          r = await Api.post('live/violation', {'id': _liveId, 'who': 'self', 'kind': v.violation, 'score': v.score.toStringAsFixed(3), if (shots.isNotEmpty) 'shots': shots});
+          _guard.snapshots.clear();
         } catch (_) {}
         await _finish(tr('Your live was stopped: nudity was detected on your camera.'));
         if (asStr(r['banned']) == 'me') {
@@ -1151,7 +1153,9 @@ class _LiveWatchScreenState extends State<LiveWatchScreen> {
       }
       if (v.violation != null) {
         try {
-          await Api.post('live/violation', {'id': widget.liveId, 'who': 'host', 'kind': v.violation, 'score': v.score.toStringAsFixed(3)});
+          final shots = await _guard.snapshots.encode();
+          await Api.post('live/violation', {'id': widget.liveId, 'who': 'host', 'kind': v.violation, 'score': v.score.toStringAsFixed(3), if (shots.isNotEmpty) 'shots': shots});
+          _guard.snapshots.clear();
         } catch (_) {}
         _stop(tr('This live was stopped: nudity or sexual content was detected. The host has been reported and suspended.'));
       }

@@ -11,7 +11,7 @@
 define('API_VERSION', '2.2.0');
 const AUTO_NUDITY_REASON = 'Nudity in a video call (auto-detected)';
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
-define('SCHEMA_REV', '3.10.0');
+define('SCHEMA_REV', '3.11.0');
 define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 10);
@@ -164,6 +164,9 @@ function schema()
             'idx' => ['UNIQUE KEY uq_gp_token (token_hash)', 'KEY k_gp_user (user_id)']],
         'push_tokens' => ['cols' => ['id' => $id, 'user_id' => $uid, 'token' => "VARCHAR(255) NOT NULL", 'platform' => "VARCHAR(20) NULL", 'created_at' => $ts, 'updated_at' => "DATETIME NULL"],
             'idx' => ['UNIQUE KEY uq_push_token (token)', 'KEY k_push_user (user_id)']],
+        'evidence' => ['cols' => ['id' => $id, 'report_id' => "INT UNSIGNED NULL", 'user_id' => $uid, 'reporter_id' => $uid, 'source' => "VARCHAR(10) NOT NULL DEFAULT 'call'", 'ref_id' => "INT UNSIGNED NULL",
+            'kind' => "VARCHAR(40) NULL", 'score' => "DECIMAL(4,3) NULL", 'file' => "VARCHAR(40) NOT NULL", 'w' => "SMALLINT UNSIGNED NULL", 'h' => "SMALLINT UNSIGNED NULL", 'bytes' => "INT UNSIGNED NULL", 'created_at' => $ts],
+            'idx' => ['KEY k_ev_report (report_id)', 'KEY k_ev_user (user_id)']],
         'calls' => ['cols' => ['id' => $id, 'caller_id' => $uid, 'callee_id' => $uid, 'type' => "VARCHAR(5) NOT NULL DEFAULT 'voice'", 'status' => "VARCHAR(12) NOT NULL DEFAULT 'ringing'",
             'created_at' => $ts, 'answered_at' => "DATETIME NULL", 'ended_at' => "DATETIME NULL", 'duration' => "INT NOT NULL DEFAULT 0", 'ended_by' => "INT UNSIGNED NULL"],
             'idx' => ['KEY k_call_callee (callee_id, status)', 'KEY k_call_caller (caller_id, status)', 'KEY k_call_created (created_at)']],
@@ -387,7 +390,8 @@ function suspended_text($u)
  * $where: 'video call' or 'live stream'. Returns [banned => 'me'|'peer'|null, action, days (always null)]. */
 function safety_punish($me, $target, $who, $kind, $score, $tag, $where)
 {
-    if (val("SELECT 1 FROM reports WHERE reported_id=? AND reason=? AND details LIKE ?", [$target, AUTO_NUDITY_REASON, '%' . $tag . ' %'])) return ['banned' => $who === 'self' ? 'me' : 'peer', 'action' => null, 'days' => null];
+    $dup = (int)val("SELECT id FROM reports WHERE reported_id=? AND reason=? AND details LIKE ? ORDER BY id DESC LIMIT 1", [$target, AUTO_NUDITY_REASON, '%' . $tag . ' %']);
+    if ($dup) return ['banned' => $who === 'self' ? 'me' : 'peer', 'action' => null, 'days' => null, 'report_id' => $dup];
     // someone reporting other people's nudity many times: send it to a moderator instead of banning
     $flood = $who !== 'self' && (int)val("SELECT COUNT(*) FROM reports WHERE reporter_id=? AND reason=? AND created_at > NOW() - INTERVAL 30 DAY", [$me['id'], AUTO_NUDITY_REASON]) >= 3;
     $t = row("SELECT * FROM users WHERE id=?", [$target]);
@@ -399,9 +403,118 @@ function safety_punish($me, $target, $who, $kind, $score, $tag, $where)
     q("INSERT INTO reports (reporter_id, reported_id, reason, details) VALUES (?,?,?,?)", [$me['id'], $target, AUTO_NUDITY_REASON,
         'Showed ' . $what . ' in a ' . $where . ' · seen on ' . ($who === 'self' ? 'their own camera by their app' : 'their video by another member\'s app') . ' · score ' . number_format($score, 2) . ' · ' . $tag . ' '
         . ($ban ? '· account suspended automatically until an administrator restores it' : ($flood ? '· not banned automatically (many reports from this member)' : '· not banned automatically (administrator account)') . ' — please review')
-        . '. Video frames are checked on the phone and never uploaded or stored.']);
+        . '.']);
+    $rid = (int)db()->lastInsertId();
     foreach (rows("SELECT id FROM users WHERE role='admin'") as $ad) notify($ad['id'], 'system', $target, 'Member #' . $target . ($ban ? ' was suspended automatically (until you restore them) for' : ' was reported for') . ' ' . $what . ' in a ' . $where . '. Check Admin → Reports.');
-    return ['banned' => $ban ? ($who === 'self' ? 'me' : 'peer') : null, 'action' => $ban ? $action : null, 'days' => null];
+    return ['banned' => $ban ? ($who === 'self' ? 'me' : 'peer') : null, 'action' => $ban ? $action : null, 'days' => null, 'report_id' => $rid];
+}
+
+/* ---------------- NUDITY SNAPSHOTS (evidence for admin review) ----------------
+ * When the on-device guard ends a video call or a live for nudity, the phone or browser that saw it sends up to
+ * 3 of the frames it flagged. Each one is re-saved as a small JPEG (anything else is dropped), encrypted with
+ * AES-256-GCM (the key is kept in the database) and stored OUTSIDE the website folder, so no web link can reach it.
+ * Only admins can open them, in admin.php (blurred until clicked; every view is logged). They are kept until an
+ * admin deletes them, or the member's account is deleted. Nothing is stored for calls or lives without a violation. */
+const EVIDENCE_MAX_SHOTS = 3;
+function evidence_dir($create = true)
+{
+    static $d = null;
+    if ($d !== null) return $d;
+    $c = [];
+    if (defined('EVIDENCE_DIR') && EVIDENCE_DIR !== '') $c[] = rtrim(EVIDENCE_DIR, '/') . '/';
+    $c[] = dirname(__DIR__) . '/zaventra_private/evidence/'; // e.g. /home/<user>/zaventra_private/evidence (not on the web)
+    $c[] = __DIR__ . '/zv_private/evidence/';                // fallback inside the site, blocked from the web
+    foreach ($c as $x) {
+        if (!@is_dir($x) && $create) @mkdir($x, 0700, true);
+        if (@is_dir($x) && @is_writable($x)) {
+            $deny = "# zv-private\n<IfModule mod_authz_core.c>\n  Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n  Order allow,deny\n  Deny from all\n</IfModule>\nOptions -Indexes\n";
+            foreach ([rtrim($x, '/'), dirname(rtrim($x, '/'))] as $p) if (!@is_file($p . '/.htaccess')) @file_put_contents($p . '/.htaccess', $deny);
+            if (!@is_file($x . 'index.html')) @file_put_contents($x . 'index.html', '');
+            return $d = $x;
+        }
+    }
+    return $d = '';
+}
+/* True when the snapshot folder is outside the website folder (the safest place). */
+function evidence_outside_web() { $d = evidence_dir(false); return $d !== '' && strpos(realpath($d) ?: $d, realpath(__DIR__) ?: __DIR__) !== 0; }
+function evidence_key()
+{
+    static $k = null;
+    if ($k !== null) return $k;
+    $v = (string)val("SELECT v FROM settings WHERE k='evidence_key'");
+    if ($v === '') {
+        q("INSERT IGNORE INTO settings (k, v) VALUES ('evidence_key', ?)", [base64_encode(random_bytes(32))]);
+        $v = (string)val("SELECT v FROM settings WHERE k='evidence_key'");
+    }
+    return $k = base64_decode($v);
+}
+/* A picture someone sent → a clean JPEG of at most 640 px, or null when it is not a real picture. */
+function evidence_clean($raw)
+{
+    $info = @getimagesizefromstring($raw);
+    if (!$info || !in_array($info[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_WEBP], true) || $info[0] < 16 || $info[1] < 16 || $info[0] * $info[1] > 40000000) return null;
+    if (!function_exists('imagecreatefromstring')) return $info[2] === IMAGETYPE_JPEG ? $raw : null;
+    $im = @imagecreatefromstring($raw);
+    if (!$im) return null;
+    $w = imagesx($im); $h = imagesy($im); $s = min(1, 640 / max($w, $h));
+    if ($s < 1) { $nw = max(1, (int)round($w * $s)); $nh = max(1, (int)round($h * $s)); $t = imagecreatetruecolor($nw, $nh); imagecopyresampled($t, $im, 0, 0, 0, 0, $nw, $nh, $w, $h); imagedestroy($im); $im = $t; }
+    ob_start(); imagejpeg($im, null, 78); $out = ob_get_clean(); imagedestroy($im);
+    return $out !== '' ? $out : null;
+}
+/* Save the snapshots sent with a violation. $shots: list of base64 JPEG/PNG (data: URLs are fine). Returns how many were kept. */
+function evidence_save($shots, $reportId, $userId, $reporterId, $source, $refId, $kind, $score)
+{
+    if (!is_array($shots) || !$shots || !$reportId) return 0;
+    $have = (int)val("SELECT COUNT(*) FROM evidence WHERE report_id=?", [$reportId]);
+    $room = max(0, EVIDENCE_MAX_SHOTS * 2 - $have); // a live seen by many viewers: up to 6 per report
+    $dir = evidence_dir();
+    if ($dir === '' || $room === 0) return 0;
+    $n = 0;
+    foreach (array_slice(array_values($shots), 0, min(EVIDENCE_MAX_SHOTS, $room)) as $b64) {
+        if (!is_string($b64) || strlen($b64) > 1500000) continue;
+        $raw = base64_decode(preg_replace('#^data:image/[a-z]+;base64,#i', '', trim($b64)), true);
+        if ($raw === false || strlen($raw) < 100) continue;
+        $jpg = evidence_clean($raw);
+        if ($jpg === null) continue;
+        $sz = @getimagesizefromstring($jpg);
+        $iv = random_bytes(12); $tag = '';
+        $ct = function_exists('openssl_encrypt') ? openssl_encrypt($jpg, 'aes-256-gcm', evidence_key(), OPENSSL_RAW_DATA, $iv, $tag) : false;
+        $blob = $ct !== false ? 'ZV1' . $iv . $tag . $ct : 'ZV0' . $jpg;
+        $file = bin2hex(random_bytes(16)) . '.bin';
+        if (@file_put_contents($dir . $file, $blob) === false) continue;
+        @chmod($dir . $file, 0600);
+        q("INSERT INTO evidence (report_id, user_id, reporter_id, source, ref_id, kind, score, file, w, h, bytes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            [$reportId, $userId, $reporterId, $source, $refId, mb_substr((string)$kind, 0, 40), round((float)$score, 3), $file, (int)($sz[0] ?? 0), (int)($sz[1] ?? 0), strlen($jpg)]);
+        $n++;
+    }
+    return $n;
+}
+/* The JPEG of one snapshot, or null. */
+function evidence_read($e)
+{
+    $dir = evidence_dir(false);
+    $b = $dir !== '' && preg_match('/^[a-f0-9]{32}\.bin$/', (string)$e['file']) ? @file_get_contents($dir . $e['file']) : false;
+    if ($b === false || strlen($b) < 4) return null;
+    if (substr($b, 0, 3) === 'ZV0') return substr($b, 3);
+    if (substr($b, 0, 3) !== 'ZV1' || strlen($b) < 32) return null;
+    $p = openssl_decrypt(substr($b, 31), 'aes-256-gcm', evidence_key(), OPENSSL_RAW_DATA, substr($b, 3, 12), substr($b, 15, 16));
+    return $p === false ? null : $p;
+}
+/* Delete snapshots (rows + files). $where like 'report_id=?' */
+function evidence_delete($where, $params)
+{
+    $dir = evidence_dir(false); $n = 0;
+    foreach (rows("SELECT id, file FROM evidence WHERE $where", $params) as $e) {
+        if ($dir !== '' && preg_match('/^[a-f0-9]{32}\.bin$/', (string)$e['file'])) @unlink($dir . $e['file']);
+        q("DELETE FROM evidence WHERE id=?", [$e['id']]); $n++;
+    }
+    return $n;
+}
+/* A member's account is deleted: their own snapshots go; reports they made about others stay (shown as "deleted member"). */
+function evidence_forget_user($id)
+{
+    evidence_delete('user_id=?', [(int)$id]);
+    q("UPDATE evidence SET reporter_id=0 WHERE reporter_id=?", [(int)$id]);
 }
 
 /* ---------------- LIVE STREAMS ----------------
@@ -705,6 +818,7 @@ function push_web_link($data)
     if ($t === 'live' && !empty($data['live'])) return $base . '?page=live&id=' . (int)$data['live'];
     if ($f && in_array($t, ['message', 'match', 'automatch', 'capsule', 'duel', 'duel_done', 'missed_call', 'call', 'spark'], true)) return $base . '?page=chat&id=' . $f;
     if ($f && in_array($t, ['follow', 'visit', 'super'], true)) return $base . '?page=profile&id=' . $f;
+    if (in_array($t, ['like', 'superlike'], true)) return $base . '?page=likes'; // who liked you (blurred without Premium)
     return $base . '?page=notifications';
 }
 function push_web_part($data, $title, $body, $isCall)
@@ -1614,9 +1728,11 @@ function delete_user($id)
     $id = (int)$id;
     foreach (rows("SELECT filename FROM photos WHERE user_id=?", [$id]) as $p) unlink_upload($p['filename']);
     foreach (rows("SELECT filename FROM verifications WHERE user_id=?", [$id]) as $p) unlink_upload($p['filename']);
+    evidence_forget_user($id);
+    q("UPDATE reports SET reporter_id=0 WHERE reporter_id=? AND reported_id<>?", [$id, $id]); // reports about other members stay
     foreach (['photos' => 'user_id=?', 'verifications' => 'user_id=?', 'likes' => 'from_id=? OR to_id=?', 'matches' => 'user1=? OR user2=?', 'messages' => 'sender_id=? OR receiver_id=?',
                  'notifications' => 'user_id=? OR from_id=?', 'visits' => 'visitor_id=? OR visited_id=?', 'favorites' => 'user_id=? OR fav_id=?', 'follows' => 'follower_id=? OR followed_id=?', 'blocks' => 'blocker_id=? OR blocked_id=?',
-                 'reports' => 'reporter_id=? OR reported_id=?', 'api_tokens' => 'user_id=?', 'spark_answers' => 'user_id=?', 'safe_dates' => 'user_id=?', 'users' => 'id=?'] as $t => $w) {
+                 'reports' => 'reported_id=?', 'api_tokens' => 'user_id=?', 'spark_answers' => 'user_id=?', 'safe_dates' => 'user_id=?', 'users' => 'id=?'] as $t => $w) {
         q("DELETE FROM `$t` WHERE $w", array_fill(0, substr_count($w, '?'), $id));
     }
 }
@@ -2300,7 +2416,11 @@ case 'call/violation':
     q("INSERT INTO call_signals (call_id, from_id, kind, payload) VALUES (?,?,?,?)", [$c['id'], $me['id'], 'bye', '{"reason":"nudity"}']);
     sync_bump([$c['caller_id'], $c['callee_id']], 'call');
     $target = $who === 'self' ? (int)$me['id'] : $peer;
-    ok(safety_punish($me, $target, $who, $kind, $score, 'call #' . (int)$c['id'], 'video call'));
+    $res = safety_punish($me, $target, $who, $kind, $score, 'call #' . (int)$c['id'], 'video call');
+    // the frames the guard flagged, for the admin's review (kept until an admin deletes them)
+    $res['snapshots'] = evidence_save(inp('shots'), $res['report_id'] ?? 0, $target, (int)$me['id'], 'call', (int)$c['id'], $kind, $score);
+    unset($res['report_id']);
+    ok($res);
 
 /* ---- live streams ---- */
 case 'live/list':
@@ -2440,7 +2560,10 @@ case 'live/violation':
     $min = $kind === 'nsfw' ? $S['nsfw'] : ($kind === 'KNOWN_IMAGE' ? 0.5 : $S['parts']);
     if ($score < $min - 0.001) fail('Score too low.', 422);
     if ($l['status'] === 'live') { q("UPDATE lives SET status='ended', ended_at=NOW(), end_reason='safety' WHERE id=?", [$l['id']]); live_closed($l['id'], 'safety'); }
-    ok(safety_punish($me, (int)$l['host_id'], $who === 'self' ? 'self' : 'peer', $kind, $score, 'live #' . (int)$l['id'], 'live stream'));
+    $res = safety_punish($me, (int)$l['host_id'], $who === 'self' ? 'self' : 'peer', $kind, $score, 'live #' . (int)$l['id'], 'live stream');
+    $res['snapshots'] = evidence_save(inp('shots'), $res['report_id'] ?? 0, (int)$l['host_id'], (int)$me['id'], 'live', (int)$l['id'], $kind, $score);
+    unset($res['report_id']);
+    ok($res);
 
 case 'live/webhook':
     // LiveKit tells us who joined / left a live room. Signed with the live server key (sha256 of the body).

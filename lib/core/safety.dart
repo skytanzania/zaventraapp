@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -8,7 +9,7 @@ import 'package:tflite_flutter/tflite_flutter.dart';
 
 import 'monitor.dart';
 
-/// Free safety checks that run entirely on the phone — no internet, no paid API, nothing uploaded.
+/// Free safety checks that run on the phone — no paid API. Video frames are only sent when nudity ends a call or live (see SafetySnapshots).
 ///
 ///  * [Nudity]: the open-source Yahoo "open_nsfw" model (BSD licence) scores an image
 ///    0..1 for nudity / sexual content. Used on profile photos and on video-call frames.
@@ -209,7 +210,8 @@ class FrameResult {
   final double nsfw;
   final Map<String, double> parts;
   final String hash;
-  const FrameResult(this.nsfw, this.parts, this.hash);
+  final Uint8List? raw; // the frame itself, kept only while it is needed as a safety snapshot
+  const FrameResult(this.nsfw, this.parts, this.hash, [this.raw]);
   double part(String k) => parts[k] ?? 0;
   double get face => part('FACE_FEMALE') > part('FACE_MALE') ? part('FACE_FEMALE') : part('FACE_MALE');
 
@@ -219,7 +221,44 @@ class FrameResult {
     final n = await Nudity.scoreInput(p.nsfw);
     final b = await BodyParts.scoresInput(p.parts);
     if (n == null && b == null) return null;
-    return FrameResult(n ?? 0, b ?? const {}, p.hash);
+    return FrameResult(n ?? 0, b ?? const {}, p.hash, bytes);
+  }
+}
+
+/// A small JPEG (at most 480 px) of a flagged frame, for the admin's review.
+Uint8List? _snapshotJpeg(Uint8List bytes) {
+  final src = img.decodeImage(bytes);
+  if (src == null) return null;
+  final big = src.width >= src.height ? src.width : src.height;
+  final out = big > 480 ? (src.width >= src.height ? img.copyResize(src, width: 480) : img.copyResize(src, height: 480)) : src;
+  return Uint8List.fromList(img.encodeJpg(out, quality: 72));
+}
+
+/// The last few frames the guard flagged as nudity. They stay in memory only and are sent
+/// (as small JPEGs) just when the call or live is ended for nudity, so an admin can check the
+/// suspension. Cleared when the screen closes.
+class SafetySnapshots {
+  static const max = 3;
+  final List<Uint8List> _frames = [];
+  void add(Uint8List? raw) {
+    if (raw == null || raw.isEmpty) return;
+    _frames.add(raw);
+    if (_frames.length > max) _frames.removeAt(0);
+  }
+
+  void clear() => _frames.clear();
+  bool get isEmpty => _frames.isEmpty;
+
+  /// Base64 JPEGs, newest last. Never throws; gives up after a few seconds.
+  Future<List<String>> encode() async {
+    final out = <String>[];
+    try {
+      for (final f in List<Uint8List>.from(_frames)) {
+        final j = await compute(_snapshotJpeg, f).timeout(const Duration(seconds: 4));
+        if (j != null) out.add(base64Encode(j));
+      }
+    } catch (_) {}
+    return out;
   }
 }
 
