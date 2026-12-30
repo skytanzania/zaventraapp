@@ -3,7 +3,6 @@
  *  ZAVENTRA — Mobile API (JSON)  ·  https://zaventra.salesmaster.co.tz/api.php
  *  Shares the database, uploads/ folder and settings with the website (index.php).
  *  All tables and columns are created / upgraded automatically.
- *  Built for SKY TANZANIA TECHNOLOGY
  *
  *  Auth:  Authorization: Bearer <token>   (or X-Auth-Token: <token>)
  *  Route: api.php?r=<route>               e.g. api.php?r=auth/login
@@ -1480,7 +1479,8 @@ function refresh_primary($uid)
 }
 
 /* ---------------- USER JSON ---------------- */
-function active_vibe($u) { return (!empty($u['vibe']) && !empty($u['vibe_until']) && strtotime($u['vibe_until']) > time()) ? ['key' => $u['vibe'], 'label' => vibes()[$u['vibe']] ?? ''] : null; }
+/* "Today's vibe" was removed from ZAVENTRA: never shown anymore, also not in older app versions. */
+function active_vibe($u) { return null; }
 function card($u, $me, $forceBlur = false)
 {
     list($photo, $blur) = photo_url_for($u, $me, $u['photo'], $forceBlur);

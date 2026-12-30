@@ -39,7 +39,6 @@ class MeScreen extends StatelessWidget {
     if (!s.loggedIn) return _GuestMe();
     final u = s.user ?? {};
     final completeness = asInt(u['completeness']) ?? 0;
-    final vibe = u['vibe'] is Map ? asStr((u['vibe'] as Map)['key']) : null;
     final dna = asStr(u['dna']) ?? '';
     final dnaDone = RegExp('[1-4]').allMatches(dna).length;
     final kind = asMap(u['kindness']);
@@ -83,20 +82,6 @@ class MeScreen extends StatelessWidget {
                 Expanded(child: OutlinedButton.icon(onPressed: () => push(context, ProfileScreen(userId: s.myId)), icon: Icon(Icons.visibility_outlined), label: Text(tr('Preview')))),
                 SizedBox(width: 10),
                 Expanded(child: FilledButton.icon(onPressed: () => push(context, EditProfileScreen()), icon: Icon(Icons.edit_outlined), label: Text(tr('Edit profile')))),
-              ]),
-            ]),
-          ),
-          ZCard(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              SectionTitle(tr("Today's vibe"), icon: Icons.mood_rounded),
-              Text(tr('Tell people what you are up for. Lasts 24 hours — others can filter Discover by vibe.'), style: TextStyle(color: ZColors.muted, fontSize: 13)),
-              SizedBox(height: 12),
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                ...s.vibes.entries.map((e) => ChoiceChip(
-                      label: Text(tr(e.value)),
-                      selected: vibe == e.key,
-                      onSelected: (_) => _setVibe(context, vibe == e.key ? 'none' : e.key),
-                    )),
               ]),
             ]),
           ),
@@ -146,17 +131,6 @@ class MeScreen extends StatelessWidget {
   static String _date(dynamic iso) {
     final d = parseTs(iso);
     return d == null ? '' : '${d.day}/${d.month}/${d.year}';
-  }
-
-  Future<void> _setVibe(BuildContext context, String key) async {
-    try {
-      final r = await Api.post('me/vibe', {'vibe': key});
-      if (!context.mounted) return;
-      context.read<AppState>().setUser(r['user']);
-      showSnack(context, key == 'none' ? tr('Vibe cleared') : tr('Vibe set for 24 hours ✨'));
-    } on ApiException catch (e) {
-      if (context.mounted) showSnack(context, e.message, error: true);
-    }
   }
 
   String _walletLine(AppState s) {

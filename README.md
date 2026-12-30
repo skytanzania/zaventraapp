@@ -1,6 +1,6 @@
 # ZAVENTRA — Global Dating App
 
-Flutter Android app + PHP API + website, built for **SKY TANZANIA TECHNOLOGY**.
+Flutter Android app + PHP API + website.
 
 - **App**: Flutter (Material 3), talks to `https://zaventra.salesmaster.co.tz/api.php`
 - **Server** (`server/`): `api.php` (mobile JSON API) and `index.php` (website + admin panel). They share one MySQL database and one `uploads/` folder. All tables and columns are created automatically.

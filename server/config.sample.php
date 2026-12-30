@@ -80,7 +80,7 @@ define('FIREBASE_VAPID_KEY', '');     // the Web Push "Key pair" (long text star
  *  Calls work without this on most networks (Google STUN). For callers behind strict mobile
  *  or office networks, run coturn (e.g. on your Contabo server) with use-auth-secret and set:
  * --------------------------------------------------------------------- */
-define('TURN_URLS', '');      // e.g. 'turn:turn.skytanzania.co.tz:3478?transport=udp,turn:turn.skytanzania.co.tz:3478?transport=tcp'
+define('TURN_URLS', '');      // e.g. 'turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp'
 define('TURN_SECRET', '');    // the same static-auth-secret as in turnserver.conf
 
 // Email (PHPMailer — upload the PHPMailer folder next to index.php). Create the mailbox in cPanel → Email Accounts,

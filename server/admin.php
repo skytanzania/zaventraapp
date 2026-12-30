@@ -593,7 +593,7 @@ function a_top($title, $tab)
 function a_bottom()
 { ?>
   </div>
-  <footer class="foot"><?= e(site()) ?> Admin <?= ADMIN_VERSION ?> · <?= date('Y') ?> SKY TANZANIA TECHNOLOGY</footer>
+  <footer class="foot"><?= e(site()) ?> Admin <?= ADMIN_VERSION ?> · <?= date('Y') ?></footer>
 </div>
 <script><?php a_js(); ?></script>
 </body></html>

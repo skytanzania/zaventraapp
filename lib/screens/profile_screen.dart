@@ -439,7 +439,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
               Wrap(spacing: 8, runSpacing: 8, children: [
                 if (asBool(kind['badge'])) Pill(tr('💚 Kind Replier'), color: ZColors.greenText, bg: ZColors.tint(Color(0xFFE7F8EE))),
                 if (asInt(kind['reply_rate']) != null) Pill(trf('Replies to {0}% of first messages', [asInt(kind['reply_rate'])]), icon: Icons.reply_rounded),
-                if (m.vibeLabel != null) Pill(m.vibeLabel!, bg: ZColors.tint(Color(0xFFFFF3DC)), color: ZColors.amberText),
                 if (m.goal != null) Pill('💞 ${m.goal}'),
               ]),
               SizedBox(height: 14),

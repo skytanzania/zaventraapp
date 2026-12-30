@@ -107,6 +107,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _confirmLogout() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        icon: const Icon(Icons.logout_rounded),
+        title: Text(tr('Log out of ZAVENTRA?')),
+        content: Text(tr('You can log back in any time.')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Log out'))),
+        ],
+      ),
+    );
+    if (ok == true && mounted) await context.read<AppState>().logout();
+  }
+
   void _open(String page) => launchUrl(Uri.parse('${AppConfig.siteUrl}?page=$page'), mode: LaunchMode.externalApplication);
 
   @override
@@ -241,7 +257,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ListTile(
               leading: Icon(Icons.logout),
               title: Text(tr('Log out'), style: TextStyle(fontWeight: FontWeight.w700)),
-              onTap: () => context.read<AppState>().logout(),
+              onTap: _confirmLogout,
             ),
             ListTile(
               leading: Icon(Icons.delete_forever_outlined, color: ZColors.red),

@@ -31,7 +31,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
   bool _loadingMore = false;
   String? _error;
   int _likesLeft = -1;
-  String? _vibe;
   bool _dnaSort = false;
   bool _nearby = false;
   double _radius = 50;
@@ -66,7 +65,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
     try {
       final s = context.read<AppState>();
       final q = <String, dynamic>{};
-      if (_vibe != null) q['vibe'] = _vibe;
       if (_dnaSort) q['sort'] = 'dna';
       if (reset) {
         _round = 0;
@@ -116,9 +114,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
         _likesLeft = asInt(r['likes_left']) ?? -1;
         _loading = false;
       });
-      if (newRound && list.isNotEmpty && mounted && (reset || _cards.length <= list.length)) {
-        showSnack(context, tr("You've seen everyone — here they are again 🔁"));
-      }
     } on ApiException catch (e) {
       if (!mounted) return;
       if (e.code == 'location') {
@@ -293,7 +288,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
   }
 
   Widget _filterBar(AppState s) {
-    final vibes = s.vibes;
     return SizedBox(
       height: 46,
       child: ListView(
@@ -332,28 +326,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
               },
             ),
           ),
-          Padding(
-            padding: EdgeInsets.only(right: 8),
-            child: ChoiceChip(
-              label: Text(tr('All vibes')),
-              selected: _vibe == null,
-              onSelected: (_) {
-                setState(() => _vibe = null);
-                _load();
-              },
-            ),
-          ),
-          ...vibes.entries.map((e) => Padding(
-                padding: EdgeInsets.only(right: 8),
-                child: ChoiceChip(
-                  label: Text(tr(e.value)),
-                  selected: _vibe == e.key,
-                  onSelected: (_) {
-                    setState(() => _vibe = _vibe == e.key ? null : e.key);
-                    _load();
-                  },
-                ),
-              )),
         ],
       ),
     );
@@ -368,9 +340,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> with SingleTickerProvid
         title: tr("You've seen everyone for now"),
         text: _nearby
             ? trf('No one new within {0} km right now. Try a bigger distance.', [_radius.round()])
-            : _vibe != null
-                ? tr('No one has this vibe right now. Try all vibes.')
-                : tr('Widen your age range or country — new members join every day.'),
+            : tr('Widen your age range or country — new members join every day.'),
         action: Wrap(spacing: 10, runSpacing: 10, alignment: WrapAlignment.center, children: [
           if (_nearby) FilledButton(onPressed: () => _toggleNearby(true), child: Text(tr('Change distance')))
           else if (context.read<AppState>().loggedIn) FilledButton(onPressed: () => push(context, EditProfileScreen(focusPrefs: true)).then((_) => _load()), child: Text(tr('Adjust preferences'))),
@@ -477,7 +447,6 @@ class _SwipeCard extends StatelessWidget {
     final superO = offset.dx.abs() < 80 ? (-offset.dy / 140).clamp(0.0, 1.0).toDouble() : 0.0;
     final gh = goldenHours(myTzOffset(), m.tz);
     final chips = <Widget>[
-      if (m.vibeLabel != null) _chip(m.vibeLabel!),
       if (m.goal != null) _chip('💞 ${m.goal}'),
       if (gh != null && gh.diffHours != 0) _chip(trf('🕰 {0} for {1}', [gh.theirTime, m.name])),
       if (m.occupation != null) _chip('💼 ${m.occupation}'),
