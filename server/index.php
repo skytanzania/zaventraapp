@@ -2732,7 +2732,7 @@ function static_page($title, $html)
 function page_child_safety()
 {
     $contact = SAFETY_CONTACT_EMAIL !== '' ? SAFETY_CONTACT_EMAIL : setting('contact_email');
-    static_page('Child Safety Standards', '<p class="lead"><b>' . e(site()) . '</b> (listed on Google Play as <b>ZAVENTRA – Global Dating</b>) has <b>zero tolerance for child sexual abuse and exploitation (CSAE)</b>. These standards apply to our Android app and our website.</p>
+    static_page('Child Safety Standards', '<p class="lead"><b>' . e(site()) . '</b> (listed on Google Play as <b>ZAVENTRA – Global Dating</b>), developed and operated by <b>TRUMPET DEVELOPERS</b>, has <b>zero tolerance for child sexual abuse and exploitation (CSAE)</b>. These standards apply to our Android app and our website.</p>
 <p class="muted">Last updated: ' . date('F j, Y') . '</p>
 <h3 id="prohibited"><i class="fa-solid fa-ban"></i> What is prohibited</h3>
 <p>The following are strictly prohibited on ' . e(site()) . ' and lead to immediate, permanent removal:</p>
@@ -2766,7 +2766,7 @@ function page_child_safety()
 <h3 id="compliance"><i class="fa-solid fa-scale-balanced"></i> Legal compliance</h3>
 <p>' . e(site()) . ' complies with applicable child-safety laws and regulations, and with the Google Play Child Safety Standards policy. These standards form part of our <a href="?page=terms">Terms of Service</a>.</p>
 <h3 id="contact"><i class="fa-solid fa-envelope"></i> Child-safety point of contact</h3>
-<p>Our designated contact for child-safety and CSAM-prevention matters is ' . ($contact ? '<a href="mailto:' . e($contact) . '">' . e($contact) . '</a>' : 'available through the contact address in the app') . '.</p>');
+<p>Our designated contact for child-safety and CSAM-prevention matters is ' . ($contact ? '<a href="mailto:' . e($contact) . '">' . e($contact) . '</a>' : 'available through the contact address in the app') . ' (TRUMPET DEVELOPERS, Dar es Salaam, Tanzania).</p>');
 }
 function page_safety()
 {
