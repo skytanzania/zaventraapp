@@ -8,6 +8,7 @@ import '../core/app_state.dart';
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'chat_screen.dart';
 import 'edit_profile_screen.dart';
 import 'premium_screen.dart';
 import 'profile_screen.dart';
@@ -79,6 +80,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         return Icons.phone_missed_rounded;
       case 'gift':
         return Icons.card_giftcard_rounded;
+      case 'date':
+        return Icons.wb_sunny_rounded;
+      case 'goodbye':
+        return Icons.volunteer_activism_rounded;
       default:
         return Icons.notifications_rounded;
     }
@@ -89,6 +94,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final uid = asInt(n['user_id']);
     if (asBool(n['gated'])) {
       push(context, PremiumScreen());
+    } else if (uid != null && (t == 'date' || t == 'goodbye')) {
+      push(context, ChatScreen(userId: uid));
     } else if (uid != null) {
       push(context, ProfileScreen(userId: uid));
     } else if (t.startsWith('photo') || t == 'verification_rejected') {

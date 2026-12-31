@@ -43,7 +43,7 @@ class _HomeShellState extends State<HomeShell> {
         if (id != null) Calls.incoming(id);
         return;
       }
-      const toChat = ['message', 'match', 'automatch', 'capsule', 'duel', 'duel_done', 'missed_call'];
+      const toChat = ['message', 'match', 'automatch', 'capsule', 'duel', 'duel_done', 'missed_call', 'date', 'goodbye'];
       if (toChat.contains(type) && from != null && from > 0) {
         nav?.popUntil((r) => r.isFirst);
         nav?.push(MaterialPageRoute(builder: (_) => ChatScreen(userId: from)));

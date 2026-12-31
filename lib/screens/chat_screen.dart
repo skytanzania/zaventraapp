@@ -41,6 +41,7 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _canMessage = true;
   bool _matched = false;
   bool _revealed = true;
+  String _goodbye = ''; // 'me' / 'them' when the chat ended with a kind goodbye
   bool _sending = false;
   bool _showGolden = true;
   int _last = 0;
@@ -135,6 +136,7 @@ class _ChatScreenState extends State<ChatScreen> {
         _canMessage = asBool(r['can_message']);
         _matched = asBool(r['matched']);
         _revealed = asBool(r['revealed']);
+        _goodbye = asStr(r['goodbye']) ?? '';
         _msgs
           ..clear()
           ..addAll(asMapList(r['messages']));
@@ -177,6 +179,11 @@ class _ChatScreenState extends State<ChatScreen> {
         _online = asBool(r['online']);
       });
       if (fresh.isNotEmpty && !_revealed) _maybeReveal();
+      // the other person said goodbye, or wrote again after one: reload what this chat allows
+      if (fresh.any((m) => !asBool(m['mine']) && (asStr(m['kind']) == 'goodbye' || _goodbye == 'them'))) {
+        _poll?.cancel();
+        await _load();
+      }
     } catch (_) {}
   }
 
@@ -352,6 +359,7 @@ class _ChatScreenState extends State<ChatScreen> {
         _msgs.add(m);
         _last = asInt(m['id']) ?? _last;
         _left = asInt(r['messages_left']) ?? _left;
+        if (_goodbye == 'me') _goodbye = '';
       });
       context.read<AppState>().setMessagesLeft(_left);
       if (_left == 0) {
@@ -416,6 +424,12 @@ class _ChatScreenState extends State<ChatScreen> {
               onTap: () => Navigator.pop(ctx, 'capsule'),
             ),
             ListTile(
+              leading: const Text('☀️', style: TextStyle(fontSize: 28)),
+              title: Text(tr('Golden Hour call'), style: TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: Text(tr('Book a call at a time when you are both awake.')),
+              onTap: () => Navigator.pop(ctx, 'golden'),
+            ),
+            ListTile(
               leading: const Text('⚔️', style: TextStyle(fontSize: 28)),
               title: Text(tr('This or That duel'), style: TextStyle(fontWeight: FontWeight.w800)),
               subtitle: Text(trf('5 quick picks each, then see how in sync you are with {0}.', [_other?.name ?? 'them'])),
@@ -428,6 +442,176 @@ class _ChatScreenState extends State<ChatScreen> {
     if (!mounted || pick == null) return;
     if (pick == 'capsule') await _capsule();
     if (pick == 'duel') await _startDuel();
+    if (pick == 'golden') await _bookCall();
+  }
+
+  /// Golden Hour call: pick voice or video and one of the suggested times (both people are awake).
+  Future<void> _bookCall() async {
+    final List<DateTime> slots;
+    final int theirTz;
+    try {
+      final r = await Api.get('date/slots', {'with': widget.userId});
+      slots = asStrList(r['slots']).map(DateTime.tryParse).whereType<DateTime>().toList();
+      theirTz = asInt(r['their_tz']) ?? 0;
+    } on ApiException catch (e) {
+      if (mounted) showSnack(context, e.message, error: true);
+      return;
+    }
+    if (!mounted) return;
+    var type = 'voice';
+    final at = await showModalBottomSheet<DateTime>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: ZColors.sheet,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, upd) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * .8),
+            child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(18, 18, 18, 10), children: [
+              Text('☀️ ${tr('Golden Hour call')}', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: ZColors.ink)),
+              const SizedBox(height: 4),
+              Text(tr('Book a call at a time when you are both awake.'), style: TextStyle(color: ZColors.muted)),
+              const SizedBox(height: 12),
+              Wrap(spacing: 8, children: [
+                ChoiceChip(label: Text(tr('Voice call')), selected: type == 'voice', onSelected: (_) => upd(() => type = 'voice')),
+                ChoiceChip(label: Text(tr('Video call')), selected: type == 'video', onSelected: (_) => upd(() => type = 'video')),
+              ]),
+              const SizedBox(height: 6),
+              for (final s in slots)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.wb_sunny_rounded, color: ZColors.gold),
+                  title: Text(DateFormat('EEE d MMM, HH:mm').format(s.toLocal()), style: const TextStyle(fontWeight: FontWeight.w800)),
+                  subtitle: Text(trf('{0} for {1}', [DateFormat('EEE HH:mm').format(s.toUtc().add(Duration(minutes: theirTz))), _other?.name ?? ''])),
+                  onTap: () => Navigator.pop(ctx, s),
+                ),
+            ]),
+          ),
+        ),
+      ),
+    );
+    if (at == null || !mounted) return;
+    try {
+      final r = await Api.post('date/propose', {'to': widget.userId, 'at': at.toUtc().toIso8601String(), 'type': type});
+      if (!mounted) return;
+      final m = asMap(r['message']);
+      setState(() {
+        _msgs.add(m);
+        _last = asInt(m['id']) ?? _last;
+        _left = asInt(r['messages_left']) ?? _left;
+      });
+      Monitor.event('golden_call_booked');
+      context.read<AppState>().setMessagesLeft(_left);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      e.status == 402 ? showPremiumUpsell(context, e.message) : showSnack(context, e.message, error: true);
+    }
+  }
+
+  Future<void> _answerCall(Map<String, dynamic> m, String op) async {
+    try {
+      final r = await Api.post('date/answer', {'id': asMap(m['date'])['id'], 'op': op});
+      if (mounted) setState(() => m['date'] = asMap(r['date']));
+    } on ApiException catch (e) {
+      if (mounted) showSnack(context, e.message, error: true);
+      _reloadRecent();
+    }
+  }
+
+  Widget _dateCard(Map<String, dynamic> m, Member o) {
+    final d = asMap(m['date']);
+    final mine = asBool(d['mine']);
+    final video = asStr(d['type']) == 'video';
+    final at = DateTime.tryParse(asStr(d['at']) ?? '')?.toLocal();
+    var st = asStr(d['status']) ?? '';
+    final now = DateTime.now();
+    if (at != null && ((st == 'proposed' && at.isBefore(now)) || (st == 'accepted' && at.isBefore(now.subtract(const Duration(minutes: 30)))))) st = 'passed';
+    final canCall = st == 'accepted' && at != null && at.isBefore(now.add(const Duration(minutes: 10)));
+    final text = switch (st) {
+      'proposed' => mine ? trf('Waiting for {0} to answer…', [o.name]) : tr('You are both awake then. Can you make it?'),
+      'accepted' => tr("It's a date! We'll remind you both. 💚"),
+      'declined' => tr('Declined'),
+      'cancelled' => tr('Cancelled'),
+      _ => tr('This time has passed'),
+    };
+    Widget light(String label, VoidCallback f) => FilledButton(
+        style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: ZColors.brand), onPressed: f, child: Text(label));
+    Widget ghost(String label, VoidCallback f) => TextButton(style: TextButton.styleFrom(foregroundColor: Colors.white70), onPressed: f, child: Text(label));
+    return Container(
+      width: 270,
+      margin: const EdgeInsets.only(top: 8, bottom: 2),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(gradient: zNightGradient, borderRadius: BorderRadius.circular(22)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Text('☀️', style: TextStyle(fontSize: 22)),
+          const SizedBox(width: 8),
+          Expanded(child: Text(tr('Golden Hour call'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16.5))),
+          Icon(video ? Icons.videocam_rounded : Icons.call_rounded, color: Colors.white70, size: 20),
+        ]),
+        const SizedBox(height: 8),
+        if (at != null) Text(DateFormat('EEE d MMM, HH:mm').format(at), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 18)),
+        const SizedBox(height: 4),
+        Text(text, style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w600)),
+        if (st == 'proposed' || st == 'accepted')
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Wrap(spacing: 8, runSpacing: 4, children: [
+              if (st == 'proposed' && !mine) ...[light(tr('Accept'), () => _answerCall(m, 'accept')), ghost(tr('Decline'), () => _answerCall(m, 'decline'))],
+              if (canCall) light(tr('Call now'), () => Calls.start(context, o, video ? 'video' : 'voice')),
+              if (st == 'accepted' || mine) ghost(tr('Cancel'), () => _answerCall(m, 'cancel')),
+            ]),
+          ),
+      ]),
+    );
+  }
+
+  /// No-Ghost Promise: end the chat with one kind message instead of silence.
+  static const _goodbyes = [
+    "It was lovely chatting with you, but I don't feel we're a match. I wish you all the best!",
+    "I've met someone and want to give it a real chance. Thank you for your kindness, take care!",
+    "I'm taking a break from dating. Thank you for the nice talks, and good luck!",
+  ];
+  Future<void> _sayGoodbye() async {
+    final i = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: ZColors.sheet,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * .8),
+          child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(18, 18, 18, 10), children: [
+            Text('💚 ${tr('Say a kind goodbye')}', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: ZColors.ink)),
+            const SizedBox(height: 4),
+            Text(tr('No ghosting: choose a message. It ends the chat kindly for both of you.'), style: TextStyle(color: ZColors.muted)),
+            const SizedBox(height: 10),
+            for (var k = 0; k < _goodbyes.length; k++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(alignment: AlignmentDirectional.centerStart, padding: const EdgeInsets.all(14)),
+                  onPressed: () => Navigator.pop(ctx, k),
+                  child: Text(tr(_goodbyes[k]), style: TextStyle(color: ZColors.ink, fontWeight: FontWeight.w600)),
+                ),
+              ),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Not now'))),
+          ]),
+        ),
+      ),
+    );
+    if (i == null || !mounted) return;
+    try {
+      await Api.post('goodbye', {'id': widget.userId, 'text': i});
+      if (!mounted) return;
+      Monitor.event('kind_goodbye');
+      showSnack(context, tr('Your goodbye was sent. Thank you for being kind. 💚'));
+      _poll?.cancel();
+      await _load();
+    } on ApiException catch (e) {
+      if (mounted) showSnack(context, e.message, error: true);
+    }
   }
 
   Future<void> _capsule() async {
@@ -600,6 +784,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 if (v == 'profile') push(context, ProfileScreen(userId: o.id));
                 if (v == 'date') push(context, SafeDateFormScreen(withMember: o));
                 if (v == 'report') showReportSheet(context, o.id, o.name);
+                if (v == 'goodbye') _sayGoodbye();
                 if (v == 'unmatch') {
                   await Api.post('unmatch', {'id': o.id});
                   if (mounted) Navigator.pop(context);
@@ -614,6 +799,7 @@ class _ChatScreenState extends State<ChatScreen> {
               itemBuilder: (_) => [
                 PopupMenuItem(value: 'profile', child: Text(tr('View profile'))),
                 PopupMenuItem(value: 'date', child: Text(tr('🛡 Plan a Safe Date'))),
+                if (_goodbye.isEmpty && (_matched || _msgs.isNotEmpty)) PopupMenuItem(value: 'goodbye', child: Text('💚 ${tr('Say a kind goodbye')}')),
                 if (_matched) PopupMenuItem(value: 'unmatch', child: Text(tr('Unmatch'))),
                 PopupMenuItem(value: 'report', child: Text(tr('Report'))),
                 PopupMenuItem(value: 'block', child: Text(tr('Block'))),
@@ -638,7 +824,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   if (_canMessage && _msgs.isEmpty && _left != 0) _iceBar(o),
                   if (_canMessage && _left > 0) _freeLeftBar(),
                   !_canMessage
-                      ? _locked(o)
+                      ? (_goodbye == 'them' ? _endedKindly(o) : _locked(o))
                       : _left == 0
                           ? _upgradeBar(o)
                           : _composer(),
@@ -723,6 +909,9 @@ class _ChatScreenState extends State<ChatScreen> {
         if (asStr(m['kind']) == 'duel' && m['duel'] != null) {
           return Align(alignment: mine ? Alignment.centerRight : Alignment.centerLeft, child: _duelCard(m, mine));
         }
+        if (asStr(m['kind']) == 'date' && m['date'] != null) {
+          return Align(alignment: mine ? Alignment.centerRight : Alignment.centerLeft, child: _dateCard(m, o));
+        }
         if (asBool(m['sealed'])) {
           return Align(alignment: Alignment.centerLeft, child: _sealedCard(m));
         }
@@ -774,7 +963,9 @@ class _ChatScreenState extends State<ChatScreen> {
                           capsuleAt.isAfter(DateTime.now()) ? trf('⏳ Time capsule · opens {0}', [DateFormat('MMM d, HH:mm').format(capsuleAt)]) : tr('⏳ Time capsule · opened'),
                           style: TextStyle(color: mine ? Colors.white70 : ZColors.violet, fontSize: 11.5, fontWeight: FontWeight.w800)),
                     ),
-                  Text(asStr(m['body']) ?? '', style: TextStyle(color: mine ? Colors.white : ZColors.ink, fontSize: 15.5, height: 1.35)),
+                  if (asStr(m['kind']) == 'goodbye')
+                    Text('💚 ${tr('Kind goodbye')}', style: TextStyle(color: mine ? Colors.white70 : ZColors.greenText, fontSize: 11.5, fontWeight: FontWeight.w800)),
+                  Text(asStr(m['kind']) == 'goodbye' ? tr(asStr(m['body']) ?? '') : (asStr(m['body']) ?? ''), style: TextStyle(color: mine ? Colors.white : ZColors.ink, fontSize: 15.5, height: 1.35)),
                 ]),
               ),
               ),
@@ -986,6 +1177,16 @@ class _ChatScreenState extends State<ChatScreen> {
               onPressed: () => push(context, PremiumScreen()).then((_) => _load()),
             ),
           ]),
+        ),
+      );
+
+  Widget _endedKindly(Member o) => SafeArea(
+        top: false,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(18),
+          color: ZColors.tint(const Color(0xFFE7F8EE)),
+          child: Text(trf('{0} said a kind goodbye. We hope your next match is the one. 💚', [o.name]), textAlign: TextAlign.center, style: TextStyle(color: ZColors.greenText, fontWeight: FontWeight.w700)),
         ),
       );
 

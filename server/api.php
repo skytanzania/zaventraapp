@@ -11,7 +11,7 @@
 define('API_VERSION', '2.2.0');
 const AUTO_NUDITY_REASON = 'Nudity in a video call (auto-detected)';
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
-define('SCHEMA_REV', '3.11.0');
+define('SCHEMA_REV', '3.12.0');
 define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 10);
@@ -182,6 +182,9 @@ function schema()
             'idx' => ['KEY k_gift_to (to_id, id)', 'KEY k_gift_from (from_id, id)', 'KEY k_gift_ctx (context, ref_id)', 'KEY k_gift_created (created_at)']],
         'coin_log' => ['cols' => ['id' => $id, 'user_id' => $uid, 'kind' => "VARCHAR(12) NOT NULL", 'coins' => "INT NOT NULL DEFAULT 0", 'points' => "INT NOT NULL DEFAULT 0",
             'ref' => "VARCHAR(80) NOT NULL DEFAULT ''", 'created_at' => $ts], 'idx' => ['KEY k_cl_user (user_id, id)', 'KEY k_cl_kind (kind, created_at)']],
+        'call_dates' => ['cols' => ['id' => $id, 'from_id' => $uid, 'to_id' => $uid, 'type' => "VARCHAR(5) NOT NULL DEFAULT 'voice'", 'at' => "DATETIME NOT NULL", 'status' => "VARCHAR(10) NOT NULL DEFAULT 'proposed'",
+            'rem_soon' => "TINYINT(1) NOT NULL DEFAULT 0", 'rem_now' => "TINYINT(1) NOT NULL DEFAULT 0", 'created_at' => $ts], 'idx' => ['KEY k_cd_pair (from_id, to_id)', 'KEY k_cd_to (to_id)', 'KEY k_cd_due (status, at)']],
+        'goodbyes' => ['cols' => ['id' => $id, 'by_id' => $uid, 'to_id' => $uid, 'created_at' => $ts], 'idx' => ['KEY k_gb_by (by_id, to_id)', 'KEY k_gb_to (to_id)']],
         'duels' => ['cols' => ['id' => $id, 'a_id' => $uid, 'b_id' => $uid, 'qs' => "VARCHAR(60) NOT NULL", 'a_ans' => "VARCHAR(10) NULL", 'b_ans' => "VARCHAR(10) NULL",
             'created_at' => $ts, 'done_at' => "DATETIME NULL"], 'idx' => ['KEY k_duel_a (a_id, b_id)', 'KEY k_duel_b (b_id)']],
     ];
@@ -277,6 +280,7 @@ function can_message($me, $oid)
 {
     if (!$me || (int)$me['id'] === (int)$oid || blocked($me['id'], $oid)) return false;
     if (matched($me['id'], $oid)) return true;
+    if (goodbye_state($me['id'], $oid) === 'them') return false; // they ended the chat kindly
     if (val("SELECT 1 FROM messages WHERE sender_id=? AND receiver_id=? LIMIT 1", [$oid, $me['id']])) return true;
     $t = row("SELECT msg_privacy, status FROM users WHERE id=?", [$oid]);
     return $t && $t['status'] === 'active' && $t['msg_privacy'] !== 'matches';
@@ -715,7 +719,7 @@ function defer_job($fn)
 }
 function notify($uid, $type, $from = null, $data = '') {
     $sk = ['like' => 'likes', 'superlike' => 'likes', 'match' => 'matches', 'automatch' => 'matches', 'follow' => 'follow', 'visit' => 'likes',
-        'premium' => 'me', 'verified' => 'me', 'photo_approved' => 'me', 'photo_rejected' => 'me', 'purchase' => 'me', 'gift' => 'me', 'missed_call' => 'message', 'capsule' => 'message'];
+        'premium' => 'me', 'verified' => 'me', 'photo_approved' => 'me', 'photo_rejected' => 'me', 'purchase' => 'me', 'gift' => 'me', 'missed_call' => 'message', 'capsule' => 'message', 'date' => 'message', 'goodbye' => 'message'];
     sync_bump($uid, 'notify'); if (isset($sk[$type])) sync_bump($uid, $sk[$type]);
  q("INSERT INTO notifications (user_id, type, from_id, data) VALUES (?,?,?,?)", [$uid, $type, $from, mb_substr((string)$data, 0, 255)]); push_for_notify($uid, $type, $from, (string)$data); }
 function likes_today($uid, $super = false) { return (int)val("SELECT COUNT(*) FROM likes WHERE from_id=? AND created_at>=CURDATE() AND " . ($super ? "type='super'" : "type<>'pass'"), [$uid]); }
@@ -833,7 +837,7 @@ function push_web_link($data)
     if (strpos($base, 'https://') !== 0) return '';
     $t = (string)($data['type'] ?? ''); $f = (int)($data['from'] ?? 0);
     if ($t === 'live' && !empty($data['live'])) return $base . '?page=live&id=' . (int)$data['live'];
-    if ($f && in_array($t, ['message', 'match', 'automatch', 'capsule', 'duel', 'duel_done', 'missed_call', 'call', 'spark'], true)) return $base . '?page=chat&id=' . $f;
+    if ($f && in_array($t, ['message', 'match', 'automatch', 'capsule', 'duel', 'duel_done', 'missed_call', 'call', 'spark', 'date', 'goodbye'], true)) return $base . '?page=chat&id=' . $f;
     if ($f && in_array($t, ['follow', 'visit', 'super'], true)) return $base . '?page=profile&id=' . $f;
     if (in_array($t, ['like', 'superlike'], true)) return $base . '?page=likes'; // who liked you (blurred without Premium)
     return $base . '?page=notifications';
@@ -910,6 +914,8 @@ function push_for_notify($uid, $type, $from, $data)
         'premium' => ['👑 Premium is active', 'Enjoy unlimited messages, likes and more.'],
         'photo_approved' => ['✅ Photo approved', 'Your new photo is now on your profile.'],
         'photo_rejected' => ['Photo not approved', 'It did not meet our community guidelines.'],
+        'goodbye' => ['💚 A kind goodbye from ' . $n, $data],
+        'date' => $type === 'date' ? date_note($data, $n, val("SELECT tz_offset FROM users WHERE id=?", [$uid])) : null,
         'capsule' => ['⏳ A time capsule just opened', "Your message from $n is ready to read."],
         'duel' => ['⚔️ This or That challenge', "$n challenged you. Play now!"],
         'duel_done' => ['⚔️ Duel results are in', "See how in sync you are with $n."],
@@ -1154,6 +1160,7 @@ function msg_sealed($m, $meId) { return !empty($m['unlock_at']) && strtotime($m[
 function msg_preview($m, $meId)
 {
     if (($m['kind'] ?? '') === 'duel') return '⚔️ This or That duel';
+    if (($m['kind'] ?? '') === 'date') return '☀️ Golden Hour call';
     if (($m['kind'] ?? '') === 'call') return (string)$m['body'];
     if (!empty($m['unlock_at']) && strtotime($m['unlock_at']) > time()) return '⏳ Time capsule';
     return (string)$m['body'];
@@ -1164,6 +1171,143 @@ function capsule_tick()
     foreach (rows("SELECT id, sender_id, receiver_id FROM messages WHERE capsule_notified=0 AND unlock_at IS NOT NULL AND unlock_at <= NOW() LIMIT 30") as $m) {
         if (q("UPDATE messages SET capsule_notified=1 WHERE id=? AND capsule_notified=0", [$m['id']])->rowCount() === 1) notify($m['receiver_id'], 'capsule', $m['sender_id']);
     }
+}
+/* ---------------- GOLDEN HOUR CALLS + KIND GOODBYE (No-Ghost Promise) ----------------
+ * Golden Hour: two members book a voice/video call at a time when both are awake (08:00-23:00 where each one lives).
+ * Both get a reminder 10 minutes before and at the time. Reminders go out on normal traffic (no cron needed).
+ * Kind goodbye: end a chat with one of 3 kind messages instead of silence. It counts as a reply for the Kind Replier badge.
+ * Same code in api.php and index.php. */
+function goodbye_texts()
+{
+    return ["It was lovely chatting with you, but I don't feel we're a match. I wish you all the best!",
+        "I've met someone and want to give it a real chance. Thank you for your kindness, take care!",
+        "I'm taking a break from dating. Thank you for the nice talks, and good luck!"];
+}
+function date_awake($ts, $tz) { $l = ((intdiv($ts, 60) + (int)$tz) % 1440 + 1440) % 1440; return $l >= 480 && $l < 1380; }
+function date_tzs($me, $o)
+{
+    $a = $me['tz_offset'] ?? null; $b = $o['tz_offset'] ?? null;
+    if ($a === null) $a = $b; if ($b === null) $b = $a;
+    return [(int)$a, (int)$b];
+}
+/* Up to 8 suggested times over the next days: 2 a day, evenings first, never when one of the two is asleep. */
+function date_slots($me, $o)
+{
+    list($ta, $tb) = date_tzs($me, $o);
+    $evening = function ($ts, $tz) { return abs((((intdiv($ts, 60) + $tz) % 1440 + 1440) % 1440) - 1170); }; // distance from 19:30
+    $from = (intdiv(time() + 1800, 1800) + 1) * 1800; $days = [];
+    for ($ts = $from; $ts < $from + 5 * 86400; $ts += 1800)
+        if (date_awake($ts, $ta) && date_awake($ts, $tb)) $days[gmdate('Y-m-d', $ts + $ta * 60)][$ts] = $evening($ts, $ta) + $evening($ts, $tb);
+    $out = [];
+    foreach ($days as $c) {
+        asort($c); $pick = [];
+        foreach (array_keys($c) as $ts) { if (!$pick || abs($pick[0] - $ts) >= 7200) $pick[] = $ts; if (count($pick) === 2) break; }
+        $out = array_merge($out, $pick);
+        if (count($out) >= 8) break;
+    }
+    sort($out);
+    return array_slice($out, 0, 8);
+}
+function date_text($ts, $tz) { return gmdate('D j M, H:i', $ts + (int)$tz * 60); }
+function date_row_status($d)
+{
+    $at = strtotime($d['at'] . ' UTC');
+    if ($d['status'] === 'proposed' && $at < time()) return 'passed';
+    if ($d['status'] === 'accepted' && $at < time() - 1800) return 'passed';
+    return $d['status'];
+}
+function date_json($d, $meId)
+{
+    return ['id' => (int)$d['id'], 'at' => gmdate('Y-m-d\TH:i:s\Z', strtotime($d['at'] . ' UTC')), 'type' => $d['type'], 'status' => date_row_status($d), 'mine' => (int)$d['from_id'] === (int)$meId];
+}
+/* Book a call. Returns ['error' => text] or ['id' => message id]. */
+function date_propose($me, $o, $ts, $type)
+{
+    $to = (int)$o['id']; $type = $type === 'video' ? 'video' : 'voice';
+    if (!can_message($me, $to)) return ['error' => 'You cannot message this member.'];
+    if (!matched($me['id'], $to) && !premium($me)) return ['error' => 'Calls are free with your matches. Go Premium to call anyone you can message.', 'limit' => true];
+    list($ta, $tb) = date_tzs($me, $o);
+    if ($ts < time() + 600 || $ts > time() + 14 * 86400) return ['error' => 'Choose a time in the next 14 days.'];
+    if (!date_awake($ts, $ta) || !date_awake($ts, $tb)) return ['error' => 'One of you is asleep at that time. Choose another one.'];
+    if (val("SELECT 1 FROM call_dates WHERE ((from_id=? AND to_id=?) OR (from_id=? AND to_id=?)) AND status IN ('proposed','accepted') AND at > NOW() LIMIT 1", [$me['id'], $to, $to, $me['id']]))
+        return ['error' => 'You already have a call booked with ' . $o['name'] . '.'];
+    q("INSERT INTO call_dates (from_id, to_id, type, at) VALUES (?,?,?,?)", [$me['id'], $to, $type, gmdate('Y-m-d H:i:s', $ts)]);
+    $did = (int)db()->lastInsertId();
+    q("INSERT INTO messages (sender_id, receiver_id, body, kind, ref_id) VALUES (?,?,?,?,?)", [$me['id'], $to, '☀️ Golden Hour call: ' . gmdate('D j M, H:i', $ts) . ' UTC. Update ZAVENTRA to answer.', 'date', $did]);
+    $mid = (int)db()->lastInsertId();
+    goodbye_undo($me['id'], $to);
+    sync_bump([(int)$me['id'], $to], 'message');
+    notify($to, 'date', $me['id'], 'new|' . $type . '|' . $ts);
+    return ['id' => $mid];
+}
+/* op: accept / decline (the invited person), cancel (either one). Returns '' or an error text. */
+function date_answer($me, $id, $op)
+{
+    $d = row("SELECT * FROM call_dates WHERE id=? AND (from_id=? OR to_id=?)", [$id, $me['id'], $me['id']]);
+    if (!$d) return 'This call is no longer available.';
+    $other = (int)$d['from_id'] === (int)$me['id'] ? (int)$d['to_id'] : (int)$d['from_id'];
+    if (blocked($me['id'], $other)) return 'This call is no longer available.';
+    $st = date_row_status($d); $ts = strtotime($d['at'] . ' UTC');
+    if ($op === 'cancel') {
+        if (!in_array($st, ['proposed', 'accepted'], true)) return 'This call is no longer available.';
+        $n = q("UPDATE call_dates SET status='cancelled' WHERE id=? AND status IN ('proposed','accepted')", [$id])->rowCount();
+        if ($n) notify($other, 'date', $me['id'], 'cancel|' . $d['type'] . '|' . $ts);
+    } else {
+        if ((int)$d['to_id'] !== (int)$me['id'] || $st !== 'proposed') return 'This call is no longer available.';
+        $new = $op === 'accept' ? 'accepted' : 'declined';
+        // booked for less than 10 minutes from now: skip the "in 10 minutes" reminder
+        $n = q("UPDATE call_dates SET status=?, rem_soon=? WHERE id=? AND status='proposed'", [$new, $ts < time() + 600 ? 1 : 0, $id])->rowCount();
+        if ($n) notify($other, 'date', $me['id'], ($op === 'accept' ? 'yes|' : 'no|') . $d['type'] . '|' . $ts);
+    }
+    sync_bump([(int)$me['id'], $other], 'msgedit');
+    return '';
+}
+/* Texts of a 'date' notification, in the reader's own time. */
+function date_note($data, $n, $tz)
+{
+    $p = explode('|', (string)$data) + ['', 'voice', 0]; $when = date_text((int)$p[2], $tz); $k = $p[1] === 'video' ? 'video call' : 'voice call';
+    $m = ['new' => ['☀️ ' . $n . ' wants to call you', "A $k on $when, when you are both awake. Tap to answer."],
+        'yes' => ["💚 It's a date!", "$n said yes to your $k on $when."],
+        'no' => ['☀️ Golden Hour call', "$n can't make $when. Suggest another time."],
+        'cancel' => ['☀️ Golden Hour call cancelled', "$n cancelled the $k on $when."],
+        'soon' => ['☀️ Your call starts soon', "Your $k with $n is at " . substr($when, -5) . '.'],
+        'now' => ['📞 It\'s time!', "Your $k with $n is now. Tap to call."]];
+    return $m[$p[0]] ?? ['☀️ Golden Hour call', $when];
+}
+function date_tick()
+{
+    foreach ([['soon', 'rem_soon', 'at <= NOW() + INTERVAL 10 MINUTE AND at > NOW()'], ['now', 'rem_now', 'at <= NOW() AND at > NOW() - INTERVAL 15 MINUTE']] as $s)
+        foreach (rows("SELECT * FROM call_dates WHERE status='accepted' AND {$s[1]}=0 AND {$s[2]} LIMIT 30") as $d) {
+            if (q("UPDATE call_dates SET {$s[1]}=1 WHERE id=? AND {$s[1]}=0", [$d['id']])->rowCount() !== 1 || blocked($d['from_id'], $d['to_id'])) continue;
+            $x = $s[0] . '|' . $d['type'] . '|' . strtotime($d['at'] . ' UTC');
+            notify((int)$d['from_id'], 'date', (int)$d['to_id'], $x); notify((int)$d['to_id'], 'date', (int)$d['from_id'], $x);
+        }
+}
+/* 'me' = I said goodbye, 'them' = they did, '' = nobody. A new match always reopens the chat. */
+function goodbye_state($meId, $oid)
+{
+    if (matched($meId, $oid)) return '';
+    $by = (int)val("SELECT by_id FROM goodbyes WHERE (by_id=? AND to_id=?) OR (by_id=? AND to_id=?) ORDER BY id DESC LIMIT 1", [$meId, $oid, $oid, $meId]);
+    return !$by ? '' : ($by === (int)$meId ? 'me' : 'them');
+}
+/* The one who said goodbye can change their mind by writing again. */
+function goodbye_undo($meId, $oid) { q("DELETE FROM goodbyes WHERE by_id=? AND to_id=?", [$meId, $oid]); }
+function goodbye_say($me, $oid, $i)
+{
+    $t = goodbye_texts(); $o = row("SELECT * FROM users WHERE id=? AND status='active'", [$oid]);
+    if (!isset($t[$i])) return ['error' => 'Choose one of the messages.'];
+    if (!$o || (int)$oid === (int)$me['id'] || blocked($me['id'], $oid)) return ['error' => 'You cannot message this member.'];
+    if (goodbye_state($me['id'], $oid) !== '') return ['error' => 'This chat has already ended.'];
+    if (!matched($me['id'], $oid) && !val("SELECT 1 FROM messages WHERE (sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?) LIMIT 1", [$me['id'], $oid, $oid, $me['id']])) return ['error' => 'You have not chatted with this member yet.'];
+    q("DELETE FROM matches WHERE user1=? AND user2=?", [min($me['id'], $oid), max($me['id'], $oid)]);
+    q("INSERT INTO likes (from_id, to_id, type) VALUES (?,?,'pass') ON DUPLICATE KEY UPDATE type='pass'", [$me['id'], $oid]); // auto-match won't pair them again
+    q("UPDATE call_dates SET status='cancelled' WHERE ((from_id=? AND to_id=?) OR (from_id=? AND to_id=?)) AND status IN ('proposed','accepted') AND at > NOW()", [$me['id'], $oid, $oid, $me['id']]);
+    q("INSERT INTO messages (sender_id, receiver_id, body, kind) VALUES (?,?,?,'goodbye')", [$me['id'], $oid, $t[$i]]);
+    $mid = (int)db()->lastInsertId();
+    q("INSERT INTO goodbyes (by_id, to_id) VALUES (?,?)", [$me['id'], $oid]);
+    sync_bump([(int)$me['id'], (int)$oid], 'message'); sync_bump([(int)$me['id'], (int)$oid], 'matches');
+    notify($oid, 'goodbye', $me['id'], mb_substr($t[$i], 0, 200));
+    return ['id' => $mid];
 }
 /* ---------------- EMAIL (PHPMailer through your own email account, no Composer) ----------------
  * Upload the PHPMailer folder (PHPMailer.php, SMTP.php, Exception.php) next to this file and fill MAIL_* in config.php.
@@ -1747,7 +1891,7 @@ function delete_user($id)
     foreach (rows("SELECT filename FROM verifications WHERE user_id=?", [$id]) as $p) unlink_upload($p['filename']);
     evidence_forget_user($id);
     q("UPDATE reports SET reporter_id=0 WHERE reporter_id=? AND reported_id<>?", [$id, $id]); // reports about other members stay
-    foreach (['photos' => 'user_id=?', 'verifications' => 'user_id=?', 'likes' => 'from_id=? OR to_id=?', 'matches' => 'user1=? OR user2=?', 'messages' => 'sender_id=? OR receiver_id=?',
+    foreach (['photos' => 'user_id=?', 'verifications' => 'user_id=?', 'likes' => 'from_id=? OR to_id=?', 'matches' => 'user1=? OR user2=?', 'call_dates' => 'from_id=? OR to_id=?', 'goodbyes' => 'by_id=? OR to_id=?', 'messages' => 'sender_id=? OR receiver_id=?',
                  'notifications' => 'user_id=? OR from_id=?', 'visits' => 'visitor_id=? OR visited_id=?', 'favorites' => 'user_id=? OR fav_id=?', 'follows' => 'follower_id=? OR followed_id=?', 'blocks' => 'blocker_id=? OR blocked_id=?',
                  'reports' => 'reported_id=?', 'api_tokens' => 'user_id=?', 'spark_answers' => 'user_id=?', 'safe_dates' => 'user_id=?', 'users' => 'id=?'] as $t => $w) {
         q("DELETE FROM `$t` WHERE $w", array_fill(0, substr_count($w, '?'), $id));
@@ -1913,6 +2057,7 @@ function msg_json($m, $meId)
         'reactions' => ['mine' => $mine ? ($m['react_s'] ?? null) : ($m['react_r'] ?? null), 'theirs' => $mine ? ($m['react_r'] ?? null) : ($m['react_s'] ?? null)],
         'read' => (bool)$m['is_read'], 'kind' => $m['kind'] ?? null, 'ref' => isset($m['ref_id']) ? (int)$m['ref_id'] : null, 'unlock_at' => !empty($m['unlock_at']) ? iso($m['unlock_at']) : null, 'sealed' => $sealed];
     if (($m['kind'] ?? '') === 'duel' && ($d = row("SELECT * FROM duels WHERE id=?", [(int)$m['ref_id']]))) $j['duel'] = duel_json($d, $meId);
+    if (($m['kind'] ?? '') === 'date' && ($d = row("SELECT * FROM call_dates WHERE id=?", [(int)$m['ref_id']]))) $j['date'] = date_json($d, $meId);
     if (!empty($m['reply_to']) && ($q = row("SELECT id, sender_id, body, kind, deleted, unlock_at FROM messages WHERE id=?", [(int)$m['reply_to']]))) {
         $j['reply'] = ['id' => (int)$q['id'], 'mine' => (int)$q['sender_id'] === (int)$meId, 'deleted' => (bool)$q['deleted'],
             'body' => $q['deleted'] || msg_sealed($q, $meId) ? null : mb_substr((string)$q['body'], 0, 120)];
@@ -1924,7 +2069,7 @@ function msg_json($m, $meId)
  *  ROUTES
  * ===================================================================== */
 $route = trim(preg_replace('#[^a-z0-9/_-]#', '', strtolower((string)($_GET['r'] ?? ($_SERVER['PATH_INFO'] ?? '')))), '/');
-if (!in_array($route, ['', 'ping', 'config'], true)) { try { capsule_tick(); } catch (Throwable $e) {} }
+if (!in_array($route, ['', 'ping', 'config'], true)) { try { capsule_tick(); date_tick(); } catch (Throwable $e) {} }
 
 switch ($route) {
 
@@ -2869,7 +3014,7 @@ case 'messages':
     $res = ['messages' => array_map(function ($m) use ($me) { return msg_json($m, $me['id']); }, $ms), 'has_older' => $older,
         'seen' => (int)val("SELECT COALESCE(MAX(id),0) FROM messages WHERE sender_id=? AND receiver_id=? AND is_read=1", [$me['id'], $w]),
         'status' => last_seen($o), 'online' => online($o)];
-    if ($after <= 0 && $before <= 0) $res += ['user' => card($o, $me), 'golden_hours' => golden_hours($me, $o), 'can_message' => can_message($me, $w), 'matched' => matched($me['id'], $w), 'revealed' => !$o['soul_first'] || revealed($me['id'], $w), 'msg_privacy' => $o['msg_privacy'], 'messages_left' => messages_left($me)];
+    if ($after <= 0 && $before <= 0) $res += ['user' => card($o, $me), 'golden_hours' => golden_hours($me, $o), 'can_message' => can_message($me, $w), 'goodbye' => goodbye_state($me['id'], $w), 'matched' => matched($me['id'], $w), 'revealed' => !$o['soul_first'] || revealed($me['id'], $w), 'msg_privacy' => $o['msg_privacy'], 'messages_left' => messages_left($me)];
     ok($res);
 
 case 'send':
@@ -2877,6 +3022,7 @@ case 'send':
     if ($body === '') fail('Write a message first.');
     $body = mb_substr($body, 0, 2000);
     $t = row("SELECT * FROM users WHERE id=? AND status='active'", [$to]);
+    if ($t && goodbye_state($me['id'], $to) === 'them') fail($t['name'] . ' said a kind goodbye, so this chat has ended.', 403, ['code' => 'goodbye']);
     if (!$t || !can_message($me, $to)) fail($t && $t['msg_privacy'] === 'matches' ? $t['name'] . ' only accepts messages from matches. Like them — if they like you back, you can chat.' : 'You cannot message this member.', 403, ['code' => 'locked']);
     $left = messages_left($me);
     if ($left === 0) { $fl = (int)setting('free_message_limit', 4);
@@ -2894,12 +3040,40 @@ case 'send':
     if ($rt && !val("SELECT 1 FROM messages WHERE id=? AND deleted=0 AND ((sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?))", [$rt, $me['id'], $to, $to, $me['id']])) $rt = 0;
     q("INSERT INTO messages (sender_id, receiver_id, body, flag, kind, unlock_at, reply_to) VALUES (?,?,?,?,?,?,?)", [$me['id'], $to, $body, $flag, $unlock ? 'capsule' : null, $unlock, $rt ?: null]);
     $newId = (int)db()->lastInsertId(); // read before sync_bump inserts its own row
+    goodbye_undo($me['id'], $to);
     sync_bump([$me['id'], $to], 'message');
     $m = row("SELECT * FROM messages WHERE id=?", [$newId]);
     push_user($to, $unlock ? '⏳ ' . $me['name'] . ' sent you a time capsule' : $me['name'], $unlock ? 'It opens in ' . $days . ' day' . ($days === 1 ? '' : 's') . '. No peeking!' : ($flag ? 'New message' : mb_substr($body, 0, 140)),
         ['type' => 'message', 'from' => (string)$me['id']]);
     if ($firstUnread && $t['email_notify'] && !online($t)) send_mail($t['email'], $me['name'] . ' sent you a message on ' . site(), '<p>Hi ' . htmlspecialchars($t['name']) . ',</p><p>You have a new message from <b>' . htmlspecialchars($me['name']) . '</b>. Open the app to reply.</p>', $t['id']);
     ok(['message' => msg_json($m, $me['id']), 'messages_left' => $left < 0 ? -1 : max(0, $left - 1)]);
+
+/* ---- Golden Hour calls and kind goodbyes ---- */
+case 'date/slots':
+    $me = auth_user(); $o = row("SELECT * FROM users WHERE id=? AND status='active'", [inp_int('with')]);
+    if (!$o || !can_message($me, $o['id'])) fail('You cannot message this member.', 403, ['code' => 'locked']);
+    list($ta, $tb) = date_tzs($me, $o);
+    ok(['slots' => array_map(function ($ts) { return gmdate('Y-m-d\TH:i:s\Z', $ts); }, date_slots($me, $o)), 'their_tz' => $tb, 'my_tz' => $ta]);
+
+case 'date/propose':
+    $me = auth_user(); $o = row("SELECT * FROM users WHERE id=? AND status='active'", [inp_int('to')]);
+    if (!$o) fail('This member is no longer available.', 404);
+    $r = messages_left($me) === 0 ? ['error' => "You've used your free messages. Subscribe to Premium for unlimited chats and full matching.", 'limit' => true]
+        : date_propose($me, $o, (int)strtotime((string)inp('at', '')), (string)inp('type', 'voice'));
+    if (isset($r['error'])) fail($r['error'], !empty($r['limit']) ? 402 : 409, !empty($r['limit']) ? ['code' => 'call_premium'] : []);
+    ok(['message' => msg_json(row("SELECT * FROM messages WHERE id=?", [$r['id']]), $me['id']), 'messages_left' => messages_left($me)]);
+
+case 'date/answer':
+    $me = auth_user(); $op = (string)inp('op');
+    if (!in_array($op, ['accept', 'decline', 'cancel'], true)) fail('Unknown action.');
+    $err = date_answer($me, inp_int('id'), $op);
+    if ($err !== '') fail($err, 409);
+    ok(['date' => date_json(row("SELECT * FROM call_dates WHERE id=?", [inp_int('id')]), $me['id'])]);
+
+case 'goodbye':
+    $me = auth_user(); $r = goodbye_say($me, inp_int('id'), inp_int('text', -1));
+    if (isset($r['error'])) fail($r['error'], 409);
+    ok(['message' => msg_json(row("SELECT * FROM messages WHERE id=?", [$r['id']]), $me['id'])]);
 
 case 'message/react':
     // one emoji per person per message; empty emoji removes it
@@ -2918,7 +3092,7 @@ case 'message/delete':
     // "Delete for everyone": your own messages, within 24 hours
     $me = auth_user(); $m = row("SELECT * FROM messages WHERE id=? AND sender_id=?", [inp_int('id'), $me['id']]);
     if (!$m) fail('Message not found.', 404);
-    if (in_array($m['kind'], ['call', 'duel'], true)) fail('This message cannot be deleted.');
+    if (in_array($m['kind'], ['call', 'duel', 'date', 'goodbye'], true)) fail('This message cannot be deleted.');
     if (strtotime($m['created_at']) < time() - 86400) fail('Messages can be deleted for everyone within 24 hours.', 409, ['code' => 'too_old']);
     q("UPDATE messages SET deleted=1, body='', react_s=NULL, react_r=NULL WHERE id=?", [$m['id']]);
     sync_bump([$m['sender_id'], $m['receiver_id']], 'msgedit');
@@ -2953,6 +3127,7 @@ case 'notifications':
             'payment_rejected' => 'Your payment (ref ' . $n['data'] . ') could not be confirmed.', 'verified' => 'Congratulations — your profile is now verified! ✔',
             'verification_rejected' => 'Your verification selfie was not approved. Please try again.', 'photo_approved' => 'Your photo was approved and is now visible.',
             'photo_rejected' => 'A photo you uploaded was removed because it broke our photo rules.', 'system' => (string)$n['data'], 'admin_payment' => "New payment from $who: " . $n['data'],
+            'date' => $n['type'] === 'date' ? implode(' · ', date_note($n['data'], $who, $me['tz_offset'])) : '', 'goodbye' => "💚 $who said a kind goodbye",
             'capsule' => "⏳ A time capsule from $who just opened. Read it now!", 'duel' => "⚔️ $who challenged you to This or That. Play now!",
             'duel_done' => "⚔️ Your This or That results with $who are ready!", 'follow' => "$who started following you 👋", 'purchase' => '✅ Your purchase is ready: ' . $n['data'] . '.', 'gift' => "🎁 $who sent you " . $n['data'] . '!'];
         $out[] = ['id' => (int)$n['id'], 'type' => $n['type'], 'text' => $texts[$n['type']] ?? (string)$n['data'], 'read' => (bool)$n['is_read'], 'ts' => iso($n['created_at']),
