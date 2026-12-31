@@ -110,7 +110,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       showSnack(context, tr('Profile saved ✓'));
       Navigator.pop(context);
     } on ApiException catch (e) {
-      if (mounted) showSnack(context, e.message, error: true);
+      if (mounted) showSendError(context, e.message, e.code);
     } finally {
       if (mounted) setState(() => _saving = false);
     }

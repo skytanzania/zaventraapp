@@ -26,6 +26,24 @@ void showSnack(BuildContext context, String msg, {bool error = false}) {
   ));
 }
 
+/// Shows why something could not be sent. Texts stopped by the contact shield (code 'shield') get a
+/// clear dialog with the reason; everything else is a normal message at the bottom.
+void showSendError(BuildContext context, String message, String? code) {
+  if (code != 'shield') {
+    showSnack(context, message, error: true);
+    return;
+  }
+  showDialog<void>(
+    context: context,
+    builder: (c) => AlertDialog(
+      icon: const Icon(Icons.gpp_bad_rounded, color: Color(0xFFB91C1C), size: 44),
+      title: Text(tr('Message blocked'), textAlign: TextAlign.center),
+      content: Text('$message\n\n${tr('Get to know each other safely here: calls and video calls with your matches are free.')}'),
+      actions: [FilledButton(onPressed: () => Navigator.pop(c), child: Text(tr('I understand')))],
+    ),
+  );
+}
+
 Future<T?> push<T>(BuildContext context, Widget page) =>
     Navigator.of(context).push<T>(MaterialPageRoute(settings: RouteSettings(name: _screenName(page)), builder: (_) => page));
 

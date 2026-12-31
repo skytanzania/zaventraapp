@@ -379,6 +379,25 @@ function adm_user_edit($me)
     q("UPDATE users SET name=?, email=?, headline=? WHERE id=?", [$name, $email, $head !== '' ? $head : null, $id]);
     flash('Profile details saved.');
 }
+function adm_shield_save($me)
+{
+    q("REPLACE INTO settings (k, v) VALUES ('shield_on', ?)", [empty($_POST['shield_on']) ? '0' : '1']);
+    q("REPLACE INTO settings (k, v) VALUES ('shield_pause', ?)", [(string)max(0, min(100, (int)($_POST['shield_pause'] ?? 8)))]);
+    flash('Contact shield settings saved.');
+}
+/* Remove contact details that are already on profiles (only the field that has them is emptied). */
+function adm_shield_clean($me)
+{
+    @set_time_limit(300); $n = 0; $last = 0;
+    while ($us = rows("SELECT id, name, headline, bio, occupation, city FROM users WHERE id>? AND role<>'admin' ORDER BY id LIMIT 500", [$last])) foreach ($us as $u) {
+        $last = (int)$u['id'];
+        foreach (['headline', 'bio', 'occupation', 'city', 'name'] as $k) if ((string)$u[$k] !== '' && ($r = shield_scan($u[$k], 'profile'))) {
+            shield_log($u['id'], 0, 'profile', $r, $k . ': ' . $u[$k]);
+            q("UPDATE users SET `$k`=? WHERE id=?", [$k === 'name' ? 'Member' : null, $u['id']]); $n++;
+        }
+    }
+    flash($n ? $n . ' profile text' . ($n === 1 ? '' : 's') . ' with contact details removed.' : 'No contact details found on profiles.');
+}
 function adm_evidence_delete($me)
 {
     $id = (int)($_POST['id'] ?? 0);
@@ -1161,6 +1180,20 @@ if ($tab === 'dashboard') {
         <button class="b primary">Add fingerprints</button></form>
     </div>
   </div>
+  <?php $shN = ['phone' => 'Phone number', 'split' => 'Number in parts', 'app' => 'Contact app', 'request' => 'Asking for a number', 'link' => 'Link or email', 'spam' => 'Spam', 'repeat' => 'Repeated message'];
+    $sh24 = (int)val("SELECT COUNT(*) FROM shield_log WHERE reason<>'part' AND created_at > NOW() - INTERVAL 24 HOUR");
+    $shL = rows("SELECT s.*, u.name, u.status, (SELECT COUNT(*) FROM shield_log x WHERE x.user_id=s.user_id AND x.reason<>'part' AND x.created_at > NOW() - INTERVAL 7 DAY) AS wk FROM shield_log s LEFT JOIN users u ON u.id=s.user_id WHERE s.reason<>'part' ORDER BY s.id DESC LIMIT 50"); ?>
+  <div class="card"><h3>Contact shield</h3>
+    <p class="muted small">Blocks phone numbers (digits, words, or sent in parts), WhatsApp and other contact apps, links, emails and spam in chats, profiles, Sparks and lives. It runs on your own server, free.</p>
+    <form method="post" class="form"><?= csrf_field() ?><input type="hidden" name="action" value="shield_save">
+      <label class="check"><input type="checkbox" name="shield_on" value="1"<?= setting('shield_on', '1') === '1' ? ' checked' : '' ?>> Shield is on</label>
+      <label>Pause sending after this many blocked texts in one hour (0 = never)<input type="number" min="0" max="100" name="shield_pause" value="<?= (int)setting('shield_pause', 8) ?>"></label>
+      <button class="b primary">Save</button></form>
+    <?= abtn('shield_clean', 0, 'clean', '<i class="fa-solid fa-broom"></i> Clean existing profiles', 'sm', 'Check every profile and empty the texts that contain phone numbers, contact apps or links?') ?>
+  </div>
+  <div class="card flush"><h3 class="pad">Blocked texts <span class="muted small"><?= n($sh24) ?> in the last 24 hours</span></h3><div class="tbl"><table><thead><tr><th>When</th><th>Member</th><th>Reason</th><th>Where</th><th>Text</th></tr></thead><tbody>
+    <?php if (!$shL) echo '<tr><td colspan="5" class="muted center">Nothing blocked yet.</td></tr>'; foreach ($shL as $x): ?><tr><td><small><?= e(ago($x['created_at'])) ?></small></td><td><a href="<?= e(A('user', ['id' => $x['user_id']])) ?>"><?= e($x['name'] ?: '#' . $x['user_id']) ?></a><small class="muted block"><?= (int)$x['wk'] ?> this week</small></td><td><b><?= e($shN[$x['reason']] ?? $x['reason']) ?></b></td><td><?= e(ucfirst($x['place'])) ?></td><td><small><?= e(mb_substr((string)$x['body'], 0, 200)) ?></small></td></tr><?php endforeach; ?>
+  </tbody></table></div></div>
   <div class="card flush"><h3 class="pad">Example fingerprints <?= $ex ? abtn('admin_safety_delete', 0, 'clear', 'Remove all', 'danger sm right', 'Remove every example fingerprint?') : '' ?></h3><div class="tbl"><table><thead><tr><th>Fingerprint</th><th>Category</th><th>Note</th><th>Added</th><th></th></tr></thead><tbody>
     <?php if (!$ex) echo '<tr><td colspan="5" class="muted center">None yet.</td></tr>'; foreach ($ex as $x): ?><tr><td><code><?= e($x['hash']) ?></code></td><td><?= e($x['category']) ?></td><td><?= e($x['note'] ?: '—') ?></td><td><?= e($x['admin'] ?: '') ?> <small class="muted"><?= e(ago($x['created_at'])) ?></small></td><td class="r"><?= abtn('admin_safety_delete', $x['id'], '', '<i class="fa-solid fa-trash"></i>', 'danger sm') ?></td></tr><?php endforeach; ?>
   </tbody></table></div></div>

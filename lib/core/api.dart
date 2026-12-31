@@ -133,6 +133,6 @@ class Api {
       final cb = onBanned;
       if (cb != null) cb(data['error']?.toString() ?? '');
     }
-    throw ApiException(data['error']?.toString() ?? tr('Something went wrong.'), status: res.statusCode, code: code);
+    throw ApiException(tr(data['error']?.toString() ?? 'Something went wrong.'), status: res.statusCode, code: code);
   }
 }

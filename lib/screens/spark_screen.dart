@@ -88,7 +88,7 @@ class _SparkScreenState extends State<SparkScreen> {
       _editing = false;
       await _load();
     } on ApiException catch (e) {
-      if (mounted) showSnack(context, e.message, error: true);
+      if (mounted) showSendError(context, e.message, e.code);
     } finally {
       if (mounted) setState(() => _posting = false);
     }
@@ -130,7 +130,7 @@ class _SparkScreenState extends State<SparkScreen> {
       if (e.code == 'limit') {
         showPremiumUpsell(context, e.message);
       } else {
-        showSnack(context, e.message, error: true);
+        showSendError(context, e.message, e.code);
       }
     }
   }

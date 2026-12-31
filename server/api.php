@@ -11,7 +11,7 @@
 define('API_VERSION', '2.2.0');
 const AUTO_NUDITY_REASON = 'Nudity in a video call (auto-detected)';
 define('CHILD_SAFETY_REASON', 'Child safety concern (abuse or exploitation of a minor)');
-define('SCHEMA_REV', '3.12.0');
+define('SCHEMA_REV', '3.13.0');
 define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('MAX_PHOTOS', 9);
 define('MAX_UPLOAD_MB', 10);
@@ -185,6 +185,8 @@ function schema()
         'call_dates' => ['cols' => ['id' => $id, 'from_id' => $uid, 'to_id' => $uid, 'type' => "VARCHAR(5) NOT NULL DEFAULT 'voice'", 'at' => "DATETIME NOT NULL", 'status' => "VARCHAR(10) NOT NULL DEFAULT 'proposed'",
             'rem_soon' => "TINYINT(1) NOT NULL DEFAULT 0", 'rem_now' => "TINYINT(1) NOT NULL DEFAULT 0", 'created_at' => $ts], 'idx' => ['KEY k_cd_pair (from_id, to_id)', 'KEY k_cd_to (to_id)', 'KEY k_cd_due (status, at)']],
         'goodbyes' => ['cols' => ['id' => $id, 'by_id' => $uid, 'to_id' => $uid, 'created_at' => $ts], 'idx' => ['KEY k_gb_by (by_id, to_id)', 'KEY k_gb_to (to_id)']],
+        'shield_log' => ['cols' => ['id' => $id, 'user_id' => $uid, 'to_id' => "INT UNSIGNED NOT NULL DEFAULT 0", 'place' => "VARCHAR(10) NOT NULL DEFAULT 'chat'", 'reason' => "VARCHAR(10) NOT NULL", 'body' => "VARCHAR(300) NULL", 'created_at' => $ts],
+            'idx' => ['KEY k_sl_user (user_id, created_at)', 'KEY k_sl_time (created_at)']],
         'duels' => ['cols' => ['id' => $id, 'a_id' => $uid, 'b_id' => $uid, 'qs' => "VARCHAR(60) NOT NULL", 'a_ans' => "VARCHAR(10) NULL", 'b_ans' => "VARCHAR(10) NULL",
             'created_at' => $ts, 'done_at' => "DATETIME NULL"], 'idx' => ['KEY k_duel_a (a_id, b_id)', 'KEY k_duel_b (b_id)']],
     ];
@@ -1309,6 +1311,251 @@ function goodbye_say($me, $oid, $i)
     notify($oid, 'goodbye', $me['id'], mb_substr($t[$i], 0, 200));
     return ['id' => $mid];
 }
+/* ---------------- CONTACT SHIELD ----------------
+ * Stops phone numbers, WhatsApp/Telegram/social contacts, links, emails and spam before they are delivered.
+ * Runs on this server: no outside service, nothing is sent anywhere, no cost per message.
+ *  1. undo disguises: full-width / Arabic / Hindi / Bengali digits, emoji digits, look-alike letters, "s e v e n", "s3ven"
+ *  2. read numbers written in words in 19 languages, also mixed ("zero saba five 4 ...")
+ *  3. remember numbers sent in pieces over several messages in the last 24 hours (deleting a piece does not help)
+ *  4. contact apps, requests for a number, links, emails, promotions, the same text sent to many people
+ * Same code in api.php and index.php. */
+function shield_messages()
+{
+    return ['phone' => "Blocked: phone numbers can't be shared on ZAVENTRA, not even written in words.",
+        'split' => 'Blocked: it looks like you are sending a phone number in parts.',
+        'app' => "Blocked: WhatsApp, Telegram and other contact details can't be shared on ZAVENTRA.",
+        'request' => "Blocked: asking for or offering a phone number isn't allowed on ZAVENTRA.",
+        'link' => "Blocked: links, websites and email addresses can't be shared on ZAVENTRA.",
+        'spam' => 'Blocked: it looks like spam or advertising.',
+        'repeat' => 'Blocked: you are sending the same message too many times.',
+        'pause' => 'Sending is paused for a while because several of your messages were blocked. Please try again later.'];
+}
+function shield_norm($s)
+{
+    $s = (string)$s;
+    $s = preg_replace('/([0-9])\x{FE0F}?\x{20E3}/u', '$1 ', $s) ?? $s;                     // 7️⃣
+    $s = str_replace(['🔟', '⓪', '🅾️', '🅾', '⭕'], [' 10 ', '0', '0', '0', '0'], $s);
+    $s = preg_replace('/[\x{00AD}\x{034F}\x{061C}\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}\x{FE00}-\x{FE0F}\x{FEFF}\x{0640}]/u', '', $s) ?? $s; // invisible characters
+    $out = '';
+    foreach (preg_split('//u', $s, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $c) {
+        if (strlen($c) === 1) { $out .= $c; continue; }
+        $o = mb_ord($c, 'UTF-8'); $d = null;
+        foreach ([0x660, 0x6F0, 0x7C0, 0x966, 0x9E6, 0xA66, 0xAE6, 0xB66, 0xBE6, 0xC66, 0xCE6, 0xD66, 0xE50, 0xED0, 0xF20, 0x1040, 0x17E0, 0xFF10] as $z) if ($o >= $z && $o <= $z + 9) { $d = $o - $z; break; }
+        if ($d === null && $o >= 0x1D7CE && $o <= 0x1D7FF) $d = ($o - 0x1D7CE) % 10;           // mathematical digits
+        if ($d === null) foreach ([0x2460, 0x2474, 0x2488, 0x2776, 0x2780, 0x278A, 0x24F5] as $z) if ($o >= $z && $o <= $z + 8) { $d = $o - $z + 1; break; }
+        if ($d === null && $o === 0x24FF) $d = 0;
+        if ($d !== null) { $out .= $d . ($o >= 0x2400 && $o <= 0x27FF ? ' ' : ''); continue; }
+        if ($o >= 0xFF01 && $o <= 0xFF5E) { $out .= chr($o - 0xFEE0); continue; }             // full-width letters
+        if ($o >= 0x24B6 && $o <= 0x24E9) { $out .= chr(97 + ($o - 0x24B6) % 26); continue; }  // circled letters
+        if ($o >= 0x1F130 && $o <= 0x1F189) { $out .= chr(97 + ($o - 0x1F130) % 32 % 26); continue; } // boxed letters
+        if ($o >= 0x1F1E6 && $o <= 0x1F1FF) { $out .= chr(97 + $o - 0x1F1E6); continue; }      // flag letters
+        if ($o >= 0x1D400 && $o <= 0x1D6A3) { $out .= chr(97 + ($o - 0x1D400) % 26); continue; } // bold / italic / script letters
+        $out .= $c;
+    }
+    $s = mb_strtolower($out, 'UTF-8');
+    if (class_exists('Normalizer')) { $x = Normalizer::normalize($s, Normalizer::FORM_D); if ($x !== false) { $x = preg_replace('/(?<=[a-z])[\x{0300}-\x{036F}]+/u', '', $x) ?? $x; $s = Normalizer::normalize($x, Normalizer::FORM_C) ?: $s; } }
+    $s = strtr($s, ['à'=>'a','á'=>'a','â'=>'a','ã'=>'a','ä'=>'a','å'=>'a','ă'=>'a','ạ'=>'a','ả'=>'a','ấ'=>'a','ầ'=>'a','ậ'=>'a','ẩ'=>'a','ẫ'=>'a','ắ'=>'a','ằ'=>'a','ặ'=>'a','ç'=>'c','è'=>'e','é'=>'e','ê'=>'e','ë'=>'e','ế'=>'e','ề'=>'e','ệ'=>'e','ể'=>'e','ẹ'=>'e',
+        'ì'=>'i','í'=>'i','î'=>'i','ï'=>'i','ị'=>'i','ı'=>'i','ñ'=>'n','ò'=>'o','ó'=>'o','ô'=>'o','õ'=>'o','ö'=>'o','ø'=>'o','ố'=>'o','ồ'=>'o','ộ'=>'o','ơ'=>'o','ớ'=>'o','ờ'=>'o','ợ'=>'o','ù'=>'u','ú'=>'u','û'=>'u','ü'=>'u','ư'=>'u','ứ'=>'u','ừ'=>'u','ụ'=>'u','ý'=>'y','ỳ'=>'y','ş'=>'s','ğ'=>'g','đ'=>'d','ß'=>'ss','ё'=>'е','أ'=>'ا','إ'=>'ا','آ'=>'ا','ة'=>'ه','ى'=>'ي','’'=>"'",'‘'=>"'",'`'=>"'",'´'=>"'"]);
+    // Cyrillic / Greek look-alikes inside a word that also has Latin letters
+    return preg_replace_callback('/[\p{L}\p{M}\d]+/u', function ($m) {
+        return preg_match('/[a-z]/', $m[0]) ? strtr($m[0], ['а'=>'a','е'=>'e','о'=>'o','р'=>'p','с'=>'c','у'=>'y','х'=>'x','і'=>'i','ѕ'=>'s','т'=>'t','к'=>'k','м'=>'m','н'=>'h','в'=>'b','ո'=>'n','ο'=>'o','α'=>'a','ρ'=>'p','τ'=>'t','ν'=>'v','ε'=>'e','ι'=>'i','κ'=>'k','η'=>'n']) : $m[0];
+    }, $s) ?? $s;
+}
+/* word => how many digits it stands for, per language. Tens are negative (seventy = 7_, the next unit fills it). */
+function shield_numbers()
+{
+    static $L = null;
+    if ($L !== null) return $L;
+    $src = [
+        'en' => ['zero oh nought naught nil null one two three four five six seven eight nine', 'ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen', 'twenty thirty forty fourty fifty sixty seventy eighty ninety'],
+        'sw' => ['sifuri ziro moja mbili mbil tatu nne tano sita saba nane tisa', 'kumi', 'ishirini thelathini arobaini arubaini hamsini sitini sabini themanini tisini'],
+        'es' => ['cero uno una dos tres cuatro cinco seis siete ocho nueve', 'diez once doce trece catorce quince dieciseis diecisiete dieciocho diecinueve veintiuno veintidos veintitres veinticuatro veinticinco veintiseis veintisiete veintiocho veintinueve', 'veinte treinta cuarenta cincuenta sesenta setenta ochenta noventa'],
+        'fr' => ['zero un une deux trois quatre cinq six sept huit neuf', 'dix onze douze treize quatorze quinze seize', 'vingt trente quarante cinquante soixante septante huitante nonante'],
+        'de' => ['null eins ein zwei zwo drei vier funf fuenf sechs sieben acht neun', 'zehn elf zwolf zwoelf dreizehn vierzehn funfzehn sechzehn siebzehn achtzehn neunzehn', 'zwanzig dreissig vierzig funfzig sechzig siebzig achtzig neunzig'],
+        'it' => ['zero uno due tre quattro cinque sei sette otto nove', 'dieci undici dodici tredici quattordici quindici sedici diciassette diciotto diciannove', 'venti trenta quaranta cinquanta sessanta settanta ottanta novanta'],
+        'pt' => ['zero um uma dois duas tres quatro cinco seis meia sete oito nove', 'dez onze doze treze quatorze catorze quinze dezesseis dezessete dezoito dezenove', 'vinte trinta quarenta cinquenta sessenta setenta oitenta noventa'],
+        'ru' => ['ноль нуль один одна раз два две три четыре пять шесть семь восемь девять', 'десять одиннадцать двенадцать тринадцать четырнадцать пятнадцать шестнадцать семнадцать восемнадцать девятнадцать', 'двадцать тридцать сорок пятьдесят шестьдесят семьдесят восемьдесят девяносто'],
+        'tr' => ['sifir bir iki uc dort bes alti yedi sekiz dokuz', '', 'on yirmi otuz kirk elli altmis yetmis seksen doksan'],
+        'id' => ['nol kosong satu dua tiga empat lima enam tujuh delapan sembilan', 'sepuluh sebelas', ''],
+        'vi' => ['khong mot hai ba bon tu nam lam sau bay tam chin linh le', 'muoi', ''],
+        'hi' => ['शून्य ज़ीरो जीरो एक दो तीन चार पांच पाँच छह छः छे छ सात आठ नौ shunya zero jiro ek do teen tin char chaar panch paanch chhe chah che saat sat aath ath nau nao', 'दस das', ''],
+        'ur' => ['صفر زیرو ایک دو تین چار پانچ چھ چھے سات آٹھ نو', 'دس', ''],
+        'ar' => ['صفر زيرو واحد واحده اثنان اثنين اتنين تنين ثلاثه تلاته ثلاث اربعه اربع خمسه خمس سته ست سبعه سبع ثمانيه تمانيه تمنيه ثمان تسعه تسع sifr wahid wahed itnen etnen talata thalatha arbaa arba3a khamsa sitta setta sabaa sab3a tamanya thamaniya tisaa tes3a', 'عشره عشر', 'عشرين عشرون ثلاثين اربعين خمسين ستين سبعين ثمانين تسعين'],
+        'bn' => ['শূন্য জিরো এক দুই তিন চার পাঁচ ছয় ছয় সাত আট নয় নয় shunno ek dui tin char pach choy shat at noy', 'দশ', ''],
+        'am' => ['ዜሮ አንድ ሁለት ሶስት ሦስት አራት አምስት ስድስት ሰባት ስምንት ዘጠኝ hulet sost arat amist sidist sebat simint zetegn', 'አስር', 'ሃያ ሰላሳ አርባ ሃምሳ ስልሳ ሰባ ሰማንያ ዘጠና'],
+        'ko' => ['영 공 하나 둘 셋 넷 다섯 여섯 일곱 여덟 아홉', '열', ''],
+    ];
+    $L = [];
+    foreach ($src as $k => $v) foreach ([1, 2, -2] as $i => $n) foreach (preg_split('/ /', shield_norm($v[$i]), -1, PREG_SPLIT_NO_EMPTY) as $w) $L[$k][$w] = $n;
+    // every language together, without short words that mean something else in another one
+    $weak = array_flip(explode(' ', 'do on to das sat at un una une um uma ein einer sei tu ba nam lam tam sau bay hai mot le che char tin six bir once dos oh null nil ate due tre seize elf or sept acht meia раз один'));
+    $all = [];
+    foreach ($L as $m) foreach ($m as $w => $n) if (!isset($weak[$w]) || isset($L['en'][$w])) $all[$w] = $n;
+    $L['*'] = $all;
+    return $L;
+}
+function shield_deleet($w) { return strtr($w, ['0' => 'o', '1' => 'i', '3' => 'e', '4' => 'a', '5' => 's', '7' => 't', '8' => 'b', '@' => 'a', '$' => 's', '!' => 'i']); }
+/* Digits hidden in one word: glued ("zeroseven"), stretched ("sevennn"), leet ("s3ven"). */
+function shield_word($w, $map)
+{
+    if (isset($map[$w])) return $map[$w];
+    static $re = [], $sq = []; $id = md5(implode('|', array_keys($map)));
+    if (!isset($re[$id])) {
+        $ws = array_map('strval', array_keys($map)); usort($ws, function ($a, $b) { return strlen($b) - strlen($a); });
+        $long = array_filter($ws, function ($x) { return mb_strlen($x) >= 3; });
+        $re[$id] = $long ? '(?:' . implode('|', array_map(function ($x) { return preg_quote($x, '/'); }, $long)) . ')' : '';
+        $sq[$id] = []; foreach ($long as $x) $sq[$id][preg_replace('/(.)\1+/u', '$1', $x)] = $map[$x];
+    }
+    if ($re[$id] !== '' && mb_strlen($w) >= 6 && preg_match('/^' . $re[$id] . '{2,}$/u', $w)) { $n = 0; $t = 0; preg_match_all('/' . $re[$id] . '/u', $w, $m); foreach ($m[0] as $x) { $v = $map[$x]; if ($t && $v === 1) $t = 0; else { $n += abs($v); $t = $v < 0; } } return $n; }
+    $c = preg_replace('/(.)\1+/u', '$1', $w);
+    return $c !== $w && isset($sq[$id][$c]) ? $sq[$id][$c] : 0;
+}
+/* The text as a list of [type, digits, word]: 'd' digits, 'w' word, '|' a break (time, date, price, year range). */
+function shield_tokens($t)
+{
+    // single letters written apart: "s e v e n", "w.h.a.t.s"
+    $t = preg_replace_callback('/(?<![\p{L}\p{M}\d])(?:[a-z][\s.\-_*,\/|~]{1,3}){2,}[a-z](?![\p{L}\p{M}\d])/u', function ($m) { return ' ' . preg_replace('/[^a-z]/', '', $m[0]) . ' '; }, $t) ?? $t;
+    $cur = '(?:usd|eur|gbp|tsh|tzs|kes|ksh|ugx|ngn|inr|rs|dollars?|euros?|pounds?|shillings?|shilingi|naira|cedis|rand|rupees?|km|likes|views|followers|people|watu|years?|[$€£₦₹¥])';
+    $t = preg_replace('/\b(?:19|20)\d\d(?:\s*(?:-|–|\/|,|to|and|or|na|hadi)\s*(?:19|20)\d\d)+\b/u', ' ¦ ', $t, 1) ?? $t;                       // 1990-2005
+    $t = preg_replace('/(?<!\d)(?:\d{1,2}[\/.\-]\d{1,2}[\/.\-](?:19|20)\d\d|(?:19|20)\d\d-\d{2}-\d{2})(?!\d)/u', ' ¦ ', $t, 2) ?? $t;          // dates
+    $t = preg_replace('/(?<![\d:])(?:[01]?\d|2[0-3]):[0-5]\d(?![\d:])/u', ' ¦ ', $t, 2) ?? $t;                                                    // times
+    $t = preg_replace('/(?<![\d+])[1-9]\d{0,2}(?:[,.\s]?000)+(?!\d)/u', ' ¦ ', $t) ?? $t;                                                         // 5,000,000
+    $t = preg_replace('/(?<![\d+])[1-9]\d{0,2}(?:,\d{3}){1,2}(?=\s*' . $cur . ')|' . $cur . '\s*[1-9]\d{0,2}(?:,\d{3}){1,2}(?![\d,])/u', ' ¦ ', $t) ?? $t;
+    // digits written without spaces in Chinese, Japanese and Korean
+    $t = preg_replace_callback('/[〇零一二三四五六七八九两兩幺壹贰叁肆伍陆柒捌玖][〇零一二三四五六七八九两兩幺壹贰叁肆伍陆柒捌玖\s\-,、]{2,}/u', function ($m) { return ' ' . str_repeat('0', mb_strlen(preg_replace('/[\s\-,、]/u', '', $m[0]))) . ' '; }, $t) ?? $t;
+    $ja = '(?:ゼロ|れい|まる|いち|に|さん|よん|し|ご|ろく|なな|しち|はち|きゅう|きゅ|く)';
+    $t = preg_replace_callback('/(?:' . $ja . '[\s、・\-]*){6,}/u', function ($m) use ($ja) { return ' ' . str_repeat('0', preg_match_all('/' . $ja . '/u', $m[0])) . ' '; }, $t) ?? $t;
+    $t = preg_replace_callback('/(?:[영공일이삼사오육륙칠팔구][\s\-,.]*){4,}/u', function ($m) { return ' ' . str_repeat('0', preg_match_all('/[영공일이삼사오육륙칠팔구]/u', $m[0])) . ' '; }, $t) ?? $t;
+    preg_match_all('/¦|(?:[\p{L}\p{M}\d]|(?<=[a-z\d])[@$](?=[a-z\d]))+/u', $t, $m);
+    $out = [];
+    foreach ($m[0] as $w) {
+        if ($w === '¦') { $out[] = ['|', 0, '']; continue; }
+        if (preg_match('/^\d+$/', $w)) { $out[] = ['d', strlen($w), $w]; continue; }
+        if (!preg_match('/\d/', $w)) { $out[] = ['w', 0, $w]; continue; }
+        if (preg_match('/^\d{1,3}(st|nd|rd|th|am|pm|km|kg|cm|m|k|yrs?|years?|hrs?|h|min|mins|gb|x)$/', $w)) { $out[] = ['|', 0, '']; continue; }
+        $l = shield_deleet($w);
+        if (shield_word($l, shield_numbers()['*'])) { $out[] = ['w', 0, $l]; continue; }
+        $o = strtr($w, ['o' => '0', 'l' => '1', 'i' => '1']);                                                          // O7l2...
+        if (preg_match('/^\d+$/', $o) && preg_match_all('/\d/', $w) >= 2) { $out[] = ['d', strlen($o), $o]; continue; }
+        if (preg_match_all('/\d/', $w) >= 6) { $out[] = ['d', preg_match_all('/\d/', $w), $w]; continue; }           // 0a7b5c4d...
+        preg_match_all('/\d+|\D+/u', $w, $p);
+        foreach ($p[0] as $x) $out[] = ctype_digit($x) ? ['d', strlen($x), $x] : ['w', 0, $x];
+    }
+    return $out;
+}
+/* [longest run of digits, longest run when one other word may stand between digits, all digits, number of other words] */
+function shield_digits($text)
+{
+    $tok = shield_tokens($text); $best = 0; $loose = 0; $sum = 0; $words = count($tok);
+    static $link = null;
+    if ($link === null) $link = array_flip(explode(' ', 'and then plus dash space dot point comma hyphen minus again also na kisha halafu tena pia y et und e luego puis dann poi depois lalu dan va ve и плюс потом hundred mia cent cien ciento cento hundert sto puluh belas muoi or'));
+    foreach (shield_numbers() as $map) {
+        $run = 0; $lr = 0; $gap = 0; $ten = false; $mul = 1; $tot = 0; $other = 0; $units = 0;
+        foreach ($tok as $x) {
+            $n = $x[1]; $isTen = false;
+            if ($x[0] === 'w') {
+                if ($x[2] === 'double') { $mul = 2; continue; }
+                if ($x[2] === 'triple' || $x[2] === 'treble') { $mul = 3; continue; }
+                $n = shield_word($x[2], $map); $isTen = $n < 0; $n = abs($n);
+                if (!$n && $run && isset($link[$x[2]])) continue;
+            }
+            if ($n > 0) {
+                if ($ten && $n === 1 && $x[0] === 'w') $n = 0; else $n *= $mul;
+                $run += $n; $lr += $n; $tot += $n; $units++; $gap = 0; $ten = $isTen; $mul = 1;
+                $best = max($best, $run); if ($units >= 6) $loose = max($loose, $lr);
+            } else {
+                $run = 0; $ten = false; $mul = 1; $other++;
+                if ($x[0] === '|' || ++$gap > 1) { $lr = 0; $units = 0; }
+            }
+        }
+        if ($tot > $sum || ($tot === $sum && $other < $words)) { $sum = $tot; $words = $other; }
+    }
+    return [$best, $loose, $sum, $words];
+}
+/* Reason code for one text on its own, or null. $place: chat, profile, live, spark. */
+function shield_scan($text, $place = 'chat')
+{
+    $t = shield_norm($text);
+    if (trim($t) === '') return null;
+    $flat = preg_replace_callback('/(?<![\p{L}\p{M}\d])(?:[a-z][\s.\-_*,\/|~]{1,3}){2,}[a-z](?![\p{L}\p{M}\d])/u', function ($m) { return preg_replace('/[^a-z]/', '', $m[0]); }, $t) ?? $t;
+    $flat = preg_replace_callback('/[a-z\d@$!]+/', function ($m) { return preg_match('/[a-z]/', $m[0]) && preg_match('/[\d@$!]/', $m[0]) && !preg_match('/^@|@.*\d{3}/', $m[0]) ? rtrim(shield_deleet(rtrim($m[0], '!'))) : $m[0]; }, $flat) ?? $flat;
+    // ---- links and emails
+    $mail = 'g\s?mail|yahoo|ymail|hotmail|outlook|icloud|proton\s?mail|aol|gmx|yandex|qq';
+    if (preg_match('~\bhttps?\b\s*:?|\bhxxp|\bwww\s?[.\s]\s?[a-z0-9]|\b(?:wa|t|m|fb|ig|vm|bit|goo|tinyurl|linktr)\s?\.\s?(?:me|ly|gl|ee|com|tiktok)\b~u', $t)
+        || preg_match('~[a-z0-9][a-z0-9\-]*(?:\s?\.|\s?[(\[{]\s?(?:dot|\.)\s?[)\]}]\s?|\s\.\s)(?:com|net|org|info|biz|xyz|io|ai|tv|co\.[a-z]{2}|or\.tz|go\.tz|tz|ke|ug|rw|ng|gh|za|uk|eu|fr|ru|cn|jp|kr|br|mx|ca|au|nl|pl|tr|vn|pk|bd|eg|ae|sa)(?![a-z0-9])~u', $t)
+        || preg_match('~\b[a-z0-9\-]{2,}\.[a-z]{2,10}/[a-z0-9]~u', $t)
+        || preg_match('~(?:dot|\b(?:punto|ponto|point|punkt|nukta|titik|nokta))\s?(?:com|net|org|co|info|tz|ke)\b|точка\s?(?:ком|ру)~u', $t)
+        || preg_match('~[a-z0-9._%+\-]+\s?(?:@|[(\[]\s?at\s?[)\]])\s?[a-z0-9\-]+\s?(?:\.|dot)\s?[a-z]{2,}~u', $t)
+        || preg_match('~\b(?:' . $mail . ')\b~u', str_replace('qq', '', $flat)) && preg_match('~(?:@|\bat\b|\bmy\b|\byour\b|\bemail|\be-?mail|yangu|yako|\bmi\b|\bmon\b|\bmein|\bmeu\b|\d|\bg\s?mail\b)~u', $flat)) return 'link';
+    // ---- phone numbers
+    list($best, $loose, $sum, ) = shield_digits($t);
+    $app = '\bwh?[aou]t+\'?[sz]*[\s._\-*\']?a+p+(?:u|a|s|z)?\b|\bwhatsupp\b|\bwh?ats?[\s._\-]?ap+[s]?\b|\bwass?ap+u?\b|\bw(?:sp|zp|apps?)\b|\bzap+\b(?=.{0,12}\b(?:numero|meu|seu|chama)\b)|\bgreen (?:chat )?app\b|\b(?:my|your|ur|via|nomor|chat) wa\b'
+        . '|\bt[ei]le?[\s\-]?gr?a?m+e?\b|\btelegra\w*\b|\bwe\s?chat\b|\bwei\s?xin\b|\bviber\b|\bbotim\b|\bzangi\b|\bimo\b|\bkakao\s?(?:talk)?\b|\bzalo\b|\bskype\b|\bdiscord\b|\bsignal app\b|\bline id\b|\bkik\b(?= (?:me|id|is|name|user))'
+        . '|واتس|واتساب|وتساب|وٹس|واٹس|تيليجرام|تلجرام|تلغرام|ٹیلیگرام|في واتس|в[ао]тс\s?ап|ватсапп|телеграм|телег[ауе]\b|вайбер|व्हाट्स|व्हाट्सएप|वाट्सएप|वॉट्स|टेलीग्राम|হোয়াটস|হোয়াটস|টেলিগ্রাম|微\s*信|微讯|加v|电报|ライン交換|カカオ|ラインid|카톡|카카오|텔레그램|왓츠|ዋትስ|ቴሌግራም';
+    $hasApp = (bool)preg_match('~' . $app . '~u', $flat);
+    $num = '\b(?:my|your|ur|u r|me your) (?:phone |cell |cellphone |mobile |contact |real |personal |private |direct |tel )*(?:number|numbers|num|numba|digits|nambari)\b(?! (?:one|1|two|of)\b)|\b(?:phone|mobile|cell|contact|telephone) ?(?:number|num|no|nos)\b|\b(?:text|call|ring|sms|beep|reach) me (?:on|at|via) (?:my )?(?:phone|cell|mobile|number|line|\+?\d)|\b(?:give me|got|have) (?:a |any )?(?:number|contacts?) ?(?:i can|to|for|please|pls|$)|\bgive me (?:a )?(?:number|contacts?)\b|\b(?:exchange|swap|share) (?:numbers|contacts?|digits)\b|\byour contacts?\b'
+        . '|\b(?:namba|nambari|no) (?:ya |za |yako ya |yangu ya )?(?:simu|yako|yangu|zako|zangu)\b|\b(?:nipe|nitumie|naomba|tuma|chukua|nakupa) (?:namba|nambari|mawasiliano)\b|\bnipigie (?:kwa|kwenye|hii|hapa|namba)\b'
+        . '|\b(?:tu|mi|su|el) (?:numero|cel|celular|movil|telefono)\b|\bnumero de (?:telefono|celular|movil|telephone|telefone)\b|\b(?:ton|mon|votre) (?:numero|num|06|07|tel)\b|\b(?:deine|meine|ihre) (?:handy|telefon)?nummer\b|\b(?:handy|telefon)nummer\b|\b(?:tuo|mio) numero\b|\b(?:seu|meu|teu) (?:numero|zap|celular|contato)\b|\b(?:telefon|cep) (?:numara\w*|no\b)|\bnumaran\w*\b|\b(?:nomor|nomer|no) (?:hp|wa|telepon|telpon|kamu|ku|aku)\b|\bso dien thoai\b|\bso (?:dt|zalo)\b'
+        . '|номер (?:телефона|твой|мой)|(?:твой|мой|свой|ваш) номер|رقم (?:هاتف|تلفون|جوال|موبايل|الهاتف|التلفون|الجوال)|رقمك|رقمي|فون نمبر|آپ کا نمبر|اپکا نمبر|اپنا نمبر|नंबर दो|(?:फ़ोन|फोन|मोबाइल|अपना|आपका|मेरा) (?:नंबर|नम्बर)|(?:ফোন|মোবাইল|আপনার|তোমার|আমার) (?:নম্বর|নাম্বার)|电话号|手机号|你的电话|我的电话|電話番号|携帯番号|전화\s?번호|폰\s?번호|번호 (?:알려|줘|교환)|ስልክ ቁጥር|ስልክህ|ስልክሽ|ቁጥርህ|ቁጥርሽ';
+    $hasNum = (bool)preg_match('~' . $num . '~u', $flat);
+    if ($sum >= 9 && preg_match('/^\D*(?:\+\s?|0)\d/u', $t)) return 'phone'; // digits scattered through a sentence, starting like a number
+    if ($best >= 7 || $loose >= 9 || ($best >= 6 && ($hasNum || $hasApp))) return 'phone';
+    if ($hasApp) return 'app';
+    // ---- social accounts: only when someone is being sent there
+    $soc = '(?:instagram|insta(?:gram)?|\big\b|snap\s?chat|\bsnap\b|facebook|\bfb\b|messenger|tik\s?tok|twitter|only\s?fans|\bvk\b|инстаграм\w*|инст[ауе]|фейсбук\w*|انستا\w*|انستقرام|سناب|فيسبوك|इंस्टा\w*|फेसबुक|ইনস্টা\S*|ফেসবুক|인스타\S*|インスタ|抖音|小红书|ኢንስታ\S*|ፌስቡክ)';
+    $go = '(?:\badd\b|\bfollow\b|\bfind me\b|\bfind you\b|\bdm\b|\binbox\b|\bmessage me\b|\btext me\b|\bwrite me\b|\bchat (?:on|in|me)\b|\btalk on\b|\bsearch\b|\bhit me\b|\breach\b|\bcontact\b|\bmy\b|\byour\b|\bur\b|\bmoved? to\b|\bgo to\b|\busername\b|\bhandle\b|\baccount\b|\bid\b|@|\bnitafute\b|\bnifuate\b|\bni?add\b|\btafuta\b|\byangu\b|\byako\b|\btwende\b|\btuongee\b|\bagregame\b|\bsigueme\b|\bescribeme\b|\bmi\b|\btu\b|\bmon\b|\bton\b|\bajoute\b|\bmein\w*\b|\bdein\w*\b|\bmio\b|\btuo\b|\bmeu\b|\bseu\b|\bme (?:chama|segue|adiciona)\b|\bbenim\b|\bekle\b|\bku\b|\bkamu\b|\bfollow\w*\b|\bcua\b|мой|мою|твой|напиши|добавь|حساب|ضيف|تابع|मेरा|मेरी|आपका|আমার|তোমার|내\s|제\s|加我|交換|教えて)';
+    if (preg_match('~' . $go . '.{0,28}' . $soc . '|' . $soc . '.{0,22}' . $go . '~u', $flat)) return 'app';
+    if ($place !== 'live' && preg_match('~(?<![\p{L}\d.])@[a-z0-9_.]{3,30}~u', $t)) return 'app';
+    if ($hasNum) return 'request';
+    // ---- promotions
+    if (preg_match('~\b(?:crypto|bitcoin|btc|usdt|forex|binance|investment|invest|trading|betting tips|loan)\b.{0,80}\b(?:profits?|earn\w*|guarantee\w*|returns?|daily|weekly|double\w*|join|platform|sign ?up|expert|manager|apply)\b~u', $flat)
+        || preg_match('~\b(?:earn|make|win) (?:up to )?(?:[$€£]\s?\d|\d[\d,.]*\s?(?:usd|dollars|tsh|ksh|euros|per|a day|daily))|\bclick (?:here|the link|on the link|below)\b|\blink in (?:my )?bio\b|\bpromo ?code\b|\buse (?:my )?(?:code|referral)\b|\breferral (?:code|link)\b|\bbuy (?:followers|likes|now)\b|\bsubscribe to my\b|\bwork from home\b.{0,60}\b(?:earn|pay|income|salary)\b|\blimited (?:time )?offer\b|\b100% (?:free|guaranteed)\b~u', $flat)) return 'spam';
+    return null;
+}
+function shield_log($uid, $to, $place, $reason, $body) { q("INSERT INTO shield_log (user_id, to_id, place, reason, body) VALUES (?,?,?,?,?)", [(int)$uid, (int)$to, $place, $reason, mb_substr((string)$body, 0, 300)]); }
+/* Check a text before it is saved. null = fine, otherwise ['reason' => code, 'msg' => text for the member]. */
+function shield_check($me, $text, $place = 'chat', $to = 0)
+{
+    if (setting('shield_on', '1') !== '1') return null;
+    $id = (int)$me['id']; $to = (int)$to; $msg = shield_messages(); $r = null;
+    $max = (int)setting('shield_pause', 8);
+    if ($id && $place !== 'profile' && $max > 0 && (int)val("SELECT COUNT(*) FROM shield_log WHERE user_id=? AND reason<>'part' AND created_at > NOW() - INTERVAL 1 HOUR", [$id]) >= $max) return ['reason' => 'pause', 'msg' => $msg['pause']];
+    $r = shield_scan($text, $place);
+    if (!$r && $id && $place === 'chat') {
+        // a number sent in pieces: this message is (almost) only digits, and so were earlier ones
+        list($b, , $sum, $words) = shield_digits(shield_norm($text));
+        if ($sum > 0 && $words <= 1) {
+            $n = $sum; $c = 1; $lead = preg_match('/^\s*(?:\+|0)/', shield_norm($text));
+            foreach (rows("SELECT body, created_at > NOW() - INTERVAL 30 MINUTE AS fresh FROM shield_log WHERE user_id=? AND to_id=? AND reason='part' AND created_at > NOW() - INTERVAL 24 HOUR ORDER BY id DESC LIMIT 15", [$id, $to]) as $p) {
+                $n += (int)$p['body']; $c++;
+                if (strpos($p['body'], '+') !== false) $lead = true;
+            }
+            $hint = val("SELECT 1 FROM shield_log WHERE user_id IN (?,?) AND to_id IN (?,?) AND reason IN ('request','app','phone','split') AND created_at > NOW() - INTERVAL 24 HOUR LIMIT 1", [$id, $to, $id, $to]);
+            if ($c > 1 && $n >= ($hint || $lead ? 7 : 9)) $r = 'split';
+            else shield_log($id, $to, $place, 'part', $sum . (preg_match('/^\s*(?:\+|0)/', shield_norm($text)) ? '+' : ''));
+        }
+    }
+    if (!$r && $id && $place === 'chat') {
+        $len = mb_strlen(trim($text));
+        if ($len > 6 && (int)val("SELECT COUNT(*) FROM messages WHERE sender_id=? AND receiver_id=? AND body=? AND created_at > NOW() - INTERVAL 10 MINUTE", [$id, $to, $text]) >= 3) $r = 'repeat';
+        elseif ($len >= 25 && !($len <= 120 && preg_match('/[?？؟፧]\s*\p{So}*\s*$/u', $text)) && (int)val("SELECT COUNT(DISTINCT receiver_id) FROM messages WHERE sender_id=? AND receiver_id<>? AND body=? AND created_at > NOW() - INTERVAL 1 HOUR", [$id, $to, $text]) >= 5) $r = 'repeat';
+        elseif ((int)val("SELECT COUNT(*) FROM messages WHERE sender_id=? AND created_at > NOW() - INTERVAL 30 SECOND", [$id]) >= 20) $r = 'repeat';
+    }
+    if (!$r) return null;
+    if ($id) { shield_log($id, $to, $place, $r, $text); if (mt_rand(1, 50) === 1) q("DELETE FROM shield_log WHERE created_at < NOW() - INTERVAL 60 DAY"); }
+    return ['reason' => $r, 'msg' => $msg[$r]];
+}
+/* Several profile fields at once; only the ones that changed. Returns the same as shield_check. */
+function shield_profile($me, $new)
+{
+    $all = [];
+    foreach (['name', 'headline', 'bio', 'city', 'occupation', 'interests', 'languages'] as $k) {
+        if (!isset($new[$k]) || (string)$new[$k] === '' || (string)$new[$k] === (string)($me[$k] ?? '')) continue;
+        $all[] = $new[$k];
+        if ($r = shield_check($me, $new[$k], 'profile')) return $r;
+    }
+    return count($all) > 1 && shield_scan(implode(' ', $all), 'profile') === 'phone' ? shield_check($me, implode(' ', $all), 'profile') : null; // a number spread over fields
+}
 /* ---------------- EMAIL (PHPMailer through your own email account, no Composer) ----------------
  * Upload the PHPMailer folder (PHPMailer.php, SMTP.php, Exception.php) next to this file and fill MAIL_* in config.php.
  * Until then, emails fall back to PHP mail(), which often ends up in spam. Same code in api.php and index.php. */
@@ -1891,7 +2138,7 @@ function delete_user($id)
     foreach (rows("SELECT filename FROM verifications WHERE user_id=?", [$id]) as $p) unlink_upload($p['filename']);
     evidence_forget_user($id);
     q("UPDATE reports SET reporter_id=0 WHERE reporter_id=? AND reported_id<>?", [$id, $id]); // reports about other members stay
-    foreach (['photos' => 'user_id=?', 'verifications' => 'user_id=?', 'likes' => 'from_id=? OR to_id=?', 'matches' => 'user1=? OR user2=?', 'call_dates' => 'from_id=? OR to_id=?', 'goodbyes' => 'by_id=? OR to_id=?', 'messages' => 'sender_id=? OR receiver_id=?',
+    foreach (['photos' => 'user_id=?', 'verifications' => 'user_id=?', 'likes' => 'from_id=? OR to_id=?', 'matches' => 'user1=? OR user2=?', 'call_dates' => 'from_id=? OR to_id=?', 'goodbyes' => 'by_id=? OR to_id=?', 'shield_log' => 'user_id=?', 'messages' => 'sender_id=? OR receiver_id=?',
                  'notifications' => 'user_id=? OR from_id=?', 'visits' => 'visitor_id=? OR visited_id=?', 'favorites' => 'user_id=? OR fav_id=?', 'follows' => 'follower_id=? OR followed_id=?', 'blocks' => 'blocker_id=? OR blocked_id=?',
                  'reports' => 'reported_id=?', 'api_tokens' => 'user_id=?', 'spark_answers' => 'user_id=?', 'safe_dates' => 'user_id=?', 'users' => 'id=?'] as $t => $w) {
         q("DELETE FROM `$t` WHERE $w", array_fill(0, substr_count($w, '?'), $id));
@@ -2106,6 +2353,7 @@ case 'auth/register':
     if ($ag === null || $ag < 18 || $ag > 100) fail('You must be at least 18 years old to join.');
     if (!in_array($country, countries(), true)) fail('Please select your country.');
     if (!inp_bool('agree')) fail('Please confirm you are 18+ and accept the Terms.');
+    if ($sh = shield_profile(['id' => 0], ['name' => $name, 'city' => $city])) fail($sh['msg'], 422, ['code' => 'shield', 'reason' => $sh['reason']]);
     if (val("SELECT id FROM users WHERE email=?", [$email])) fail('An account with this email already exists. Try logging in.');
     $role = ((int)val("SELECT COUNT(*) FROM users")) === 0 ? 'admin' : 'user';
     q("INSERT INTO users (email, password, name, gender, looking_for, dob, country, city, role, pref_age_min, pref_age_max, last_active, last_ip, tz_offset) VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW(),?,?)",
@@ -2169,6 +2417,7 @@ case 'me/update':
         if ($mn > $mx) { $t = $mn; $mn = $mx; $mx = $t; }
         $f['pref_age_min'] = $mn; $f['pref_age_max'] = $mx;
     }
+    if ($sh = shield_profile($u, $f)) fail($sh['msg'], 422, ['code' => 'shield', 'reason' => $sh['reason']]);
     if ($f) {
         $sets = []; $vals = [];
         foreach ($f as $k => $v) { $sets[] = "`$k`=?"; $vals[] = ($v === '' ? null : $v); }
@@ -2445,6 +2694,7 @@ case 'auth/google':
     if (!$gender || !$lf || $dob === '' || $country === '' || !inp_bool('agree'))
         ok(['needs_profile' => true, 'name' => $name, 'email' => $email]);
     if (mb_strlen($name) < 2) fail('Please enter your first name.');
+    if ($sh = shield_profile(['id' => 0], ['name' => $name, 'city' => (string)inp('city')])) fail($sh['msg'], 422, ['code' => 'shield', 'reason' => $sh['reason']]);
     $dt = DateTime::createFromFormat('Y-m-d', $dob); $ag = ($dt && $dt->format('Y-m-d') === $dob) ? age($dob) : null;
     if ($ag === null || $ag < 18 || $ag > 100) fail('You must be at least 18 years old to join.');
     if (!in_array($country, countries(), true)) fail('Please select your country.');
@@ -2600,6 +2850,7 @@ case 'live/start':
     $me = auth_user(); live_expire();
     if (!premium($me)) fail('Going live is for members with an active subscription. Watching lives is free.', 402, ['code' => 'premium']);
     $title = mb_substr(trim(preg_replace('/\s+/', ' ', strip_tags((string)inp('title', '')))), 0, 80);
+    if ($sh = shield_check($me, $title, 'live')) fail($sh['msg'], 422, ['code' => 'shield', 'reason' => $sh['reason']]);
     foreach (rows("SELECT id FROM lives WHERE host_id=? AND status='live'", [$me['id']]) as $old) {
         q("UPDATE lives SET status='ended', ended_at=NOW(), end_reason='restart' WHERE id=?", [$old['id']]); live_closed($old['id'], 'restart');
     }
@@ -2681,6 +2932,8 @@ case 'live/comment':
     $host = (int)$l['host_id'] === (int)$me['id'];
     if (!$host && !val("SELECT 1 FROM live_viewers WHERE live_id=? AND user_id=? AND left_at IS NULL", [$l['id'], $me['id']])) fail('Join the live first.', 409);
     if (val("SELECT 1 FROM live_comments WHERE live_id=? AND user_id=? AND kind='text' AND created_at > NOW() - INTERVAL 2 SECOND", [$l['id'], $me['id']])) fail('Slow down a little 🙂', 429, ['code' => 'slow']);
+    if (scan_message($body) === 'blocked') fail('Keep it respectful — explicit content is not allowed.', 422, ['code' => 'explicit']);
+    if ($sh = shield_check($me, $body, 'live')) fail($sh['msg'], 422, ['code' => 'shield', 'reason' => $sh['reason']]);
     q("INSERT INTO live_comments (live_id, user_id, kind, body) VALUES (?,?,?,?)", [$l['id'], $me['id'], 'text', $body]);
     $cj = live_comment_json(row("SELECT c.*, u.name, u.photo, u.highlight_until, u.gift_points_total FROM live_comments c JOIN users u ON u.id=c.user_id WHERE c.id=?", [db()->lastInsertId()]));
     if ($l['mode'] === 'sfu') lk_send($l['id'], ['t' => 'c', 'c' => $cj]);
@@ -3033,6 +3286,7 @@ case 'send':
         fail("You've started $lim new chats today. Go Premium to start unlimited new chats, or keep talking with your matches.", 429, ['code' => 'limit']);
     $flag = scan_message($body);
     if ($flag === 'blocked') fail('Keep it respectful — explicit messages are not allowed on ' . site() . '.', 422, ['code' => 'explicit']);
+    if ($sh = shield_check($me, $body, 'chat', $to)) fail($sh['msg'], 422, ['code' => 'shield', 'reason' => $sh['reason']]);
     $firstUnread = !val("SELECT 1 FROM messages WHERE sender_id=? AND receiver_id=? AND is_read=0", [$me['id'], $to]);
     $days = inp_int('capsule_days');
     $unlock = in_array($days, [1, 3, 7, 30, 365], true) ? gmdate('Y-m-d H:i:s', time() + $days * 86400) : null;
@@ -3158,6 +3412,7 @@ case 'spark/answer':
     $me = auth_user(); $a = clean(inp('answer', ''), 300);
     if (mb_strlen($a) < 2) fail('Write a short answer first.');
     if (scan_message($a) === 'blocked') fail('Keep it respectful — explicit content is not allowed.');
+    if ($sh = shield_check($me, $a, 'spark')) fail($sh['msg'], 422, ['code' => 'shield', 'reason' => $sh['reason']]);
     list($d,) = spark_today();
     q("INSERT INTO spark_answers (user_id, qdate, answer) VALUES (?,?,?) ON DUPLICATE KEY UPDATE answer=VALUES(answer)", [$me['id'], $d, $a]);
     ok(['message' => 'Your Spark is live! 24 hours to make an impression ✨']);
@@ -3169,6 +3424,7 @@ case 'spark/react':
     $note = clean(inp('note', ''), 200);
     if (mb_strlen($note) < 1) fail('Write a short reply.');
     if (scan_message($note) === 'blocked') fail('Keep it respectful — explicit content is not allowed.');
+    if ($sh = shield_check($me, $note, 'chat', (int)$s['user_id'])) fail($sh['msg'], 422, ['code' => 'shield', 'reason' => $sh['reason']]);
     ok(do_like($me, (int)$s['user_id'], 'like', $note));
 
 /* ---- Safe Date ---- */

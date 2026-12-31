@@ -487,7 +487,7 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
       if (e.code == 'premium') {
         showPremiumUpsell(context, e.message);
       } else {
-        showSnack(context, e.message, error: true);
+        showSendError(context, e.message, e.code);
       }
     } finally {
       if (mounted) setState(() => _starting = false);
@@ -682,7 +682,7 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
       await Api.post('live/comment', {'id': _liveId, 'body': t});
       _poll();
     } on ApiException catch (e) {
-      if (mounted) showSnack(context, e.message, error: true);
+      if (mounted) showSendError(context, e.message, e.code);
     }
   }
 
@@ -1188,7 +1188,7 @@ class _LiveWatchScreenState extends State<LiveWatchScreen> {
         _poll();
       }
     } on ApiException catch (e) {
-      if (mounted) showSnack(context, e.message, error: true);
+      if (mounted) showSendError(context, e.message, e.code);
     }
   }
 

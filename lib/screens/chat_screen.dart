@@ -377,7 +377,7 @@ class _ChatScreenState extends State<ChatScreen> {
         }
         showPremiumUpsell(context, e.message);
       } else {
-        showSnack(context, e.message, error: true);
+        showSendError(context, e.message, e.code);
       }
     } finally {
       if (mounted) setState(() => _sending = false);
