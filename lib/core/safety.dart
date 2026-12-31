@@ -239,25 +239,31 @@ Uint8List? _snapshotJpeg(Uint8List bytes) {
 /// suspension. Cleared when the screen closes.
 class SafetySnapshots {
   static const max = 3;
-  final List<Uint8List> _frames = [];
+  // Each flagged frame is turned into a small JPEG in the background right away, so the
+  // pictures are ready by the time the call or live is ended (slow phones need a few seconds).
+  final List<Future<Uint8List?>> _jobs = [];
   void add(Uint8List? raw) {
     if (raw == null || raw.isEmpty) return;
-    _frames.add(raw);
-    if (_frames.length > max) _frames.removeAt(0);
+    final job = compute(_snapshotJpeg, raw).then<Uint8List?>((v) => v, onError: (_) => null);
+    _jobs.add(job);
+    if (_jobs.length > max) _jobs.removeAt(0);
   }
 
-  void clear() => _frames.clear();
-  bool get isEmpty => _frames.isEmpty;
+  void clear() => _jobs.clear();
+  bool get isEmpty => _jobs.isEmpty;
 
-  /// Base64 JPEGs, newest last. Never throws; gives up after a few seconds.
+  /// Base64 JPEGs, oldest first. Waits up to 10 seconds in all; never throws.
   Future<List<String>> encode() async {
     final out = <String>[];
-    try {
-      for (final f in List<Uint8List>.from(_frames)) {
-        final j = await compute(_snapshotJpeg, f).timeout(const Duration(seconds: 4));
-        if (j != null) out.add(base64Encode(j));
-      }
-    } catch (_) {}
+    final end = DateTime.now().add(const Duration(seconds: 10));
+    for (final job in List<Future<Uint8List?>>.from(_jobs)) {
+      final left = end.difference(DateTime.now());
+      if (left.isNegative) break;
+      try {
+        final j = await job.timeout(left);
+        if (j != null && j.isNotEmpty) out.add(base64Encode(j));
+      } catch (_) {}
+    }
     return out;
   }
 }

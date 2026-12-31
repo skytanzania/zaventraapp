@@ -51,6 +51,8 @@ function evidence_strip($list, $reportId = 0, $userId = 0)
         . abtn('evidence_delete', $reportId ?: $userId, $reportId ? 'report' : 'user', '<i class="fa-solid fa-trash"></i> Delete ' . ($c === 1 ? 'snapshot' : 'snapshots'), 'danger sm', 'Delete ' . ($c === 1 ? 'this snapshot' : 'these ' . $c . ' snapshots') . ' for good? They cannot be recovered.');
     return $h . '</div>';
 }
+/* Auto nudity reports from a live stream are titled as such (the stored reason is shared with calls). */
+function rep_title($r) { return $r['reason'] === AUTO_NUDITY_REASON && strpos((string)$r['details'], 'in a live stream') !== false ? 'Nudity in a live stream (auto-detected)' : $r['reason']; }
 function chip($status)
 {
     $map = ['active' => 'ok', 'suspended' => 'warn', 'banned' => 'bad', 'open' => 'warn', 'resolved' => 'ok', 'dismissed' => 'mute', 'pending' => 'warn', 'approved' => 'ok',
@@ -703,7 +705,7 @@ if ($tab === 'dashboard') {
       <?php foreach ($newest as $u): ?><a class="row" href="<?= e(A('user', ['id' => $u['id']])) ?>"><img src="<?= e(avatar($u)) ?>" alt=""><span><b><?= e($u['name']) ?></b><small><?= e(trim($u['city'] . ', ' . $u['country'], ', ')) ?> · <?= e(ago($u['created_at'])) ?></small></span><?= $u['status'] !== 'active' ? chip($u['status']) : '' ?></a><?php endforeach; ?>
     </div>
     <div class="card"><h3>Open reports <a class="more" href="<?= e(A('reports')) ?>">All reports ›</a></h3>
-      <?php if (!$reports) echo '<p class="muted">No open reports. 🎉</p>'; foreach ($reports as $r): ?><a class="row" href="<?= e(A('reports')) ?>"><i class="fa-solid fa-flag ico"></i><span><b><?= e($r['reason']) ?></b><small><?= e($r['dname'] ?: 'Deleted member') ?> · <?= e(ago($r['created_at'])) ?></small></span></a><?php endforeach; ?>
+      <?php if (!$reports) echo '<p class="muted">No open reports. 🎉</p>'; foreach ($reports as $r): ?><a class="row" href="<?= e(A('reports')) ?>"><i class="fa-solid fa-flag ico"></i><span><b><?= e(rep_title($r)) ?></b><small><?= e($r['dname'] ?: 'Deleted member') ?> · <?= e(ago($r['created_at'])) ?></small></span></a><?php endforeach; ?>
     </div>
   </div>
 <?php
@@ -838,7 +840,7 @@ if ($tab === 'dashboard') {
   </div>
   <div class="g2">
     <div class="card"><h3>Reports about this member</h3>
-      <?php if (!$reps) echo '<p class="muted">None.</p>'; foreach ($reps as $r): ?><div class="line"><?= chip($r['status']) ?> <b><?= e($r['reason']) ?></b> <span class="muted small">by <?= e($r['rname'] ?: 'the system') ?> · <?= e(ago($r['created_at'])) ?></span><?= $r['details'] ? '<small class="muted block">' . e(mb_substr($r['details'], 0, 220)) . '</small>' : '' ?></div><?php endforeach; ?>
+      <?php if (!$reps) echo '<p class="muted">None.</p>'; foreach ($reps as $r): ?><div class="line"><?= chip($r['status']) ?> <b><?= e(rep_title($r)) ?></b> <span class="muted small">by <?= e($r['rname'] ?: 'the system') ?> · <?= e(ago($r['created_at'])) ?></span><?= $r['details'] ? '<small class="muted block">' . e(mb_substr($r['details'], 0, 220)) . '</small>' : '' ?></div><?php endforeach; ?>
       <?= $evAll ? '<h4 class="mt">Safety snapshots</h4>' . evidence_strip($evAll, 0, $uid) : '' ?>
     </div>
     <div class="card"><h3>Recent calls</h3>
@@ -861,7 +863,7 @@ if ($tab === 'dashboard') {
   <div class="card flush"><div class="tbl"><table><thead><tr><th>Member</th><th>Reason</th><th>From</th><th>When</th><th>Status</th><th></th></tr></thead><tbody>
     <?php if (!$list) echo '<tr><td colspan="6" class="muted center">No reports. 🎉</td></tr>'; foreach ($list as $r): ?>
       <tr><td><?php if ($r['did']): ?><a class="who" href="<?= e(A('user', ['id' => $r['did']])) ?>"><img src="<?= e(avatar(['id' => $r['did'], 'name' => $r['dname'], 'photo' => $r['dphoto']])) ?>" alt=""><span><b><?= e($r['dname']) ?></b><small><?= e($r['dstatus']) ?></small></span></a><?php else: ?><span class="muted">Deleted</span><?php endif; ?></td>
-        <td><?= in_array($r['reason'], [CHILD_SAFETY_REASON, 'Appears to be under 18'], true) ? '<span class="chip c-bad">URGENT</span> ' : '' ?><b><?= e($r['reason']) ?></b><?= $r['details'] ? '<small class="muted block">' . nl2br(e(mb_substr($r['details'], 0, 400))) . '</small>' : '' ?><?= evidence_strip($evs[(int)$r['id']] ?? [], (int)$r['id']) ?></td>
+        <td><?= in_array($r['reason'], [CHILD_SAFETY_REASON, 'Appears to be under 18'], true) ? '<span class="chip c-bad">URGENT</span> ' : '' ?><b><?= e(rep_title($r)) ?></b><?= $r['details'] ? '<small class="muted block">' . nl2br(e(mb_substr($r['details'], 0, 500))) . '</small>' : '' ?><?= evidence_strip($evs[(int)$r['id']] ?? [], (int)$r['id']) ?></td>
         <td><?= e($r['rname'] ?: ((int)$r['reporter_id'] ? 'System' : 'Deleted member')) ?></td><td><small><?= e(date('M j, H:i', strtotime($r['created_at']))) ?></small></td><td><?= chip($r['status']) ?></td>
         <td class="r acts"><?php if ($r['status'] === 'open'): ?>
           <?php if ($r['reason'] === AUTO_NUDITY_REASON && in_array($r['dstatus'], ['banned', 'suspended'], true)): ?><?= abtn('admin_report', $r['id'], 'unban', 'Restore (false alarm)', 'ok sm', 'Restore this member\'s account?') ?><?php endif; ?>

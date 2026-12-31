@@ -489,6 +489,23 @@ function evidence_save($shots, $reportId, $userId, $reporterId, $source, $refId,
     }
     return $n;
 }
+/* Write on the report what happened to its snapshots, so an admin knows why there are none. */
+function evidence_note($rid, $shots, $saved)
+{
+    if (!$rid) return;
+    $d = (string)val("SELECT details FROM reports WHERE id=?", [$rid]);
+    if (strpos($d, ' Snapshots: ') !== false) return; // said already (same call or live reported again)
+    $ver = (string)($_SERVER['HTTP_X_APP_VERSION'] ?? '');
+    $web = ($_SERVER['HTTP_X_CLIENT'] ?? '') === 'web';
+    $sent = is_array($shots) ? count($shots) : 0;
+    if ($saved) $n = $saved . ' saved for review';
+    elseif (!$sent) $n = $web ? 'none sent by the browser (the page may be an old copy: refresh it)'
+        : (version_compare($ver !== '' ? $ver : '0', '2.3.4', '<') ? 'none — this member\'s app (v' . ($ver !== '' ? $ver : '?') . ') is too old to send them; version 2.3.4 or newer does'
+        : 'none were sent by the app (v' . $ver . ')');
+    elseif (evidence_dir() === '') $n = $sent . ' received but NOT saved — no folder can be written (see Admin → Safety)';
+    else $n = $sent . ' received but none were usable pictures';
+    q("UPDATE reports SET details = CONCAT(details, ?) WHERE id=?", [' Snapshots: ' . $n . '.', $rid]);
+}
 /* The JPEG of one snapshot, or null. */
 function evidence_read($e)
 {
@@ -2419,6 +2436,7 @@ case 'call/violation':
     $res = safety_punish($me, $target, $who, $kind, $score, 'call #' . (int)$c['id'], 'video call');
     // the frames the guard flagged, for the admin's review (kept until an admin deletes them)
     $res['snapshots'] = evidence_save(inp('shots'), $res['report_id'] ?? 0, $target, (int)$me['id'], 'call', (int)$c['id'], $kind, $score);
+    evidence_note($res['report_id'] ?? 0, inp('shots'), $res['snapshots']);
     unset($res['report_id']);
     ok($res);
 
@@ -2562,6 +2580,7 @@ case 'live/violation':
     if ($l['status'] === 'live') { q("UPDATE lives SET status='ended', ended_at=NOW(), end_reason='safety' WHERE id=?", [$l['id']]); live_closed($l['id'], 'safety'); }
     $res = safety_punish($me, (int)$l['host_id'], $who === 'self' ? 'self' : 'peer', $kind, $score, 'live #' . (int)$l['id'], 'live stream');
     $res['snapshots'] = evidence_save(inp('shots'), $res['report_id'] ?? 0, (int)$l['host_id'], (int)$me['id'], 'live', (int)$l['id'], $kind, $score);
+    evidence_note($res['report_id'] ?? 0, inp('shots'), $res['snapshots']);
     unset($res['report_id']);
     ok($res);
 
