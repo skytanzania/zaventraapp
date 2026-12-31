@@ -765,13 +765,13 @@ function shield_check($me, $text, $place = 'chat', $to = 0)
         // a number sent in pieces: this message is (almost) only digits, and so were earlier ones
         list($b, , $sum, $words) = shield_digits(shield_norm($text));
         if ($sum > 0 && $words <= 1) {
-            $n = $sum; $c = 1; $lead = preg_match('/^\s*(?:\+|0)/', shield_norm($text));
+            $n = $sum; $c = 1; $quick = 1; $lead = preg_match('/^\s*(?:\+|0)/', shield_norm($text));
             foreach (rows("SELECT body, created_at > NOW() - INTERVAL 30 MINUTE AS fresh FROM shield_log WHERE user_id=? AND to_id=? AND reason='part' AND created_at > NOW() - INTERVAL 24 HOUR ORDER BY id DESC LIMIT 15", [$id, $to]) as $p) {
-                $n += (int)$p['body']; $c++;
+                $n += (int)$p['body']; $c++; $quick += (int)$p['fresh'];
                 if (strpos($p['body'], '+') !== false) $lead = true;
             }
             $hint = val("SELECT 1 FROM shield_log WHERE user_id IN (?,?) AND to_id IN (?,?) AND reason IN ('request','app','phone','split') AND created_at > NOW() - INTERVAL 24 HOUR LIMIT 1", [$id, $to, $id, $to]);
-            if ($c > 1 && $n >= ($hint || $lead ? 7 : 9)) $r = 'split';
+            if (($c > 1 && $n >= ($hint || $lead ? 7 : 9)) || $quick >= 5) $r = 'split'; // 5 number-only messages in half an hour: one digit at a time
             else shield_log($id, $to, $place, 'part', $sum . (preg_match('/^\s*(?:\+|0)/', shield_norm($text)) ? '+' : ''));
         }
     }
